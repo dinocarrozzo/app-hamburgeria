@@ -13,8 +13,8 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 7 Novità e token push (+ ritocchi Task 6) | completato e revisionato (06_news_push 123 asserzioni, 05_loyalty 177) |
 | 8a Notifiche push: parte SQL (decisions §9.1) | completato e revisionato (2 round di correzioni; 1290 asserzioni totali) |
 | 8b Notifiche push: Edge Function `send-push` (FCM) | completato e revisionato (136 test Deno) |
-| 9 Pannello: login, ruoli, registrazione token push | in corso |
-| 10 Pannello: ordini | da fare |
+| 9 Pannello: login, ruoli, registrazione token push | completato e revisionato (2 round; 67 test Flutter) |
+| 10 Pannello: ordini (tablet Android) | in corso |
 | 11 Pannello: menu (+ save_product, set_product_availability) | da fare |
 | 12 Pannello: fedeltà e novità | da fare |
 | 13 Seed, e2e, guida | da fare |
