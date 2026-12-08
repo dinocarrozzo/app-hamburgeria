@@ -11,7 +11,8 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 5 Workflow ordini + set_orders_enabled | implementato in 0004_order_workflow.sql (04_workflow 279 asserzioni dopo il fix round 1, suite 5/5), in attesa di revisione. Scelte: set_orders_enabled nella stessa migrazione (non in una propria); realtime tramite funzione interna `add_orders_to_realtime_publication()` richiamata dalla migrazione (rieseguibile nei test); `p_enabled` NULL → `invalid_request`; nessuna riga outbox se l'ordine non ha più cliente |
 | 6 Fedeltà | completato e revisionato (05_loyalty 163 asserzioni; ritocchi in decisions §8 da fare nel Task 7) |
 | 7 Novità e token push (+ ritocchi Task 6) | completato e revisionato (06_news_push 123 asserzioni, 05_loyalty 177) |
-| 8 ~~Avvisi Pushover~~ → Notifiche push FCM (staff, clienti, rider) | da riprogettare (decisions §9); in attesa di sapere su quali dispositivi usa l'app lo staff |
+| 8a Notifiche push: parte SQL (decisions §9.1) | in corso |
+| 8b Notifiche push: Edge Function `send-push` (FCM) | da fare |
 | 9 Pannello: login e ruoli | da fare |
 | 10 Pannello: ordini | da fare |
 | 11 Pannello: menu (+ save_product, set_product_availability) | da fare |
@@ -22,3 +23,7 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 
 ## Estensione rider/notifiche/promozioni
 Bozza in spec §12 (decisioni raccolte con il committente: app rider separata, rider sceglie da elenco, mappa OSM, promozioni con segmenti). Da completare: turni del rider; poi design scritto e piano dedicato (Fase 3). Non iniziare l'implementazione prima dell'approvazione del design.
+
+
+## Mandato di autonomia (2026-12-08)
+Il committente dorme e ha chiesto di proseguire da solo e riferire al ritorno. Piano di lavoro: finire la Fase 1 (Task 8a/8b, 9–13, revisione finale), poi scrivere design e piano della Fase 1b (rider, promozioni, report) e costruirla se il tempo lo permette. Report al ritorno in `docs/superpowers/report-al-committente.md`.
