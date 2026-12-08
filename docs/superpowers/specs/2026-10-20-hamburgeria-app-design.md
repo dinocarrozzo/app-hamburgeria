@@ -161,11 +161,17 @@ Requisiti espressi dal committente (parole sue, riassunte):
 Decisioni prese dal committente:
 - **App rider SEPARATA** dall'app cliente (stesso progetto Flutter, due applicazioni negli store): i clienti non vedono mai la parte da fattorino e la richiesta di posizione "sempre attiva" compare solo nell'app dei rider.
 
-Questioni aperte da decidere prima di progettare (non ancora risolte):
+- **Assegnazione: il rider sceglie da un elenco** di consegne pronte e in attesa nella sua sede; chi accetta per primo la prende. All'accettazione l'ordine riceve l'**identificativo del rider** (serve ai report di fine turno e alla verifica del lavoro svolto).
+- **Dopo l'accettazione** l'app rider mostra i dati completi della consegna, un **collegamento diretto a Google Maps** per avviare il percorso e il tasto **"chiama il cliente"** (per avvisare che sta arrivando o è vicino).
+- **Cliente:** lo stato passa da "accettato, in lavorazione" a **"consegnato al rider per la consegna"** e da quel momento vede la **posizione del rider in tempo reale su mappa**, con **OpenStreetMap** (nessun costo per le mappe). La posizione viene condivisa solo durante la consegna e cancellata alla fine.
+- **Promozioni dal pannello (v1 con segmenti):** messaggio con testo, **immagini** e **collegamenti diretti** alla promo (aprono la pagina giusta nell'app). Selezione del **segmento**, estendibile; i primi sono "tutti" e "chi ha dato il consenso". Tipo di messaggio a scelta: **promozione** (solo a chi ha il consenso, anche scegliendo "tutti") oppure **avviso informativo** (a tutti i clienti con notifiche attive, non per scopi commerciali). Invio immediato o programmato; limite di frequenza per cliente.
+
+Questioni ancora aperte (da decidere prima di progettare):
 1. ~~App rider separata o dentro l'app cliente~~ → decisa: separata.
-2. Chi assegna: lo staff dal pannello (ipotesi di partenza), il rider da un elenco, o assegnazione automatica.
-3. Posizione in tempo reale: solo durante la consegna; il cliente vede una mappa o solo "il rider è in arrivo"; fornitore delle mappe (costi) e informativa privacy/consenso del rider.
-4. Promozioni: chi le invia e come (testo libero dal pannello, segmentazione per sede, limiti di frequenza), consenso già modellato in `push_tokens.marketing_consent`.
+2. ~~Chi assegna~~ → deciso: il rider sceglie da un elenco.
+3. Informativa privacy e consenso del rider per la posizione (mappa e fornitore già decisi: OpenStreetMap).
+4. ~~Promozioni~~ → decise (vedi sopra); resta da fissare il limite di frequenza e i segmenti oltre ai primi due.
+6. **Turni del rider:** inizio/fine turno con report di fine turno (consigliato) oppure nessun turno, solo report per intervallo di date.
 5. Rider dipendenti con il proprio telefono oppure dispositivi forniti; più rider per sede.
 
 Ganci da prevedere nel backend (a basso costo ora, costosi dopo): ruolo `rider` legato a una sede, `orders.rider_id` nullable, tabella delle assegnazioni con esito (assegnato/accettato/rifiutato), tabella delle posizioni con scadenza breve (cancellate a consegna conclusa), invio push dal backend (FCM) alimentato dalla coda `notifications_outbox` già prevista, tabella delle campagne promozionali. Da decidere se inserirli già nella Fase 1 o in una migrazione successiva.
