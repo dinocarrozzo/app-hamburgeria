@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare il blocco della riga del profilo
-select plan(163);
+select plan(177);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti,
@@ -198,6 +198,9 @@ select ok((select regexp_instr(test_h.src(f), 'from\s+public\.profiles\s[^;]*for
 -- ===========================================================================
 -- Vincoli (superutente)
 -- ===========================================================================
+-- Indipendenza dal seed: nessuna regola preesistente (il seed ne aggiunge una attiva)
+delete from public.loyalty_rules;
+select is((select count(*) from public.loyalty_rules), 0::bigint, 'nessuna regola preesistente: il test parte da zero');
 select lives_ok($$insert into public.loyalty_rules (mode, points_per_unit, active) values ('per_euro', 1000, false)$$, 'points_per_unit 1000: ok');
 select throws_ok($$insert into public.loyalty_rules (mode, points_per_unit, active) values ('per_euro', 1000.01, false)$$, '23514', null, 'points_per_unit 1000,01 -> 23514');
 select throws_ok($$insert into public.loyalty_rules (mode, points_per_unit, active) values ('per_euro', 1e9, false)$$, '23514', null, 'points_per_unit 1e9 -> 23514');
@@ -216,7 +219,11 @@ select test_h.no_rule();
 select lives_ok($$insert into public.rewards (name, points_cost, active) values ('Max', 1000000, false)$$, 'points_cost 1000000: ok');
 select throws_ok($$insert into public.rewards (name, points_cost, active) values ('Troppo', 1000001, false)$$, '23514', null, 'points_cost 1000001 -> 23514');
 select throws_ok($$insert into public.rewards (name, points_cost, active) values ('Zero', 0, false)$$, '23514', null, 'points_cost 0 -> 23514');
-select is((select active from public.rewards where name = 'Bibita in omaggio'), true, 'rewards.active salvato');
+select throws_ok($$insert into public.rewards (name, points_cost, active) values ('', 10, false)$$, '23514', null, 'rewards.name vuoto -> 23514');
+select throws_ok($$insert into public.rewards (name, points_cost, active) values ('   ', 10, false)$$, '23514', null, 'rewards.name solo spazi -> 23514');
+select throws_ok($$insert into public.rewards (name, points_cost, active) values (repeat('x', 101), 10, false)$$, '23514', null, 'rewards.name di 101 caratteri -> 23514');
+select lives_ok($$insert into public.rewards (name, points_cost, active) values (repeat('x', 100), 10, false)$$, 'rewards.name di 100 caratteri: ok');
+select is((select active from public.rewards where id = '00000000-0000-0000-0008-000000000001'), true, 'rewards.active salvato');
 select is((select column_default from information_schema.columns where table_schema = 'public' and table_name = 'rewards' and column_name = 'active'), 'true', 'rewards.active default true');
 select throws_ok($$insert into public.loyalty_ledger (user_id, delta, reason) values ('00000000-0000-0000-0001-0000000000c3', 1, 'regalo')$$, '23514', null, 'reason sconosciuto -> 23514');
 select throws_ok($$insert into public.loyalty_ledger (user_id, delta, reason) values ('00000000-0000-0000-0001-0000000000c3', 0, 'order_earn')$$, '23514', null, 'delta 0 -> 23514');
@@ -324,6 +331,17 @@ select is((select user_id from public.orders where id = test_h.oid(12)), null, '
 select lives_ok(format('select test_h.advance(%L, ''completato'')', test_h.oid(12)), 'ordine senza cliente completato');
 select is(test_h.nled_order(12), 0::bigint, 'ordine senza cliente -> nessun accredito');
 
+-- per_euro con aggiunta E quantità 2: (8,00 + 1,50) × 2 = 19,00 (non 8,00 × 2 + 1,50), consegna 2,00 esclusa -> 19
+select test_h.set_rule('per_euro', 1, null);
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select lives_ok($$select test_h.po(13, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000001', 2,
+  array['00000000-0000-0000-0004-000000000001']::uuid[])), 'delivery')$$, 'ordine 13 (delivery, 2 × panino con bacon)');
+select is((select subtotal || '/' || total from public.orders where id = test_h.oid(13)), '19.00/21.00', 'ordine 13: subtotale 19,00, totale 21,00');
+select test_h.advance(test_h.oid(13), 'completato');
+select is(test_h.led(13, 'order_earn'), 19, 'per_euro: (8 + 1,5) × 2 = 19 punti, consegna esclusa');
+reset role;
+
 -- ===========================================================================
 -- Riscatto (cliente c2; 120 punti di fixture)
 -- ===========================================================================
@@ -379,6 +397,14 @@ select throws_ok(format('select public.cancel_order(%L)', test_h.oid(24)), 'P000
 select throws_ok(format('select public.set_order_status(%L, ''annullato'')', test_h.oid(24)), 'P0001', 'invalid_transition', 'set_order_status annullato su annullato -> invalid_transition');
 select is(test_h.nled(24, 'reward_refund')::text || '/' || test_h.bal('00000000-0000-0000-0001-0000000000c2'), '1/100', 'annullo ripetuto: un solo storno');
 
+-- annullo di un ordine SENZA premio: nessuna riga reward_refund, saldo invariato
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
+select lives_ok($$select test_h.po(14, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')))$$, 'ordine 14 senza premio');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select lives_ok(format('select public.cancel_order(%L)', test_h.oid(14)), 'admin annulla l''ordine 14 senza premio');
+select is(test_h.st(14), 'annullato', 'ordine 14 annullato');
+select is(test_h.nled_order(14)::text || '/' || test_h.bal('00000000-0000-0000-0001-0000000000c2'), '0/100', 'ordine senza premio annullato: nessuna riga di storno, saldo invariato');
+
 -- storno: set_order_status(…, 'annullato') dello staff/admin su ordine accettato
 select test_h.advance(test_h.oid(26), 'accettato');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
@@ -428,6 +454,11 @@ select is((select r.modes from pgrowlocks('public.profiles') r join public.profi
 -- ===========================================================================
 -- RLS e privilegi
 -- ===========================================================================
+-- istantanea (superutente) dei conteggi, per verificare che i negati non cambino nulla
+create table test_h.snap as select
+  (select count(*) from public.loyalty_rules) as n_rules,
+  (select count(*) from public.rewards) as n_rewards,
+  (select count(*) from public.loyalty_ledger) as n_ledger;
 -- cliente c1
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
@@ -456,8 +487,10 @@ select throws_ok($$select public.loyalty_balance('00000000-0000-0000-0001-000000
 select throws_ok($$select public.loyalty_balance(null)$$, 'P0001', 'forbidden', 'loyalty_balance(null) -> forbidden');
 select throws_ok(format('select public.accrue_order_points(%L)', test_h.oid(3)), '42501', null, 'cliente: accrue_order_points -> 42501');
 reset role;
-select is(test_h.nrules()::text || '/' || (select count(*) from public.loyalty_rules where points_per_unit = 999), '14/0', 'regole invariate dopo UPDATE/DELETE del cliente');
-select is((select count(*) from public.rewards)::text || '/' || (select count(*) from public.rewards where points_cost = 1), '5/0', 'premi invariati dopo UPDATE/DELETE del cliente');
+select is(test_h.nrules()::text || '/' || (select count(*) from public.loyalty_rules where points_per_unit = 999),
+  (select n_rules || '/0' from test_h.snap), 'regole invariate dopo UPDATE/DELETE del cliente');
+select is((select count(*) from public.rewards)::text || '/' || (select count(*) from public.rewards where points_cost = 1),
+  (select n_rewards || '/0' from test_h.snap), 'premi invariati dopo UPDATE/DELETE del cliente');
 select is(test_h.nled(3, 'order_earn'), 1::bigint, 'nessun accredito dalla chiamata negata');
 
 -- senza sub
@@ -470,6 +503,11 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
 select is((select count(*) from public.loyalty_ledger), test_h.nled_all(), 'admin: vede tutto il registro');
 select throws_ok($$insert into public.loyalty_ledger (user_id, delta, reason) values ('00000000-0000-0000-0001-0000000000c1', 5, 'order_earn')$$, '42501', null, 'admin: INSERT diretto sul registro -> 42501');
 select throws_ok($$update public.loyalty_ledger set delta = 5$$, '42501', null, 'admin: UPDATE diretto sul registro -> 42501');
+select throws_ok($$delete from public.loyalty_ledger$$, '42501', null, 'admin: DELETE diretto sul registro -> 42501');
+reset role;
+select is((select count(*) from public.loyalty_ledger), (select n_ledger from test_h.snap), 'registro invariato dopo i tentativi dell''admin');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
 select is((select count(*) from public.rewards), test_h.nrewards(false), 'admin: vede tutti i premi, anche inattivi');
 select is((select count(*) from public.loyalty_rules), test_h.nrules(), 'admin: vede tutte le regole');
 select is(public.loyalty_balance('00000000-0000-0000-0001-0000000000c2'), 200, 'admin: loyalty_balance di un altro utente');

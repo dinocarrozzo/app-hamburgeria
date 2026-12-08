@@ -16,7 +16,7 @@ create unique index loyalty_rules_one_active on public.loyalty_rules (active) wh
 
 create table public.rewards (
   id uuid primary key default gen_random_uuid(),
-  name text not null,
+  name text not null check (char_length(btrim(name)) between 1 and 100),
   points_cost int not null check (points_cost > 0 and points_cost <= 1000000),
   active boolean not null default true
 );
@@ -450,8 +450,9 @@ grant execute on function public.place_order(uuid, uuid, public.order_type, publ
 
 -- Annulla un ordine non finale (stesso codice per cancel_order e set_order_status(…,'annullato')).
 -- Interna: il chiamante ha già autenticato, bloccato e autorizzato; qui si riblocca comunque
--- la riga (no-op nella stessa transazione) e si controlla lo stato. 0005 la ridefinisce
--- (create or replace) per lo storno dei punti.
+-- la riga (no-op nella stessa transazione) e si controlla lo stato. Questa migrazione ridefinisce
+-- (create or replace) la funzione di 0004 mantenendo firma, attributi e grant, e aggiunge lo
+-- storno del premio riscattato.
 create or replace function public.apply_order_cancel(p_order_id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
