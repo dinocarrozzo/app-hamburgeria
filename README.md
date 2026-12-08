@@ -62,9 +62,9 @@ supabase secrets set WEBHOOK_SECRET="<stringa-casuale-lunga>"
 Impostazioni del database (stesso valore di `WEBHOOK_SECRET`), poi `select public.schedule_push_jobs();`:
 
 ```
-alter database postgres set app.settings.functions_url = 'https://<ref>.supabase.co/functions/v1';
-alter database postgres set app.settings.webhook_secret = '<stringa-casuale-lunga>';
-alter database postgres set app.settings.unseen_reminder_minutes = '5';   -- opzionale (default 5)
+alter database postgres set "app.settings.functions_url" = 'https://<ref>.supabase.co/functions/v1';
+alter database postgres set "app.settings.webhook_secret" = '<stringa-casuale-lunga>';
+alter database postgres set "app.settings.unseen_reminder_minutes" = '5';   -- opzionale (default 5)
 ```
 
 La guida completa al deploy arriva con il Task 13.
