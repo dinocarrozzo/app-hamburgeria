@@ -175,3 +175,7 @@ Questioni ancora aperte (da decidere prima di progettare):
 5. Rider dipendenti con il proprio telefono oppure dispositivi forniti; più rider per sede.
 
 Ganci da prevedere nel backend (a basso costo ora, costosi dopo): ruolo `rider` legato a una sede, `orders.rider_id` nullable, tabella delle assegnazioni con esito (assegnato/accettato/rifiutato), tabella delle posizioni con scadenza breve (cancellate a consegna conclusa), invio push dal backend (FCM) alimentato dalla coda `notifications_outbox` già prevista, tabella delle campagne promozionali. Da decidere se inserirli già nella Fase 1 o in una migrazione successiva.
+
+## 13. Modifica: Pushover eliminato (decisione del 2026-12-08)
+
+Pushover non viene usato. L'**app di gestione** (stesso codice Flutter del pannello, anche come app nativa) riceve le notifiche di nuovo ordine e di ordine non visto direttamente tramite FCM e permette di accettare l'ordine. Dove le sezioni 3, 5, 6, 7 e 10 citano Pushover, leggere "notifica push all'app di gestione". Dettagli in `docs/superpowers/decisions.md` §9.

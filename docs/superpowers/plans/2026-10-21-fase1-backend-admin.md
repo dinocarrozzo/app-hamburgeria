@@ -205,7 +205,7 @@ README.md                    # setup, secrets, deploy
 
 ---
 
-### Task 8: Avvisi Pushover
+### Task 8: Avvisi Pushover — **SOSTITUITO** (vedi `decisions.md` §9: invio FCM all'app di gestione; Pushover eliminato)
 
 **Files:**
 - Create: `supabase/functions/_shared/pushover.ts`, `supabase/functions/notify-order/index.ts`, `supabase/functions/remind-unseen-orders/index.ts`, `supabase/functions/_shared/pushover_test.ts`, `supabase/migrations/0007_alerts.sql`

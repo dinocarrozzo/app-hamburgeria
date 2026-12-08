@@ -11,7 +11,7 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 5 Workflow ordini + set_orders_enabled | implementato in 0004_order_workflow.sql (04_workflow 279 asserzioni dopo il fix round 1, suite 5/5), in attesa di revisione. Scelte: set_orders_enabled nella stessa migrazione (non in una propria); realtime tramite funzione interna `add_orders_to_realtime_publication()` richiamata dalla migrazione (rieseguibile nei test); `p_enabled` NULL → `invalid_request`; nessuna riga outbox se l'ordine non ha più cliente |
 | 6 Fedeltà | completato e revisionato (05_loyalty 163 asserzioni; ritocchi in decisions §8 da fare nel Task 7) |
 | 7 Novità e token push (+ ritocchi Task 6) | completato e revisionato (06_news_push 123 asserzioni, 05_loyalty 177) |
-| 8 Avvisi Pushover | in corso |
+| 8 ~~Avvisi Pushover~~ → Notifiche push FCM (staff, clienti, rider) | da riprogettare (decisions §9); in attesa di sapere su quali dispositivi usa l'app lo staff |
 | 9 Pannello: login e ruoli | da fare |
 | 10 Pannello: ordini | da fare |
 | 11 Pannello: menu (+ save_product, set_product_availability) | da fare |
