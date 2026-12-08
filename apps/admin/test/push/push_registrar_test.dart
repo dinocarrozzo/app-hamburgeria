@@ -152,4 +152,33 @@ void main() {
     expect(logs.join(), isNot(contains('tok-1')));
     slow.dispose();
   });
+
+  test('currentToken che non risponde: start termina col timeout e logga senza token',
+      () async {
+    final r = PushRegistrar(
+        backend: backend,
+        source: source,
+        log: logs.add,
+        timeout: const Duration(milliseconds: 20));
+    source.tokenGate = Completer<String?>();
+    await r.start(staffProfile);
+    expect(logs, isNotEmpty);
+    expect(backend.registered, isEmpty);
+    r.dispose();
+  }, timeout: const Timeout(Duration(seconds: 3)));
+
+  test('register che non risponde: start termina col timeout e logga senza token',
+      () async {
+    final r = PushRegistrar(
+        backend: backend,
+        source: source,
+        log: logs.add,
+        timeout: const Duration(milliseconds: 20));
+    backend.registerGate = Completer<void>();
+    await r.start(staffProfile);
+    expect(logs, isNotEmpty);
+    expect(logs.join(), isNot(contains('tok-1')));
+    expect(backend.registered, isEmpty);
+    r.dispose();
+  }, timeout: const Timeout(Duration(seconds: 3)));
 }

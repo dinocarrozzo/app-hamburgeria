@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../push/push_lifecycle.dart';
 import '../shell/admin_shell.dart';
 import 'login_page.dart';
+import 'sign_out.dart';
 import 'role_provider.dart';
 
 class AuthGate extends ConsumerWidget {
@@ -73,13 +74,8 @@ class _MessagePage extends ConsumerWidget {
                       child: const Text('Riprova'),
                     ),
                   OutlinedButton(
-                    onPressed: () async {
-                      try {
-                        await ref.read(authRepositoryProvider).signOut();
-                      } catch (e) {
-                        debugPrint('Uscita non riuscita (${e.runtimeType})');
-                      }
-                    },
+                    onPressed: () => signOutWithPushCleanup(ref,
+                        profile: ref.read(currentProfileProvider).value),
                     child: const Text('Esci'),
                   ),
                 ],

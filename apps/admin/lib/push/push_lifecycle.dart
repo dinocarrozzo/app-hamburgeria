@@ -6,9 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import '../auth/role_provider.dart';
 import 'push_registrar.dart';
 
-/// Tiene la registrazione push allineata alla sessione, qualunque sia il modo
-/// in cui finisce: quando l'utente diventa null o CAMBIA, annulla il token del
-/// precedente; poi registra quello del nuovo staff/admin. Le operazioni sono
+/// Tiene la registrazione push allineata alla sessione. Quando l'utente diventa
+/// null o CAMBIA, azzera lo stato del registrar (niente nuove registrazioni del
+/// vecchio utente) e tenta, BEST EFFORT, di annullare il token: a sessione già
+/// finita il server non può cancellarlo (serve `auth.uid()`), quindi resta
+/// legato al vecchio utente finché la prossima registrazione sul dispositivo ne
+/// sposta la proprietà. Poi registra quello del nuovo staff/admin. Le operazioni sono
 /// serializzate, così un annullamento non cancella mai la nuova registrazione.
 class PushLifecycle extends ConsumerStatefulWidget {
   const PushLifecycle({super.key, required this.child});

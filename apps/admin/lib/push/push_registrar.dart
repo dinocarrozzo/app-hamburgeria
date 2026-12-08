@@ -40,17 +40,22 @@ class SupabasePushBackend implements PushBackend {
 /// Registra il token del dispositivo per lo staff/admin che ha fatto accesso.
 /// Gli errori non bloccano mai l'app e il token non viene mai scritto nei log.
 ///
-/// Per scelta: se `unregister` fallisce (rete assente, timeout) il token resta
-/// legato al vecchio utente; il database lo riassegna alla prossima
-/// `register_push_token` e il trigger sul cambio ruolo rimuove i token dello
-/// staff che perde il ruolo.
+/// `unregister_push_token` richiede la sessione dell'utente e cancella solo i
+/// token di `auth.uid()`: va chiamato PRIMA di `signOut` (vedi
+/// `signOutWithPushCleanup`). Se fallisce (rete, timeout) o se la sessione è
+/// già finita (scadenza, uscita remota, cambio utente) il token resta legato
+/// all'ultimo utente (staff) finché la prossima `register_push_token` su quel
+/// dispositivo ne sposta la proprietà; il trigger sul cambio ruolo rimuove i
+/// token di chi perde il ruolo staff. Lo stato locale viene comunque azzerato.
+/// Anche `start` è limitato dal timeout, così un collegamento bloccato non
+/// ferma la coda del ciclo di vita.
 class PushRegistrar {
   PushRegistrar({
     required this.backend,
     required this.source,
     void Function(String message)? log,
     this.timeout = const Duration(seconds: 5),
-  }) : _log = log ?? debugPrint;
+  }) : _log = log ?? ((m) => debugPrint(m));
 
   static const app = 'staff';
 
@@ -79,7 +84,7 @@ class PushRegistrar {
         (token) => _register(token, generation),
         onError: (Object e) => _log('Token push: errore sul rinnovo (${e.runtimeType})'),
       );
-      final token = await source.currentToken();
+      final token = await source.currentToken().timeout(timeout);
       if (token != null && token.isNotEmpty) await _register(token, generation);
     } catch (e) {
       _log('Token push: lettura non riuscita (${e.runtimeType})');
@@ -96,7 +101,9 @@ class PushRegistrar {
 
   Future<bool> _doRegister(String token, int generation) async {
     try {
-      await backend.register(token: token, platform: source.platform, app: app);
+      await backend
+          .register(token: token, platform: source.platform, app: app)
+          .timeout(timeout);
       // Se nel frattempo c'è stato un unregister, il risultato tardivo non
       // lascia stato (l'unregister stesso cancella questo token).
       if (generation == _generation) _lastToken = token;

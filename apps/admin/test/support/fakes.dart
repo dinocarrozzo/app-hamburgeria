@@ -68,11 +68,27 @@ class FakeAuthRepository implements AuthRepository {
   }
 }
 
+/// Errore come quello dell'RPC senza sessione.
+class FakeNotAuthenticated implements Exception {
+  @override
+  String toString() => 'not_authenticated';
+}
+
+/// Modella l'autenticazione dell'RPC: `register` assegna il token all'utente
+/// della sessione corrente (spostandone la proprietà, come `on conflict`);
+/// `unregister` richiede una sessione e cancella solo i token di quell'utente.
 class FakePushBackend implements PushBackend {
-  FakePushBackend({CallLog? log}) : log = log ?? CallLog();
+  FakePushBackend({CallLog? log, String? Function()? sessionUser})
+      : log = log ?? CallLog(),
+        sessionUser = sessionUser ?? (() => 'u-test');
 
   final CallLog log;
+  final String? Function() sessionUser;
+
+  /// Stato lato server: token -> proprietario.
+  final Map<String, String> rows = {};
   final List<({String token, String platform, String app})> registered = [];
+  /// Token realmente cancellati.
   final List<String> unregistered = [];
   Object? registerError;
   Object? unregisterError;
@@ -88,6 +104,9 @@ class FakePushBackend implements PushBackend {
     log.entries.add('register:$token');
     await registerGate?.future;
     if (registerError != null) throw registerError!;
+    final user = sessionUser();
+    if (user == null) throw FakeNotAuthenticated();
+    rows[token] = user;
     registered.add((token: token, platform: platform, app: app));
   }
 
@@ -96,7 +115,12 @@ class FakePushBackend implements PushBackend {
     log.entries.add('unregister:$token');
     await unregisterGate?.future;
     if (unregisterError != null) throw unregisterError!;
-    unregistered.add(token);
+    final user = sessionUser();
+    if (user == null) throw FakeNotAuthenticated();
+    if (rows[token] == user) {
+      rows.remove(token);
+      unregistered.add(token);
+    }
   }
 }
 
@@ -105,6 +129,7 @@ class FakePushTokenSource implements PushTokenSource {
 
   String? token;
   Object? tokenError;
+  Completer<String?>? tokenGate;
   final refresh = StreamController<String>.broadcast();
 
   @override
@@ -112,6 +137,7 @@ class FakePushTokenSource implements PushTokenSource {
 
   @override
   Future<String?> currentToken() async {
+    if (tokenGate != null) return tokenGate!.future;
     if (tokenError != null) throw tokenError!;
     return token;
   }

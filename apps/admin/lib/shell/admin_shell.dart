@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/role_provider.dart';
-import '../push/push_registrar.dart';
+import '../auth/sign_out.dart';
 
 enum AdminSection {
   orders('Ordini', Icons.receipt_long),
@@ -59,16 +59,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     if (_loggingOut) return;
     setState(() => _loggingOut = true);
     try {
-      // Prima il token push, poi la sessione (serve ancora l'autenticazione).
-      await ref.read(pushRegistrarProvider).unregister();
-    } catch (e) {
-      // Mai bloccare l'uscita (unregister è già limitato da un timeout).
-      debugPrint('Token push: uscita senza annullamento (${e.runtimeType})');
-    }
-    try {
-      await ref.read(authRepositoryProvider).signOut();
-    } catch (e) {
-      debugPrint('Uscita non riuscita (${e.runtimeType})');
+      await signOutWithPushCleanup(ref, profile: widget.profile);
     } finally {
       if (mounted) setState(() => _loggingOut = false);
     }

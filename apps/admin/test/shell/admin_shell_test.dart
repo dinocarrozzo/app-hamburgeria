@@ -182,4 +182,23 @@ void main() {
     final button = tester.widget<TextButton>(find.byType(TextButton));
     expect(button.onPressed, isNotNull);
   });
+
+  testWidgets('signOut fallisce dopo unregister: la registrazione push riparte', (tester) async {
+    final log = CallLog();
+    final repo = FakeAuthRepository(log: log, userId: 'u-staff')
+      ..signOutError = Exception('rete');
+    final backend = FakePushBackend(log: log, sessionUser: () => repo.currentUserId);
+    captureDebugPrint();
+    await pumpShell(tester,
+        repo: repo, backend: backend, source: FakePushTokenSource(token: 'tok-1'));
+    await startedRegistrar(tester);
+    expect(backend.rows, {'tok-1': 'u-staff'});
+    await tester.tap(find.text('Esci'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(log.entries,
+        ['register:tok-1', 'unregister:tok-1', 'signOut', 'register:tok-1']);
+    expect(backend.rows, {'tok-1': 'u-staff'});
+  });
 }
