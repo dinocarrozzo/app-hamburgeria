@@ -7,7 +7,7 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 |---|---|
 | 1 Scaffold e strumenti | completato (verificato: test-db 1/1, flutter analyze/test verdi) |
 | 2+3 Menu, profili e ruoli (SQL) | completato e revisionato (3/3 file, 121 asserzioni) |
-| 4 Ordini e place_order | implementato (03_place_order 182 asserzioni, suite 4/4), in attesa di revisione |
+| 4 Ordini e place_order | implementato e revisionato; ritocchi §7 applicati direttamente a 0003/03 (on conflict → idempotency_conflict, telefono ≤ 30 / email ≤ 254, programmati ≤ 7 giorni, order_items.position; 03_place_order 208 asserzioni) |
 | 5 Workflow ordini + set_orders_enabled | in corso |
 | 6 Fedeltà | da fare |
 | 7 Novità e token push | da fare |

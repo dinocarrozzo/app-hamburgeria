@@ -38,9 +38,11 @@ create table public.order_items (
   unit_price numeric(8,2) not null check (unit_price >= 0),
   addons jsonb not null default '[]',
   removed_ingredients jsonb not null default '[]',
-  is_reward boolean not null default false
+  is_reward boolean not null default false,
+  -- posizione della riga nella richiesta (1..n): pannello e Pushover mostrano le righe in quest'ordine
+  position smallint not null check (position >= 1),
+  unique (order_id, position) -- l'indice univoco serve anche per le ricerche per order_id
 );
-create index order_items_order_id_idx on public.order_items(order_id);
 create index order_items_product_id_idx on public.order_items(product_id);
 
 create table public.notifications_outbox (
@@ -199,6 +201,12 @@ begin
   if char_length(p_address) > 300 then
     raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'indirizzo oltre 300 caratteri';
   end if;
+  if char_length(p_phone) > 30 then
+    raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'telefono oltre 30 caratteri';
+  end if;
+  if char_length(p_email) > 254 then
+    raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'email oltre 254 caratteri';
+  end if;
   if p_type is null or p_time_mode is null then
     raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'tipo e modalità orario obbligatori';
   end if;
@@ -243,6 +251,7 @@ begin
   else
     if p_requested_time is null
        or p_requested_time < now() + make_interval(mins => v_loc.min_lead_minutes)
+       or p_requested_time > now() + interval '7 days'
        or not public.opening_hours_contains(v_loc.opening_hours, p_requested_time) then
       raise exception using errcode = 'P0001', message = 'invalid_time';
     end if;
@@ -385,17 +394,23 @@ begin
     raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'totale oltre il massimo consentito';
   end if;
 
-  -- 13. insert
+  -- 13. insert. Il blocco del profilo serializza solo lo stesso utente: se un ALTRO utente ha
+  --     inserito la stessa chiave nel frattempo, "on conflict do nothing" non restituisce righe
+  --     e si risponde idempotency_conflict invece di un 23505 grezzo.
   insert into public.orders (idempotency_key, user_id, location_id, type, time_mode, requested_time,
                              subtotal, delivery_fee, total, phone, email, address, note)
   values (p_idempotency_key, v_uid, v_loc.id, p_type, p_time_mode, v_requested,
           v_subtotal, v_fee, v_total, v_phone, v_email, v_address, nullif(btrim(p_note), ''))
+  on conflict (idempotency_key) do nothing
   returning id into v_order_id;
+  if v_order_id is null then
+    raise exception using errcode = 'P0001', message = 'idempotency_conflict';
+  end if;
 
-  insert into public.order_items (order_id, product_id, product_name, quantity, unit_price, addons, removed_ingredients)
+  insert into public.order_items (order_id, product_id, product_name, quantity, unit_price, addons, removed_ingredients, position)
   select v_order_id, (l ->> 'product_id')::uuid, l ->> 'product_name', (l ->> 'quantity')::int,
-         (l ->> 'unit_price')::numeric, l -> 'addons', l -> 'removed_ingredients'
-    from jsonb_array_elements(v_lines) as t(l);
+         (l ->> 'unit_price')::numeric, l -> 'addons', l -> 'removed_ingredients', t.n::smallint
+    from jsonb_array_elements(v_lines) with ordinality as t(l, n);
 
   return v_order_id;
 end $$;

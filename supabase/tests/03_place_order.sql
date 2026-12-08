@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare il blocco della riga del profilo
-select plan(182);
+select plan(208);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti,
@@ -157,6 +157,17 @@ select is(public.opening_hours_contains('{"sun":[["02:00","03:00"]]}', '2026-10-
 select is(public.opening_hours_contains('{"sun":[["02:00","03:00"]]}', '2026-10-25 01:30:00+00'), true, 'DST: 02:30 CET (ora ripetuta)');
 select is(public.opening_hours_contains('{"sun":[["02:00","03:00"]]}', '2026-10-25 02:00:00+00'), false, 'DST: 03:00 CET fuori');
 select is(public.opening_hours_contains('{"sat":[["00:00","24:00"]]}', '2026-10-25 00:30:00+00'), false, 'DST: domenica non è sabato');
+-- ora legale 2026-03-29 (domenica): alle 01:00Z le 02:00 CET diventano 03:00 CEST; l'ora 02:00-03:00 locale non esiste
+select is(public.opening_hours_contains('{"sun":[["01:00","02:00"]]}', '2026-03-29 00:30:00+00'), true, 'DST primavera: 00:30Z = 01:30 CET');
+select is(public.opening_hours_contains('{"sun":[["01:00","02:00"]]}', '2026-03-29 00:59:59+00'), true, 'DST primavera: 00:59:59Z = 01:59:59 CET, ancora nella fascia 01-02');
+select is(public.opening_hours_contains('{"sun":[["02:00","03:00"]]}', '2026-03-29 00:59:59+00'), false, 'DST primavera: 01:59:59 CET non è nella fascia 02-03');
+select is(public.opening_hours_contains('{"sun":[["02:00","03:00"]]}', '2026-03-29 01:00:00+00'), false, 'DST primavera: 01:00Z = 03:00 CEST, fuori dalla fascia 02-03');
+select is(public.opening_hours_contains('{"sun":[["03:00","04:00"]]}', '2026-03-29 01:30:00+00'), true, 'DST primavera: 01:30Z = 03:30 CEST');
+select is(public.opening_hours_contains('{"sun":[["02:00","04:00"]]}', '2026-03-29 01:00:00+00'), true, 'DST primavera: fascia 02-04 aperta alle 03:00 CEST');
+select is((select count(*) from generate_series('2026-03-28 22:00:00+00'::timestamptz, '2026-03-29 03:00:00+00'::timestamptz, interval '1 minute') t
+  where public.opening_hours_contains('{"sun":[["02:00","03:00"]]}', t)), 0::bigint,
+  'DST primavera: una fascia che copre solo l''ora inesistente non è mai aperta');
+select is(public.opening_hours_contains('{"sun":[["03:00","04:00"]]}', '2026-03-29 01:59:59+00'), true, 'DST primavera: 01:59:59Z = 03:59:59 CEST');
 select is(public.opening_hours_contains('{}', '2026-10-19 12:00:00+02'), false, 'orari vuoti = chiuso');
 select is(public.opening_hours_contains('{"mon":[]}', '2026-10-19 12:00:00+02'), false, 'giorno con array vuoto = chiuso');
 select is(public.opening_hours_contains(null, '2026-10-19 12:00:00+02'), false, 'orari null = chiuso');
@@ -215,12 +226,25 @@ select test_h.close_open('00000000-0000-0000-0001-0000000000c1');
 select lives_ok($$select test_h.po(4, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000003', '1',
   array['00000000-0000-0000-0004-000000000004']::uuid[])), p_type => 'pickup')$$, 'gruppo obbligatorio con una scelta: ok');
 
+-- position: righe numerate 1..n nell'ordine della richiesta (non alfabetico, non per id)
+select lives_ok($$select test_h.po(5, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002'),
+  test_h.line('00000000-0000-0000-0003-000000000001'),
+  test_h.line('00000000-0000-0000-0003-000000000003', '1', array['00000000-0000-0000-0004-000000000004']::uuid[])), p_type => 'pickup')$$,
+  'ordine con tre righe');
+select is((select array_agg(i.product_name order by i.position) from public.order_items i join public.orders o on o.id = i.order_id
+  where o.idempotency_key = test_h.k(5)), array['Patatine','Bacon Burger','Menu'], 'righe ordinate per position = ordine della richiesta');
+select is((select array_agg(i.position order by i.position) from public.order_items i join public.orders o on o.id = i.order_id
+  where o.idempotency_key = test_h.k(5)), array[1,2,3]::smallint[], 'position = 1..n');
+select col_type_is('public', 'order_items', 'position', 'smallint', 'order_items.position smallint');
+select col_not_null('public', 'order_items', 'position', 'order_items.position not null');
+
 -- ===========================================================================
 -- Idempotenza
 -- ===========================================================================
 select is(test_h.po(1, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002'))),
   (select id from public.orders where idempotency_key = test_h.k(1)), 'stessa chiave -> stesso id');
-select is((select count(*) from public.orders where idempotency_key = test_h.k(1)), 1::bigint, 'stessa chiave -> una sola riga');
+select is((select total || '|' || subtotal || '|' || type || '|' || i.product_name from public.orders o join public.order_items i on i.order_id = o.id
+  where o.idempotency_key = test_h.k(1)), '12.50|10.50|delivery|Bacon Burger', 'retry con payload diverso: ordine originale invariato (totali e riga)');
 select is((select count(*) from public.order_items i join public.orders o on o.id = i.order_id where o.idempotency_key = test_h.k(1)), 1::bigint,
   'retry: righe non duplicate');
 select is(test_h.po(1, '"payload rotto"'), (select id from public.orders where idempotency_key = test_h.k(1)),
@@ -230,6 +254,29 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
 select throws_ok($$select test_h.po(1, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')))$$,
   'P0001', 'idempotency_conflict', 'chiave di un altro utente -> idempotency_conflict');
+
+-- Corsa simulata: un altro utente inserisce la stessa chiave DOPO i controlli di idempotenza e
+-- PRIMA dell'insert di place_order (trigger BEFORE INSERT di test che inserisce la riga "concorrente").
+-- Senza "on conflict do nothing" + controllo, il chiamante riceverebbe un 23505 grezzo.
+reset role;
+create function test_h.race_insert() returns trigger language plpgsql as $$
+begin
+  if pg_trigger_depth() = 1 and new.idempotency_key = test_h.k(130) then
+    insert into public.orders (idempotency_key, user_id, location_id, type, time_mode, subtotal, delivery_fee, total, phone)
+    values (new.idempotency_key, '00000000-0000-0000-0001-0000000000c2', new.location_id, 'pickup', 'asap', 0, 0, 0, '1');
+  end if;
+  return new;
+end $$;
+create trigger test_race before insert on public.orders for each row execute function test_h.race_insert();
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select throws_ok($$select test_h.po(130, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup')$$,
+  'P0001', 'idempotency_conflict', 'stessa chiave inserita da un altro utente in concorrenza -> idempotency_conflict (non 23505)');
+reset role;
+select is((select count(*) from public.orders where idempotency_key = test_h.k(130)), 0::bigint, 'corsa simulata: nessuna riga rimasta');
+drop trigger test_race on public.orders;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
 
 -- ===========================================================================
 -- Sede
@@ -331,6 +378,14 @@ select throws_ok($$select public.place_order(null, '00000000-0000-0000-0002-0000
   jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')))$$, 'P0001', 'invalid_request', 'chiave di idempotenza null -> invalid_request');
 select throws_ok($$select public.place_order(test_h.k(62), '00000000-0000-0000-0002-000000000001', null, 'asap', null, '333', null, null, null,
   jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')))$$, 'P0001', 'invalid_request', 'tipo null -> invalid_request');
+select lives_ok($$select test_h.po(63, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_phone => repeat('3', 30))$$, 'telefono di 30 caratteri: ok');
+select throws_ok($$select test_h.po(64, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_phone => repeat('3', 31))$$,
+  'P0001', 'invalid_request', 'telefono di 31 caratteri -> invalid_request');
+select lives_ok($$select test_h.po(65, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_email => repeat('e', 254))$$, 'email di 254 caratteri: ok');
+select is((select char_length(email) from public.orders where idempotency_key = test_h.k(65)), 254, 'email di 254 caratteri salvata intera');
+select throws_ok($$select test_h.po(66, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_email => repeat('e', 255))$$,
+  'P0001', 'invalid_request', 'email di 255 caratteri -> invalid_request');
+select test_h.close_open('00000000-0000-0000-0001-0000000000c1');
 
 -- ===========================================================================
 -- Payload malformati: sempre codici di dominio, mai errori di cast
@@ -376,6 +431,11 @@ select lives_ok($$select test_h.po(90, jsonb_build_array(test_h.line('00000000-0
 select is((select requested_time from public.orders where idempotency_key = test_h.k(90)), now() + interval '2 hours', 'scheduled: requested_time salvato');
 select lives_ok($$select test_h.po(91, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
   p_req => now() + interval '30 minutes')$$, 'scheduled esattamente a now()+min_lead: ok');
+select test_h.close_open('00000000-0000-0000-0001-0000000000c1');
+select lives_ok($$select test_h.po(87, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
+  p_req => now() + interval '7 days')$$, 'scheduled esattamente a now()+7 giorni: ok');
+select throws_ok($$select test_h.po(88, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
+  p_req => now() + interval '7 days 1 minute')$$, 'P0001', 'invalid_time', 'scheduled oltre 7 giorni (+1 minuto) -> invalid_time');
 select throws_ok($$select test_h.po(92, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
   p_req => now() - interval '1 hour')$$, 'P0001', 'invalid_time', 'scheduled nel passato -> invalid_time');
 select throws_ok($$select test_h.po(93, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
@@ -477,6 +537,18 @@ reset role;
 select is((select total || '/' || status from public.orders where idempotency_key = test_h.k(1)), '12.50/completato', 'ordine invariato dopo i tentativi del cliente');
 select is((select promised_time from public.orders where idempotency_key = test_h.k(1)), null, 'promised_time invariato');
 select is((select unit_price from public.order_items i join public.orders o on o.id = i.order_id where o.idempotency_key = test_h.k(1)), 8.00::numeric, 'riga invariata');
+
+-- cliente con location_id "stray" (non staff): vede solo i propri ordini, non quelli della sede
+update public.profiles set location_id = '00000000-0000-0000-0002-000000000001' where id = '00000000-0000-0000-0001-0000000000c2';
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
+select is((select count(*) from public.orders), (select count(*) from public.orders where user_id = '00000000-0000-0000-0001-0000000000c2'),
+  'cliente con sede stray vede solo i propri ordini');
+select is((select count(*) from public.orders where idempotency_key = test_h.k(1)), 0::bigint, 'cliente con sede stray non vede gli ordini della sede');
+select is((select count(*) from public.order_items i join public.orders o on o.id = i.order_id where o.idempotency_key = test_h.k(115)), 1::bigint,
+  'cliente con sede stray vede le righe dei propri ordini');
+select is((select count(*) from public.order_items), 1::bigint, 'cliente con sede stray: solo le righe del proprio ordine');
+reset role;
 
 -- staff della sede dell'ordine
 set local role authenticated;
