@@ -90,8 +90,12 @@ Deno.test('order_accepted', () => {
   });
 });
 Deno.test('order_accepted: non oggi -> dd/MM HH:mm; senza orario -> testo generico', () => {
-  assertEquals(buildMessage(cust('order_accepted', { promised_time: '2026-10-26T10:15:00Z' }), 'T', NOW)!.notification.body, 'Sarà pronto alle 26/10 11:15');
+  assertEquals(buildMessage(cust('order_accepted', { promised_time: '2026-10-26T10:15:00Z' }), 'T', NOW)!.notification.body, 'Sarà pronto il 26/10 alle 11:15');
   assertEquals(buildMessage(cust('order_accepted'), 'T', NOW)!.notification.body, 'Il tuo ordine è stato accettato');
+});
+Deno.test('order_time_changed: non oggi -> "il dd/MM alle HH:mm"', () => {
+  const m = buildMessage(cust('order_time_changed', { promised_time: '2026-10-24T20:30:00Z' }), 'T', NOW)!;
+  assertEquals(m.notification.body, 'Il nuovo orario previsto è il 24/10 alle 22:30');
 });
 Deno.test('order_time_changed', () => {
   const m = buildMessage(cust('order_time_changed', { promised_time: '2026-07-15T18:30:00Z' }), 'T', clock('2026-07-15T08:00:00Z'))!;
@@ -100,7 +104,7 @@ Deno.test('order_time_changed', () => {
 const statuses: Array<[string, string, string]> = [
   ['in_preparazione', 'Stiamo preparando il tuo ordine', 'Ti avviseremo appena è pronto'],
   ['pronto', 'Il tuo ordine è pronto', "Apri l'app per i dettagli"],
-  ['in_consegna', 'Il tuo ordine è in consegna', 'È stato consegnato al rider per la consegna'],
+  ['in_consegna', 'Il tuo ordine è in consegna', 'È stato affidato al rider: arriverà a breve'],
   ['completato', 'Buon appetito!', 'Il tuo ordine è completato'],
   ['annullato', 'Ordine annullato', 'Il tuo ordine è stato annullato'],
 ];

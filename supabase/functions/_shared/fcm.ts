@@ -37,11 +37,15 @@ export interface FcmClientOptions {
   /** Orologio in millisecondi. */
   now: () => number;
   cryptoImpl?: Crypto;
+  /** Timeout di ogni chiamata in uscita (OAuth e FCM); default 10 s. */
+  timeoutMs?: number;
 }
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 const REFRESH_MARGIN_MS = 60_000;
+const DEFAULT_TIMEOUT_MS = 10_000;
+const TOKEN_FAILURE_BACKOFF_MS = 30_000;
 
 /** Errori con messaggi fissi: mai il contenuto del secret. */
 export function loadServiceAccount(raw: string | undefined): ServiceAccount {
@@ -91,13 +95,13 @@ function parseError(text: string): FcmErrorInfo {
     const e = (JSON.parse(text) as { error?: Record<string, unknown> }).error;
     if (!e || typeof e !== 'object') return info;
     if (typeof e.status === 'string') info.status = e.status;
-    if (typeof e.message === 'string' && /\btoken\b/i.test(e.message)) info.tokenRelated = true;
+    if (e.message === 'The registration token is not a valid FCM registration token') info.tokenRelated = true;
     if (Array.isArray(e.details)) {
       for (const d of e.details as Array<Record<string, unknown>>) {
         if (typeof d?.errorCode === 'string') info.codes.push(d.errorCode);
         if (Array.isArray(d?.fieldViolations)) {
           for (const v of d.fieldViolations as Array<Record<string, unknown>>) {
-            if (typeof v?.field === 'string' && /token/i.test(v.field)) info.tokenRelated = true;
+            if (typeof v?.field === 'string' && /(^|\.)(registration_)?token$/i.test(v.field)) info.tokenRelated = true;
           }
         }
       }
@@ -109,7 +113,10 @@ function parseError(text: string): FcmErrorInfo {
 export function createFcmClient(opts: FcmClientOptions): FcmClient {
   const { serviceAccount, fetchFn, now } = opts;
   const subtle = (opts.cryptoImpl ?? crypto).subtle;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let cached: { token: string; expiresAt: number } | null = null;
+  let inflight: Promise<string> | null = null;
+  let failedUntil = 0;
   let keyPromise: Promise<CryptoKey> | null = null;
 
   const getKey = () =>
@@ -139,14 +146,29 @@ export function createFcmClient(opts: FcmClientOptions): FcmClient {
     return `${input}.${b64url(new Uint8Array(sig))}`;
   }
 
-  async function getAccessToken(): Promise<string> {
-    if (cached && now() < cached.expiresAt - REFRESH_MARGIN_MS) return cached.token;
+  /** Una sola richiesta OAuth in volo, condivisa dai chiamanti concorrenti; dopo un fallimento, 30 s di pausa. */
+  function getAccessToken(): Promise<string> {
+    if (cached && now() < cached.expiresAt - REFRESH_MARGIN_MS) return Promise.resolve(cached.token);
+    if (inflight) return inflight;
+    if (now() < failedUntil) return Promise.reject(new Error('token refresh in pausa dopo un errore'));
+    const p = fetchAccessToken().catch((e) => {
+      failedUntil = now() + TOKEN_FAILURE_BACKOFF_MS;
+      throw e;
+    }).finally(() => {
+      inflight = null;
+    });
+    inflight = p;
+    return p;
+  }
+
+  async function fetchAccessToken(): Promise<string> {
     const assertion = await buildJwt();
     const requestedAt = now();
     const res = await fetchFn(TOKEN_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
       await res.body?.cancel();
@@ -174,7 +196,11 @@ export function createFcmClient(opts: FcmClientOptions): FcmClient {
     const s = res.status;
     const detail = `HTTP ${s}${info.status ? ' ' + info.status : ''}${info.codes.length ? ' ' + info.codes.join(',') : ''}`;
     const has = (c: string) => info.status === c || info.codes.includes(c);
-    if (s === 404 || has('UNREGISTERED')) return { kind: 'invalid_token', detail };
+    if (has('UNREGISTERED')) return { kind: 'invalid_token', detail };
+    // Token di un altro progetto Firebase: specifico del token, da controllare prima del ramo 403/auth.
+    if (has('SENDER_ID_MISMATCH')) return { kind: 'invalid_token', detail };
+    // Un 404 senza corpo FCM riconoscibile (proxy, HTML, vuoto) non prova che il token sia morto.
+    if (s === 404) return info.status === 'NOT_FOUND' ? { kind: 'invalid_token', detail } : { kind: 'retry', detail };
     if (s === 401 || s === 403 || has('UNAUTHENTICATED') || has('PERMISSION_DENIED')) return { kind: 'auth', detail };
     if (s === 429 || s >= 500 || has('UNAVAILABLE') || has('INTERNAL') || has('QUOTA_EXCEEDED')) {
       const afterSeconds = retryAfter(res);
@@ -196,6 +222,7 @@ export function createFcmClient(opts: FcmClientOptions): FcmClient {
             method: 'POST',
             headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
             body: JSON.stringify({ message }),
+            signal: AbortSignal.timeout(timeoutMs),
           });
         } catch {
           return { kind: 'retry', detail: 'network error' };
@@ -204,7 +231,7 @@ export function createFcmClient(opts: FcmClientOptions): FcmClient {
         if (out.kind !== 'auth') return out;
         if (refreshed) return { kind: 'retry', detail: out.detail };
         refreshed = true;
-        cached = null;
+        if (cached?.token === accessToken) cached = null; // invalida una volta sola, non per ogni chiamante
       }
     } catch {
       return { kind: 'retry', detail: 'access token unavailable' };

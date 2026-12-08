@@ -19,6 +19,7 @@ interface Fakes {
   finishResult: (id: string) => boolean | Error;
   outcomes: (m: FcmMessage) => SendOutcome | Promise<SendOutcome>;
   claimHook?: () => void;
+  deleteError?: Error;
 }
 function setup(over: Partial<Fakes> = {}, depOver: Partial<Deps> = {}) {
   const f: Fakes = { batches: [], tokens: {}, finishResult: () => true, outcomes: () => ({ kind: 'ok' }), ...over };
@@ -48,7 +49,7 @@ function setup(over: Partial<Fakes> = {}, depOver: Partial<Deps> = {}) {
     },
     deleteTokens: (t) => {
       log.deleted.push(t);
-      return Promise.resolve();
+      return f.deleteError ? Promise.reject(f.deleteError) : Promise.resolve();
     },
   };
   const fcm: FcmClient = {
@@ -126,7 +127,7 @@ Deno.test('percorso felice: righe -> messaggi -> finish ok con il gettone attemp
   const r = await call(s.handler);
   assertEquals(r.status, 200);
   assertEquals(await r.json(), { claimed: 2, sent: 2, retried: 0, failed: 0, leaseLost: 0, invalidTokens: 0 });
-  assertEquals(s.log.claims, [50, 50]);
+  assertEquals(s.log.claims, [25, 25]);
   assertEquals(s.log.sent.map((m) => m.token), ['tok-u-1', 'tok-u-2']);
   assertEquals(s.log.sent[0].notification.title, 'Nuovo ordine — Centro');
   assertEquals(s.log.tokensFor, [['u-1', 'staff'], ['u-2', 'staff']]);
@@ -258,8 +259,8 @@ Deno.test('se anche finish lancia, il giro continua', async () => {
   const s = setup({ batches: [[row('1'), row('2')]], finishResult: (id) => (id === '1' ? new Error('x') : true) });
   const r = await call(s.handler);
   assertEquals(r.status, 200);
-  // riga 1: finish ok (lancia) + finish di ritento (lancia); riga 2: finish ok
-  assertEquals(s.log.finishes.map((f) => [f.id, f.ok]), [['1', true], ['1', false], ['2', true]]);
+  // riga 1: finish ok (lancia) + stesso finish ok riprovato una volta (lancia): niente conversione in ritento; riga 2: ok
+  assertEquals(s.log.finishes.map((f) => [f.id, f.ok]), [['1', true], ['1', true], ['2', true]]);
 });
 
 // ---- batch e budget ----
@@ -308,4 +309,48 @@ Deno.test('nessun segreto, token o testo di messaggio nei log o nella risposta',
   for (const secret of ['TOKEN-A', 'TOKEN-B', 'TOKEN-C', SECRET, 'PRIVATE-KEY-MATERIAL', 'Nuovo ordine', 'Centro']) {
     assertEquals(all.includes(secret), false, secret);
   }
+});
+
+// ---- fix round 1 ----
+Deno.test('deleteTokens che lancia dopo un invio riuscito: finish ok, nessun reinvio, conteggi corretti', async () => {
+  const s = setup({
+    batches: [[row('1')]], tokens: { 'u-1': ['good', 'dead'] }, deleteError: new Error('db down'),
+    outcomes: (m) => (m.token === 'dead' ? { kind: 'invalid_token' } : { kind: 'ok' }),
+  });
+  const r = await call(s.handler);
+  assertEquals(r.status, 200);
+  const body = await r.json();
+  assertEquals([body.claimed, body.sent, body.retried, body.invalidTokens], [1, 1, 0, 1]);
+  assertEquals(body.tokenDeleteFailures, 1);
+  assertEquals(s.log.finishes, [{ id: '1', attempts: 1, ok: true, error: null, retryIn: 0 }]);
+  assertEquals(s.log.sent.length, 2, 'nessun secondo giro di invii');
+});
+Deno.test('deleteTokens che lancia con soli esiti transitori: ritento come prima', async () => {
+  const s = setup({
+    batches: [[row('1', { attempts: 2 })]], tokens: { 'u-1': ['a', 'dead'] }, deleteError: new Error('db down'),
+    outcomes: (m) => (m.token === 'dead' ? { kind: 'invalid_token' } : { kind: 'retry' }),
+  });
+  const body = await (await call(s.handler)).json();
+  assertEquals([body.sent, body.retried], [0, 1]);
+  assertEquals([s.log.finishes[0].ok, s.log.finishes[0].retryIn], [false, 60]);
+});
+Deno.test('budget per riga: si ferma a metà batch, le righe non inviate non vengono chiuse né contate come fallite', async () => {
+  let t = 0;
+  const s = setup({
+    batches: [[row('1'), row('2'), row('3'), row('4')], [row('5')]],
+    outcomes: () => { t += 15_000; return { kind: 'ok' }; },
+  }, { now: () => t });
+  const r = await call(s.handler);
+  const body = await r.json();
+  assertEquals(s.log.finishes.map((f) => f.id), ['1', '2']); // 0s e 15s < 20s; a 30s stop
+  assertEquals(s.log.claims.length, 1, 'non si reclama più dopo il budget');
+  assertEquals([body.sent, body.retried, body.failed, body.leaseLost], [2, 0, 0, 0]);
+  assertEquals(body.claimed, 4);
+});
+Deno.test('finish ok fallisce una volta: stesso finish ok riprovato e contato come inviato', async () => {
+  let n = 0;
+  const s = setup({ batches: [[row('1')]], finishResult: () => (++n === 1 ? new Error('blip') : true) });
+  const body = await (await call(s.handler)).json();
+  assertEquals(s.log.finishes.map((f) => f.ok), [true, true]);
+  assertEquals([body.sent, body.retried], [1, 0]);
 });

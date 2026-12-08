@@ -16,17 +16,24 @@ const errBody = (code: number, status: string, extra: Record<string, unknown> = 
   new Response(JSON.stringify({ error: { code, status, message: 'm', ...extra } }), { status: code });
 
 /** fetch finto: l'endpoint del token risponde con tokenResponse, FCM con la coda di risposte. */
-function fakeFetch(fcmReplies: Array<Response | Error>, tokenReplies?: Array<Response | Error>) {
+type Reply = Response | Error | 'hang' | Promise<Response>;
+/** 'hang': non risponde finché la richiesta non viene annullata (senza signal, dopo 1 s risponde 200: il test fallisce). */
+const hang = (init?: RequestInit) =>
+  new Promise<Response>((resolve, reject) => {
+    const t = setTimeout(() => resolve(new Response('{}', { status: 200 })), 1000);
+    init?.signal?.addEventListener('abort', () => {
+      clearTimeout(t);
+      reject(new DOMException('aborted', 'TimeoutError'));
+    });
+  });
+const settle = (r: Reply, init?: RequestInit) => r === 'hang' ? hang(init) : r instanceof Promise ? r : r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
+function fakeFetch(fcmReplies: Reply[], tokenReplies?: Reply[]) {
   const calls: Call[] = [];
   const fn = (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, init: init ?? {} });
-    if (url === 'https://oauth2.googleapis.com/token') {
-      const r = tokenReplies?.shift() ?? tokenResponse();
-      return r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
-    }
-    const r = fcmReplies.shift() ?? new Response('{}', { status: 200 });
-    return r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
+    if (url === 'https://oauth2.googleapis.com/token') return settle(tokenReplies?.shift() ?? tokenResponse(), init);
+    return settle(fcmReplies.shift() ?? new Response('{}', { status: 200 }), init);
   };
   return { fn: fn as typeof fetch, calls, tokenCalls: () => calls.filter((c) => c.url.includes('oauth2')), fcmCalls: () => calls.filter((c) => c.url.includes('fcm.googleapis')) };
 }
@@ -151,7 +158,13 @@ const table: Array<[string, () => Response | Error, Expect]> = [
   ['QUOTA_EXCEEDED', () => errBody(429, 'RESOURCE_EXHAUSTED', { details: [{ errorCode: 'QUOTA_EXCEEDED' }] }), { kind: 'retry' }],
   ['errore di rete', () => new TypeError('network down'), { kind: 'retry' }],
   ['400 generico senza corpo JSON', () => new Response('<html>bad</html>', { status: 400 }), { kind: 'fail' }],
-  ['403 SENDER_ID_MISMATCH -> auth poi retry', () => errBody(403, 'PERMISSION_DENIED', { details: [{ errorCode: 'SENDER_ID_MISMATCH' }] }), { kind: 'retry' }],
+  ['403 SENDER_ID_MISMATCH (token di un altro progetto)', () => errBody(403, 'PERMISSION_DENIED', { details: [{ errorCode: 'SENDER_ID_MISMATCH' }] }), { kind: 'invalid_token' }],
+  ['SENDER_ID_MISMATCH come status', () => errBody(403, 'SENDER_ID_MISMATCH'), { kind: 'invalid_token' }],
+  ['404 con corpo HTML (proxy) -> retry', () => new Response('<html>not found</html>', { status: 404 }), { kind: 'retry' }],
+  ['404 con corpo vuoto -> retry', () => new Response('', { status: 404 }), { kind: 'retry' }],
+  ['404 JSON con altro status -> retry', () => errBody(404, 'SOMETHING_ELSE'), { kind: 'retry' }],
+  ['400 INVALID_ARGUMENT con "token" solo nel messaggio -> fail', () => errBody(400, 'INVALID_ARGUMENT', { message: 'Invalid value at message.data: token is reserved' }), { kind: 'fail' }],
+  ['400 INVALID_ARGUMENT, fieldViolation su campo non token -> fail', () => errBody(400, 'INVALID_ARGUMENT', { details: [{ fieldViolations: [{ field: 'message.android.ttl', description: 'bad' }] }] }), { kind: 'fail' }],
   ['422', () => errBody(422, 'X'), { kind: 'fail' }],
 ];
 for (const [label, mk, expected] of table) {
@@ -187,11 +200,88 @@ Deno.test('send: due 401 consecutivi -> retry, niente ulteriori tentativi', asyn
   assertEquals(f.tokenCalls().length, 2);
 });
 
-Deno.test('send: PERMISSION_DENIED con 200-like status string -> auth gestito', async () => {
+Deno.test('send: 403 PERMISSION_DENIED generico resta auth (rinnovo del token e secondo tentativo)', async () => {
   const { serviceAccount } = await makeServiceAccount();
   const f = fakeFetch([errBody(403, 'PERMISSION_DENIED'), new Response('{}', { status: 200 })]);
   const c = createFcmClient({ serviceAccount, fetchFn: f.fn, now: () => 1_800_000_000_000 });
   assertEquals(await c.send(msg), { kind: 'ok' });
+  assertEquals(f.tokenCalls().length, 2);
+  assertEquals(f.fcmCalls().length, 2);
+});
+
+Deno.test('timeout: signal su entrambe le chiamate; FCM che non risponde -> retry', async () => {
+  const { serviceAccount } = await makeServiceAccount();
+  const f = fakeFetch([]);
+  const c = createFcmClient({ serviceAccount, fetchFn: f.fn, now: () => 1_800_000_000_000 });
+  assertEquals(await c.send(msg), { kind: 'ok' });
+  assert(f.tokenCalls()[0].init.signal instanceof AbortSignal, 'signal sul token endpoint');
+  assert(f.fcmCalls()[0].init.signal instanceof AbortSignal, 'signal su FCM');
+  const f2 = fakeFetch(['hang']);
+  const c2 = createFcmClient({ serviceAccount, fetchFn: f2.fn, now: () => 1_800_000_000_000, timeoutMs: 30 });
+  assertEquals((await c2.send(msg)).kind, 'retry');
+});
+Deno.test('timeout: endpoint OAuth che non risponde -> retry', async () => {
+  const { serviceAccount } = await makeServiceAccount();
+  const f = fakeFetch([], ['hang']);
+  const c = createFcmClient({ serviceAccount, fetchFn: f.fn, now: () => 1_800_000_000_000, timeoutMs: 30 });
+  assertEquals((await c.send(msg)).kind, 'retry');
+  assertEquals(f.fcmCalls().length, 0);
+});
+
+Deno.test('refresh condiviso: 4 send concorrenti a cache fredda -> una sola chiamata OAuth', async () => {
+  const { serviceAccount } = await makeServiceAccount();
+  const f = fakeFetch([]);
+  const c = createFcmClient({ serviceAccount, fetchFn: f.fn, now: () => 1_800_000_000_000 });
+  const r = await Promise.all([c.send(msg), c.send(msg), c.send(msg), c.send(msg)]);
+  assertEquals(r.map((x) => x.kind), ['ok', 'ok', 'ok', 'ok']);
+  assertEquals(f.tokenCalls().length, 1);
+});
+Deno.test('401 concorrenti: la cache si invalida una volta sola (2 chiamate OAuth in tutto)', async () => {
+  const { serviceAccount } = await makeServiceAccount();
+  const f = fakeFetch(
+    [1, 2, 3, 4].map(() => errBody(401, 'UNAUTHENTICATED')),
+    [tokenResponse('OLD'), tokenResponse('NEW'), tokenResponse('NEWER')],
+  );
+  const c = createFcmClient({ serviceAccount, fetchFn: f.fn, now: () => 1_800_000_000_000 });
+  const r = await Promise.all([c.send(msg), c.send(msg), c.send(msg), c.send(msg)]);
+  assertEquals(r.map((x) => x.kind), ['ok', 'ok', 'ok', 'ok']);
+  assertEquals(f.tokenCalls().length, 2);
+});
+Deno.test('401 in ritardo con il vecchio token non invalida il token già rinnovato', async () => {
+  const { serviceAccount } = await makeServiceAccount();
+  const late = new Promise<Response>((r) => setTimeout(() => r(errBody(401, 'UNAUTHENTICATED')), 150));
+  const f = fakeFetch([errBody(401, 'UNAUTHENTICATED'), late], [tokenResponse('OLD'), tokenResponse('NEW'), tokenResponse('NEWER')]);
+  const c = createFcmClient({ serviceAccount, fetchFn: f.fn, now: () => 1_800_000_000_000 });
+  const r = await Promise.all([c.send(msg), c.send(msg)]);
+  assertEquals(r.map((x) => x.kind), ['ok', 'ok']);
+  assertEquals(f.tokenCalls().length, 2);
+});
+Deno.test('cache negativa: dopo un fallimento OAuth niente nuove chiamate per 30 s (retry)', async () => {
+  const { serviceAccount } = await makeServiceAccount();
+  const f = fakeFetch([], [new Response('{}', { status: 500 }), tokenResponse('OK')]);
+  let t = 1_800_000_000_000;
+  const c = createFcmClient({ serviceAccount, fetchFn: f.fn, now: () => t });
+  assertEquals((await c.send(msg)).kind, 'retry');
+  assertEquals(f.tokenCalls().length, 1);
+  t += 29_999;
+  assertEquals((await c.send(msg)).kind, 'retry');
+  assertEquals(f.tokenCalls().length, 1, 'nessuna nuova chiamata entro 30 s');
+  assertEquals(f.fcmCalls().length, 0);
+  t += 1;
+  assertEquals(await c.send(msg), { kind: 'ok' });
+  assertEquals(f.tokenCalls().length, 2);
+});
+
+Deno.test('loadServiceAccount + firma: JSON con \\n codificati e con backslash-n letterali', async () => {
+  const { serviceAccount, publicKey } = await makeServiceAccount();
+  for (const key of [serviceAccount.private_key, serviceAccount.private_key.replaceAll('\n', '\\n')]) {
+    const sa = loadServiceAccount(JSON.stringify({ ...serviceAccount, private_key: key }));
+    const f = fakeFetch([]);
+    const c = createFcmClient({ serviceAccount: sa, fetchFn: f.fn, now: () => 1_800_000_000_000 });
+    assertEquals(await c.getAccessToken(), 'ya29.test-access');
+    const [h, p, sig] = new URLSearchParams(String(f.tokenCalls()[0].init.body)).get('assertion')!.split('.');
+    assert(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, b64uDecode(sig), new TextEncoder().encode(`${h}.${p}`)));
+  }
 });
 
 Deno.test('send: non lancia mai (token endpoint in errore -> retry)', async () => {

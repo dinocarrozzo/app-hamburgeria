@@ -16,6 +16,10 @@ export interface Deps {
   batchSize?: number;
 }
 
+// Tempi: la presa (lease) dura 2 minuti. Il budget (20 s) è controllato prima di OGNI riga e ogni chiamata
+// in uscita ha timeout di 10 s (fcm.ts): budget + il caso peggiore di una riga (~20 s) resta ben sotto i 120 s.
+// Le righe prese ma non inviate per budget esaurito restano senza finish: la presa scade e vengono riprese.
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -28,15 +32,15 @@ export function backoffSeconds(attempts: number): number {
 }
 
 type RowResult =
-  | { kind: 'ok'; invalid: number }
-  | { kind: 'retry'; invalid: number; error: string; retryIn: number }
-  | { kind: 'fail'; invalid: number; error: string };
+  | { kind: 'ok'; invalid: number; deleteFailed?: boolean }
+  | { kind: 'retry'; invalid: number; error: string; retryIn: number; deleteFailed?: boolean }
+  | { kind: 'fail'; invalid: number; error: string; deleteFailed?: boolean };
 
 const cap = (s: string) => s.slice(0, 200);
 
 export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
   const budgetMs = deps.budgetMs ?? 20_000;
-  const batchSize = deps.batchSize ?? 50;
+  const batchSize = deps.batchSize ?? 25;
 
   async function deliver(row: OutboxRow, fcm: FcmClient): Promise<RowResult> {
     if (!row.user_id) return { kind: 'ok', invalid: 0 };
@@ -54,10 +58,18 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     );
 
     const invalidTokens = outcomes.filter((o) => o.out.kind === 'invalid_token').map((o) => o.token);
-    if (invalidTokens.length > 0) await deps.repo.deleteTokens(invalidTokens);
+    // La cancellazione non decide l'esito della riga: se fallisce, i token non validi verranno ritrovati al prossimo invio.
+    let deleteFailed = false;
+    if (invalidTokens.length > 0) {
+      try {
+        await deps.repo.deleteTokens(invalidTokens);
+      } catch {
+        deleteFailed = true;
+      }
+    }
     const invalid = invalidTokens.length;
 
-    if (outcomes.some((o) => o.out.kind === 'ok')) return { kind: 'ok', invalid };
+    if (outcomes.some((o) => o.out.kind === 'ok')) return { kind: 'ok', invalid, deleteFailed };
     const transient = outcomes.filter((o) => o.out.kind === 'retry' || o.out.kind === 'auth');
     if (transient.length > 0) {
       let retryIn = backoffSeconds(row.attempts);
@@ -65,14 +77,14 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         if (o.out.kind === 'retry' && o.out.afterSeconds !== undefined) retryIn = Math.max(retryIn, Math.ceil(o.out.afterSeconds));
       }
       const details = [...new Set(transient.map((o) => (o.out as { detail?: string }).detail ?? o.out.kind))].join('; ');
-      return { kind: 'retry', invalid, retryIn: Math.min(MAX_DB_RETRY_S, retryIn), error: cap(`transient: ${details}`) };
+      return { kind: 'retry', invalid, deleteFailed, retryIn: Math.min(MAX_DB_RETRY_S, retryIn), error: cap(`transient: ${details}`) };
     }
     const fails = outcomes.filter((o) => o.out.kind === 'fail');
     if (fails.length > 0) {
       const details = [...new Set(fails.map((o) => (o.out as { detail?: string }).detail ?? 'fail'))].join('; ');
-      return { kind: 'fail', invalid, error: cap(`permanent: ${details}`) };
+      return { kind: 'fail', invalid, deleteFailed, error: cap(`permanent: ${details}`) };
     }
-    return { kind: 'ok', invalid }; // solo token non validi: nulla da consegnare
+    return { kind: 'ok', invalid, deleteFailed }; // solo token non validi: nulla da consegnare
   }
 
   return async (req) => {
@@ -87,9 +99,11 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     }
 
     const counts = { claimed: 0, sent: 0, retried: 0, failed: 0, leaseLost: 0, invalidTokens: 0 };
+    let deleteFailures = 0;
+    let outOfBudget = false;
     const start = deps.now();
     let first = true;
-    while (deps.now() - start < budgetMs) {
+    while (!outOfBudget && deps.now() - start < budgetMs) {
       let rows: OutboxRow[];
       try {
         rows = await deps.repo.claim(batchSize);
@@ -102,6 +116,10 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       counts.claimed += rows.length;
 
       for (const row of rows) {
+        if (deps.now() - start >= budgetMs) {
+          outOfBudget = true; // le righe restanti non si chiudono: la presa scade e vengono riprese
+          break;
+        }
         let result: RowResult;
         try {
           result = await deliver(row, fcm);
@@ -112,26 +130,30 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
           };
         }
         counts.invalidTokens += result.invalid;
+        if (result.deleteFailed) deleteFailures++;
+        const finishOnce = () =>
+          result.kind === 'ok'
+            ? deps.repo.finish(row.id, row.attempts, true, null, 0)
+            : result.kind === 'retry'
+            ? deps.repo.finish(row.id, row.attempts, false, result.error, result.retryIn)
+            : deps.repo.finish(row.id, row.attempts, false, result.error, FAIL_RETRY_S);
+        let closed: boolean;
         try {
-          let closed: boolean;
-          if (result.kind === 'ok') closed = await deps.repo.finish(row.id, row.attempts, true, null, 0);
-          else if (result.kind === 'retry') closed = await deps.repo.finish(row.id, row.attempts, false, result.error, result.retryIn);
-          else closed = await deps.repo.finish(row.id, row.attempts, false, result.error, FAIL_RETRY_S);
-          if (!closed) counts.leaseLost++;
-          else if (result.kind === 'ok') counts.sent++;
-          else if (result.kind === 'retry') counts.retried++;
-          else counts.failed++;
+          closed = await finishOnce();
         } catch {
-          // finish non riuscito: la presa scade e il messaggio viene ripreso; un ultimo tentativo di ritento
           try {
-            const closed = await deps.repo.finish(row.id, row.attempts, false, 'transient: finish failed', backoffSeconds(row.attempts));
-            if (closed) counts.retried++;
-            else counts.leaseLost++;
-          } catch { /* lascia scadere la presa */ }
+            closed = await finishOnce(); // stesso finish, una sola volta; mai convertito in ritento
+          } catch {
+            continue; // la presa scade e la riga viene ripresa
+          }
         }
+        if (!closed) counts.leaseLost++;
+        else if (result.kind === 'ok') counts.sent++;
+        else if (result.kind === 'retry') counts.retried++;
+        else counts.failed++;
       }
     }
-    return json(200, counts);
+    return json(200, deleteFailures > 0 ? { ...counts, tokenDeleteFailures: deleteFailures } : counts);
   };
 }
 
