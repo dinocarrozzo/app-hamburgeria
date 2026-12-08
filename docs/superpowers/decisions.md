@@ -97,3 +97,12 @@ Rinvii degli avvisi non raggruppati; ordinamento dei rinvii non garantito; debou
 - **CLI Supabase:** `scripts/setup-env.sh` fissa `supabase@2` (la 3.x scrive `config.jsonc` invece di `config.toml`). `major_version = 17` in `config.toml` resta com'è; i test locali girano su Postgres 16.
 - **Ricostruzione = design finale diretto:** le colonne/vincoli nati dalle correzioni (`locations.orders_supported`, CHECK sugli orari di apertura, `products.category_id ON DELETE RESTRICT`, limiti su punti e premi, `category_ids` mai vuoto) vanno inseriti direttamente nelle migrazioni "naturali" invece che in migrazioni correttive. I numeri delle migrazioni possono quindi differire dal piano; il README elenca l'ordine reale.
 - **Registro di avanzamento** in `docs/superpowers/progress.md` (committato): aggiornarlo e fare `git push` dopo ogni task.
+
+## 7. Ritocchi decisi dopo la revisione del Task 4 (ricostruzione)
+
+- `place_order`: l'insert dell'ordine usa `on conflict (idempotency_key) do nothing returning id`; se non restituisce nulla → `idempotency_conflict` (due utenti con la stessa chiave nello stesso istante non devono ricevere un 23505 grezzo). `p_phone` ≤ 30 caratteri e `p_email` ≤ 254 → `invalid_request`.
+- Ordini programmati: massimo **7 giorni** in avanti (`invalid_time`).
+- `order_items.position smallint not null` (riempita con `ordinality` nell'insert): pannello e Pushover mostrano le righe in quest'ordine.
+- Modificare direttamente `0003_orders.sql` e `03_place_order.sql` è lecito (nulla è ancora in produzione); lasciare traccia nel registro.
+- Le policy che servono sia ad anon sia all'admin vanno separate (policy pubblica `active` per anon/authenticated + policy admin solo per authenticated), perché `is_admin()` non è eseguibile da anon (es. `rewards`).
+- La cancellazione di una sede con staff assegnato fallisce (CHECK `staff` richiede `location_id`): comportamento voluto, da coprire con un test.
