@@ -150,3 +150,19 @@ Ogni fase ha la sua spec/piano/implementazione.
 - Tempo minimo tra invio ordine e orario richiesto, per sede.
 - Zone e costi di consegna di Lequile.
 - Documentazione dell'API iPratico (rinviata alla fase 4).
+
+## 12. Estensione richiesta il 2026-12-08: notifiche push, rider e gestione (DA PROGETTARE)
+
+Requisiti espressi dal committente (parole sue, riassunte):
+- **Notifiche push ai clienti:** ordine accettato (con l'orario comunicato), avanzamento dell'ordine, messaggi/avvisi dal fattorino, **promozioni e informazioni commerciali utili** (solo con consenso esplicito).
+- **Gestione backend:** pannello per accettare gli ordini, **assegnare il rider** all'ordine, inviare le promozioni.
+- **App per il fattorino (rider):** riceve l'assegnazione, **accetta l'ordine**, aggiorna lo stato della consegna e **condivide la posizione** con il negozio (rider/pannello) e con il cliente.
+
+Questioni aperte da decidere prima di progettare (non ancora risolte):
+1. App rider separata dall'app cliente (stesso codice Flutter, due app negli store) oppure modalità riservata dentro l'app cliente.
+2. Chi assegna: lo staff dal pannello (ipotesi di partenza), il rider da un elenco, o assegnazione automatica.
+3. Posizione in tempo reale: solo durante la consegna; il cliente vede una mappa o solo "il rider è in arrivo"; fornitore delle mappe (costi) e informativa privacy/consenso del rider.
+4. Promozioni: chi le invia e come (testo libero dal pannello, segmentazione per sede, limiti di frequenza), consenso già modellato in `push_tokens.marketing_consent`.
+5. Rider dipendenti con il proprio telefono oppure dispositivi forniti; più rider per sede.
+
+Ganci da prevedere nel backend (a basso costo ora, costosi dopo): ruolo `rider` legato a una sede, `orders.rider_id` nullable, tabella delle assegnazioni con esito (assegnato/accettato/rifiutato), tabella delle posizioni con scadenza breve (cancellate a consegna conclusa), invio push dal backend (FCM) alimentato dalla coda `notifications_outbox` già prevista, tabella delle campagne promozionali. Da decidere se inserirli già nella Fase 1 o in una migrazione successiva.
