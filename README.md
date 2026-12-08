@@ -41,4 +41,30 @@ cluster contemporaneamente. La verifica sul vero Supabase avviene al deploy.
 ## Segreti
 
 Mai nel repository (solo come secrets di Supabase o variabili d'ambiente):
-`PUSHOVER_TOKEN`, `PUSHOVER_USER`, `WEBHOOK_SECRET`.
+`FIREBASE_SERVICE_ACCOUNT`, `WEBHOOK_SECRET` (Pushover non si usa più, vedi decisions.md §9).
+
+## Notifiche push (FCM)
+
+La Edge Function `send-push` svuota `notifications_outbox` e invia con FCM HTTP v1 (testi in
+`supabase/functions/_shared/push_templates.ts`). Il database la sveglia (trigger sull'inserimento e
+job `push-outbox-drain`) con l'header `x-webhook-secret`; non usa JWT (`verify_jwt = false`).
+
+Secrets della funzione (mai nel repository):
+
+```
+supabase secrets set FIREBASE_SERVICE_ACCOUNT="$(cat service-account.json)"   # JSON scaricato da Firebase
+supabase secrets set WEBHOOK_SECRET="<stringa-casuale-lunga>"
+```
+
+`SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sono già forniti da Supabase. Deploy:
+`supabase functions deploy send-push --no-verify-jwt`.
+
+Impostazioni del database (stesso valore di `WEBHOOK_SECRET`), poi `select public.schedule_push_jobs();`:
+
+```
+alter database postgres set app.settings.functions_url = 'https://<ref>.supabase.co/functions/v1';
+alter database postgres set app.settings.webhook_secret = '<stringa-casuale-lunga>';
+alter database postgres set app.settings.unseen_reminder_minutes = '5';   -- opzionale (default 5)
+```
+
+La guida completa al deploy arriva con il Task 13.

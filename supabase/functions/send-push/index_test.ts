@@ -1,0 +1,311 @@
+import { assert, assertEquals } from 'jsr:@std/assert@1';
+import { createHandler, type Deps } from './index.ts';
+import type { FcmClient, FcmMessage, SendOutcome, ServiceAccount } from '../_shared/fcm.ts';
+import type { OutboxRow, PushRepo } from '../_shared/push_repo.ts';
+
+const SECRET = 'whsec-test-123';
+const SA = JSON.stringify({ client_email: 'svc@p.iam', private_key: 'PRIVATE-KEY-MATERIAL', project_id: 'p' });
+const OID = 'aaaaaaaa-0000-0000-0000-000000000001';
+
+const row = (id: string, over: Partial<OutboxRow> = {}): OutboxRow => ({
+  id, user_id: 'u-' + id, app: 'staff', kind: 'new_order', attempts: 1,
+  payload: { order_id: OID, location_id: 'l1', location_name: 'Centro', type: 'delivery', items_count: 2, time_mode: 'asap', requested_time: null, total: 10 },
+  ...over,
+});
+
+interface Fakes {
+  batches: OutboxRow[][];
+  tokens: Record<string, string[] | Error>;
+  finishResult: (id: string) => boolean | Error;
+  outcomes: (m: FcmMessage) => SendOutcome | Promise<SendOutcome>;
+  claimHook?: () => void;
+}
+function setup(over: Partial<Fakes> = {}, depOver: Partial<Deps> = {}) {
+  const f: Fakes = { batches: [], tokens: {}, finishResult: () => true, outcomes: () => ({ kind: 'ok' }), ...over };
+  const log = {
+    claims: [] as number[],
+    finishes: [] as Array<{ id: string; attempts: number; ok: boolean; error: string | null; retryIn: number }>,
+    deleted: [] as string[][],
+    sent: [] as FcmMessage[],
+    tokensFor: [] as Array<[string, string]>,
+    createFcm: 0,
+  };
+  const repo: PushRepo = {
+    claim: (limit) => {
+      log.claims.push(limit);
+      f.claimHook?.();
+      return Promise.resolve(f.batches.shift() ?? []);
+    },
+    finish: (id, attempts, ok, error, retryIn) => {
+      log.finishes.push({ id, attempts, ok, error, retryIn });
+      const r = f.finishResult(id);
+      return r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
+    },
+    tokensFor: (u, a) => {
+      log.tokensFor.push([u, a]);
+      const t = f.tokens[u] ?? ['tok-' + u];
+      return t instanceof Error ? Promise.reject(t) : Promise.resolve(t);
+    },
+    deleteTokens: (t) => {
+      log.deleted.push(t);
+      return Promise.resolve();
+    },
+  };
+  const fcm: FcmClient = {
+    getAccessToken: () => Promise.resolve('x'),
+    send: (m) => {
+      log.sent.push(m);
+      return Promise.resolve(f.outcomes(m));
+    },
+  };
+  const env = (k: string) => ({ WEBHOOK_SECRET: SECRET, FIREBASE_SERVICE_ACCOUNT: SA } as Record<string, string>)[k];
+  const deps: Deps = {
+    env, repo,
+    createFcm: (_sa: ServiceAccount) => { log.createFcm++; return fcm; },
+    now: () => 0,
+    ...depOver,
+  };
+  return { handler: createHandler(deps), log, f };
+}
+const call = (h: (r: Request) => Promise<Response>, headers: Record<string, string> = { 'x-webhook-secret': SECRET }) =>
+  h(new Request('https://x.test/send-push', { method: 'POST', headers, body: '{}' }));
+
+// ---- guardia ----
+for (const [label, secret] of [['non impostato', undefined], ['vuoto', '']] as const) {
+  for (const [hl, headers] of [['mancante', {}], ['vuoto', { 'x-webhook-secret': '' }], ['valorizzato', { 'x-webhook-secret': 'x' }]] as const) {
+    Deno.test(`guardia: WEBHOOK_SECRET ${label}, header ${hl} -> 401, niente claim/fcm`, async () => {
+      const s = setup({ batches: [[row('1')]] }, {
+        env: (k) => (k === 'WEBHOOK_SECRET' ? secret : k === 'FIREBASE_SERVICE_ACCOUNT' ? SA : undefined),
+      });
+      const r = await call(s.handler, headers);
+      assertEquals(r.status, 401);
+      await r.body?.cancel();
+      assertEquals(s.log.claims.length, 0);
+      assertEquals(s.log.createFcm, 0);
+      assertEquals(s.log.sent.length, 0);
+    });
+  }
+}
+Deno.test('guardia: segreto sbagliato -> 401; GET -> 405; nessun accesso a repo/fcm', async () => {
+  const s = setup({ batches: [[row('1')]] });
+  const r1 = await call(s.handler, { 'x-webhook-secret': 'nope' });
+  assertEquals(r1.status, 401);
+  await r1.body?.cancel();
+  const r2 = await s.handler(new Request('https://x.test/', { method: 'GET', headers: { 'x-webhook-secret': SECRET } }));
+  assertEquals(r2.status, 405);
+  await r2.body?.cancel();
+  assertEquals(s.log.claims.length + s.log.createFcm, 0);
+});
+
+// ---- configurazione ----
+for (const [label, sa] of [['assente', undefined], ['vuoto', ''], ['non JSON', 'zzz'], ['incompleto', '{"client_email":"a"}']] as const) {
+  Deno.test(`service account ${label} -> 500 server_misconfigured, nessun claim`, async () => {
+    const s = setup({ batches: [[row('1')]] }, { env: (k) => (k === 'WEBHOOK_SECRET' ? SECRET : k === 'FIREBASE_SERVICE_ACCOUNT' ? sa : undefined) });
+    const r = await call(s.handler);
+    assertEquals(r.status, 500);
+    assertEquals(await r.json(), { error: 'server_misconfigured' });
+    assertEquals(s.log.claims.length, 0);
+  });
+}
+Deno.test('claim che fallisce al primo giro -> 500 claim_failed senza dettagli', async () => {
+  const h = createHandler({
+    env: (k) => ({ WEBHOOK_SECRET: SECRET, FIREBASE_SERVICE_ACCOUNT: SA } as Record<string, string>)[k],
+    repo: { claim: () => Promise.reject(new Error('db password=hunter2')), finish: () => Promise.resolve(true), tokensFor: () => Promise.resolve([]), deleteTokens: () => Promise.resolve() },
+    createFcm: () => ({ getAccessToken: () => Promise.resolve(''), send: () => Promise.resolve({ kind: 'ok' }) }),
+    now: () => 0,
+  });
+  const r = await call(h);
+  assertEquals(r.status, 500);
+  const t = await r.text();
+  assertEquals(t.includes('hunter2'), false);
+});
+
+// ---- flusso ----
+Deno.test('percorso felice: righe -> messaggi -> finish ok con il gettone attempts', async () => {
+  const s = setup({ batches: [[row('1', { attempts: 1 }), row('2', { attempts: 3 })]] });
+  const r = await call(s.handler);
+  assertEquals(r.status, 200);
+  assertEquals(await r.json(), { claimed: 2, sent: 2, retried: 0, failed: 0, leaseLost: 0, invalidTokens: 0 });
+  assertEquals(s.log.claims, [50, 50]);
+  assertEquals(s.log.sent.map((m) => m.token), ['tok-u-1', 'tok-u-2']);
+  assertEquals(s.log.sent[0].notification.title, 'Nuovo ordine — Centro');
+  assertEquals(s.log.tokensFor, [['u-1', 'staff'], ['u-2', 'staff']]);
+  assertEquals(s.log.finishes, [
+    { id: '1', attempts: 1, ok: true, error: null, retryIn: 0 },
+    { id: '2', attempts: 3, ok: true, error: null, retryIn: 0 },
+  ]);
+});
+Deno.test('nessun token -> finish ok senza errore', async () => {
+  const s = setup({ batches: [[row('1')]], tokens: { 'u-1': [] } });
+  const r = await call(s.handler);
+  assertEquals((await r.json()).sent, 1);
+  assertEquals(s.log.sent.length, 0);
+  assertEquals(s.log.finishes, [{ id: '1', attempts: 1, ok: true, error: null, retryIn: 0 }]);
+});
+Deno.test('user_id nullo -> finish ok, nessuna ricerca token', async () => {
+  const s = setup({ batches: [[row('1', { user_id: null })]] });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.tokensFor.length, 0);
+  assertEquals(s.log.finishes, [{ id: '1', attempts: 1, ok: true, error: null, retryIn: 0 }]);
+});
+Deno.test('kind sconosciuto (messaggio nullo) -> finish ok, niente invio', async () => {
+  const s = setup({ batches: [[row('1', { kind: 'boh' })]] });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.sent.length, 0);
+  assertEquals(s.log.finishes[0].ok, true);
+});
+Deno.test('più token: successo parziale -> ok e token non validi cancellati', async () => {
+  const s = setup({
+    batches: [[row('1')]],
+    tokens: { 'u-1': ['good', 'dead', 'good2', 'dead2'] },
+    outcomes: (m) => (m.token.startsWith('dead') ? { kind: 'invalid_token' } : { kind: 'ok' }),
+  });
+  const r = await call(s.handler);
+  assertEquals(await r.json(), { claimed: 1, sent: 1, retried: 0, failed: 0, leaseLost: 0, invalidTokens: 2 });
+  assertEquals(s.log.deleted, [['dead', 'dead2']]);
+  assertEquals(s.log.finishes[0].ok, true);
+});
+Deno.test('token non valido cancellato anche se gli altri sono in errore transitorio', async () => {
+  const s = setup({
+    batches: [[row('1')]], tokens: { 'u-1': ['a', 'dead'] },
+    outcomes: (m) => (m.token === 'dead' ? { kind: 'invalid_token' } : { kind: 'retry' }),
+  });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.deleted, [['dead']]);
+  assertEquals(s.log.finishes[0].ok, false);
+});
+Deno.test('tutti i token non validi -> cancellati, riga chiusa ok (niente da consegnare)', async () => {
+  const s = setup({ batches: [[row('1')]], tokens: { 'u-1': ['d1', 'd2'] }, outcomes: () => ({ kind: 'invalid_token' }) });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.deleted, [['d1', 'd2']]);
+  assertEquals(s.log.finishes[0].ok, true);
+});
+Deno.test('token duplicati inviati una volta sola', async () => {
+  const s = setup({ batches: [[row('1')]], tokens: { 'u-1': ['a', 'a'] } });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.sent.length, 1);
+});
+
+// ---- ritenti ----
+for (const [attempts, expected] of [[1, 30], [2, 60], [3, 120], [4, 240], [5, 480], [6, 900], [7, 900], [40, 900], [2000, 900]] as const) {
+  Deno.test(`transitorio: attempts ${attempts} -> ${expected} s`, async () => {
+    const s = setup({ batches: [[row('1', { attempts })]], outcomes: () => ({ kind: 'retry' }) });
+    const r = await call(s.handler);
+    assertEquals(await r.json(), { claimed: 1, sent: 0, retried: 1, failed: 0, leaseLost: 0, invalidTokens: 0 });
+    const f = s.log.finishes[0];
+    assertEquals(f.ok, false);
+    assertEquals(f.retryIn, expected);
+    assertEquals(f.attempts, attempts);
+    assert(f.error!.startsWith('transient: '));
+    assert(f.error!.length <= 200);
+  });
+}
+Deno.test('auth e retry sono entrambi transitori', async () => {
+  const s = setup({ batches: [[row('1')]], tokens: { 'u-1': ['a', 'b'] }, outcomes: (m) => (m.token === 'a' ? { kind: 'auth' } : { kind: 'retry' }) });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.finishes[0].ok, false);
+  assertEquals(s.log.finishes[0].retryIn, 30);
+});
+Deno.test('afterSeconds maggiore del backoff è rispettato; minore no', async () => {
+  const s1 = setup({ batches: [[row('1', { attempts: 1 })]], outcomes: () => ({ kind: 'retry', afterSeconds: 300 }) });
+  await (await call(s1.handler)).body?.cancel();
+  assertEquals(s1.log.finishes[0].retryIn, 300);
+  const s2 = setup({ batches: [[row('1', { attempts: 3 })]], outcomes: () => ({ kind: 'retry', afterSeconds: 10 }) });
+  await (await call(s2.handler)).body?.cancel();
+  assertEquals(s2.log.finishes[0].retryIn, 120);
+});
+Deno.test('solo errori definitivi -> finish false, 3600 s, contati come failed', async () => {
+  const s = setup({ batches: [[row('1', { attempts: 2 })]], outcomes: () => ({ kind: 'fail', detail: 'HTTP 400' }) });
+  const r = await call(s.handler);
+  assertEquals((await r.json()).failed, 1);
+  const f = s.log.finishes[0];
+  assertEquals([f.ok, f.retryIn, f.attempts], [false, 3600, 2]);
+  assert(f.error && !f.error.startsWith('transient'));
+});
+Deno.test('mix fail + retry (nessun ok) -> transitorio', async () => {
+  const s = setup({ batches: [[row('1')]], tokens: { 'u-1': ['a', 'b'] }, outcomes: (m) => (m.token === 'a' ? { kind: 'fail' } : { kind: 'retry' }) });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.finishes[0].retryIn, 30);
+});
+Deno.test('fail + ok -> ok', async () => {
+  const s = setup({ batches: [[row('1')]], tokens: { 'u-1': ['a', 'b'] }, outcomes: (m) => (m.token === 'a' ? { kind: 'fail' } : { kind: 'ok' }) });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.finishes[0].ok, true);
+});
+Deno.test('retry + ok -> ok (nessun reinvio)', async () => {
+  const s = setup({ batches: [[row('1')]], tokens: { 'u-1': ['a', 'b'] }, outcomes: (m) => (m.token === 'a' ? { kind: 'retry' } : { kind: 'ok' }) });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.finishes[0].ok, true);
+});
+Deno.test('presa persa (finish false): contata, non ritentata', async () => {
+  const s = setup({ batches: [[row('1'), row('2')]], finishResult: (id) => id !== '1' });
+  const r = await call(s.handler);
+  assertEquals(await r.json(), { claimed: 2, sent: 1, retried: 0, failed: 0, leaseLost: 1, invalidTokens: 0 });
+  assertEquals(s.log.finishes.filter((f) => f.id === '1').length, 1);
+});
+Deno.test('una riga che lancia non ferma le altre: finish con ritento', async () => {
+  const s = setup({ batches: [[row('1', { attempts: 2 }), row('2')]], tokens: { 'u-1': new Error('db down token=SECRET') } });
+  const r = await call(s.handler);
+  assertEquals(await r.json(), { claimed: 2, sent: 1, retried: 1, failed: 0, leaseLost: 0, invalidTokens: 0 });
+  assertEquals(s.log.finishes.length, 2);
+  const f = s.log.finishes[0];
+  assertEquals([f.id, f.ok, f.attempts, f.retryIn], ['1', false, 2, 60]);
+  assert(f.error!.startsWith('transient: '));
+  assertEquals(f.error!.includes('SECRET'), false);
+  assertEquals(s.log.finishes[1].ok, true);
+});
+Deno.test('se anche finish lancia, il giro continua', async () => {
+  const s = setup({ batches: [[row('1'), row('2')]], finishResult: (id) => (id === '1' ? new Error('x') : true) });
+  const r = await call(s.handler);
+  assertEquals(r.status, 200);
+  // riga 1: finish ok (lancia) + finish di ritento (lancia); riga 2: finish ok
+  assertEquals(s.log.finishes.map((f) => [f.id, f.ok]), [['1', true], ['1', false], ['2', true]]);
+});
+
+// ---- batch e budget ----
+Deno.test('ciclo di claim fino al batch vuoto', async () => {
+  const s = setup({ batches: [[row('1')], [row('2')], [row('3')], []] });
+  const r = await call(s.handler);
+  assertEquals((await r.json()).claimed, 3);
+  assertEquals(s.log.claims.length, 4);
+});
+Deno.test('budget di tempo: si ferma anche se i batch non finiscono', async () => {
+  let t = 0;
+  const batches = Array.from({ length: 10 }, (_, i) => [row(`r${i}`)]);
+  const s = setup({ batches, claimHook: () => { t += 15_000; } }, { now: () => t });
+  const r = await call(s.handler);
+  assertEquals(s.log.claims.length, 2); // t=0 -> claim (15s), 15s<20s -> claim (30s), 30s>=20s -> stop
+  assertEquals((await r.json()).claimed, 2);
+});
+Deno.test('budget configurabile', async () => {
+  let t = 0;
+  const s = setup({ batches: Array.from({ length: 10 }, (_, i) => [row(`r${i}`)]), claimHook: () => { t += 1000; } }, { now: () => t, budgetMs: 3000 });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.claims.length, 3);
+});
+
+// ---- segreti ----
+Deno.test('nessun segreto, token o testo di messaggio nei log o nella risposta', async () => {
+  const logged: string[] = [];
+  const orig = { log: console.log, warn: console.warn, error: console.error, info: console.info, debug: console.debug };
+  for (const k of Object.keys(orig) as Array<keyof typeof orig>) console[k] = (...a: unknown[]) => void logged.push(a.map(String).join(' '));
+  let body = '';
+  try {
+    const s = setup({
+      batches: [[row('1'), row('2', { attempts: 2 }), row('3')]],
+      tokens: { 'u-1': ['TOKEN-A'], 'u-2': ['TOKEN-B'], 'u-3': new Error('boom TOKEN-C') },
+      outcomes: (m) => (m.token === 'TOKEN-A' ? { kind: 'invalid_token' } : { kind: 'retry', detail: 'HTTP 503' }),
+    });
+    const r = await call(s.handler);
+    body = await r.text();
+    for (const f of s.log.finishes) {
+      for (const secret of ['TOKEN-A', 'TOKEN-B', 'TOKEN-C', SECRET, 'PRIVATE-KEY-MATERIAL']) assertEquals((f.error ?? '').includes(secret), false);
+    }
+  } finally {
+    Object.assign(console, orig);
+  }
+  const all = logged.join('\n') + body;
+  for (const secret of ['TOKEN-A', 'TOKEN-B', 'TOKEN-C', SECRET, 'PRIVATE-KEY-MATERIAL', 'Nuovo ordine', 'Centro']) {
+    assertEquals(all.includes(secret), false, secret);
+  }
+});
