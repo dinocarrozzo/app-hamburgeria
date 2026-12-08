@@ -90,3 +90,10 @@ Tabelle come da piano. Importi `numeric(8,2)`. `opening_hours jsonb not null def
 ## 5. Punti noti e accettati (non bloccanti)
 
 Rinvii degli avvisi non raggruppati; ordinamento dei rinvii non garantito; debounce assente sul refetch; pulsanti con stato vecchio per un round-trip dopo un'azione; test di concorrenza (stesso premio da due sessioni) solo manuale su staging; troncamento Pushover su coppie surrogate UTF-16; prezzi con scala > 2 in `save_product` (consigliato rifiutare); una prova del tipo "11 file su 12" è stata osservata una volta su ~100 esecuzioni dei test del database senza essere riprodotta né identificata: se riappare, conservare l'output completo del file fallito.
+
+## 6. Aggiornamenti emersi nella ricostruzione
+
+- **Flutter recente:** `package:flutter/material.dart` è deprecato a favore del pacchetto `material_ui`, già aggiunto dal template (`material_ui: ^1.1.0`). Tutto il codice Dart (app e test) importa `package:material_ui/material_ui.dart`.
+- **CLI Supabase:** `scripts/setup-env.sh` fissa `supabase@2` (la 3.x scrive `config.jsonc` invece di `config.toml`). `major_version = 17` in `config.toml` resta com'è; i test locali girano su Postgres 16.
+- **Ricostruzione = design finale diretto:** le colonne/vincoli nati dalle correzioni (`locations.orders_supported`, CHECK sugli orari di apertura, `products.category_id ON DELETE RESTRICT`, limiti su punti e premi, `category_ids` mai vuoto) vanno inseriti direttamente nelle migrazioni "naturali" invece che in migrazioni correttive. I numeri delle migrazioni possono quindi differire dal piano; il README elenca l'ordine reale.
+- **Registro di avanzamento** in `docs/superpowers/progress.md` (committato): aggiornarlo e fare `git push` dopo ogni task.
