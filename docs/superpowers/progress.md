@@ -8,7 +8,7 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 1 Scaffold e strumenti | completato (verificato: test-db 1/1, flutter analyze/test verdi) |
 | 2+3 Menu, profili e ruoli (SQL) | completato e revisionato (3/3 file, 121 asserzioni) |
 | 4 Ordini e place_order | implementato e revisionato; ritocchi §7 applicati direttamente a 0003/03 (on conflict → idempotency_conflict, telefono ≤ 30 / email ≤ 254, programmati ≤ 7 giorni, order_items.position; 03_place_order 208 asserzioni) |
-| 5 Workflow ordini + set_orders_enabled | in corso |
+| 5 Workflow ordini + set_orders_enabled | implementato in 0004_order_workflow.sql (04_workflow 235 asserzioni, suite 5/5), in attesa di revisione. Scelte: set_orders_enabled nella stessa migrazione (non in una propria); realtime tramite funzione interna `add_orders_to_realtime_publication()` richiamata dalla migrazione (rieseguibile nei test); `p_enabled` NULL → `invalid_request`; nessuna riga outbox se l'ordine non ha più cliente |
 | 6 Fedeltà | da fare |
 | 7 Novità e token push | da fare |
 | 8 Avvisi Pushover | da fare |
