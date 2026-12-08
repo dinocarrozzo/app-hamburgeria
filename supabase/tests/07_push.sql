@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(279);
+select plan(281);
 
 -- ===========================================================================
 -- 07 notifiche push (decisions §9.1): trigger del nuovo ordine (constraint trigger DIFFERITO:
@@ -345,23 +345,28 @@ set local role service_role;
 select is((select count(*) from public.claim_outbox_batch(100)), 0::bigint, 'C non può prendere ob2 mentre B la sta inviando');
 -- finish: errore con ritento (B)
 select is(public.finish_outbox(test_h.ob(2), 2, false, repeat('é', 600), 30), true, 'finish errore di B con il gettone giusto: true');
+select is(public.finish_outbox(test_h.ob(2), 2, true, null, null), false, 'seconda chiusura con lo stesso gettone (riga già sbloccata): false');
+select is(public.finish_outbox(test_h.ob(2), 2, false, 'doppione', 5), false, 'seconda chiusura in errore con lo stesso gettone: false');
 reset role;
 select is((select char_length(last_error) || '|' || (next_attempt_at = now() + interval '30 seconds') || '|' || coalesce(locked_until::text, 'null') || '|' || (failed_at is null) || '|' || attempts
              from public.notifications_outbox where id = test_h.ob(2)),
   '500|true|null|true|2', 'finish errore: last_error troncato a 500 caratteri, ritento tra 30 s, sbloccata, non fallita, attempts invariato');
 set local role service_role;
 select is(public.finish_outbox(test_h.ob(3), 1, false, 'x', null), true, 'finish errore ob3');
-select is(public.finish_outbox(test_h.ob(8), 2, false, 'x', -5), true, 'finish errore ob8');
+reset role;
+update public.notifications_outbox set locked_until = now() - interval '1 second' where id = test_h.ob(8);
+set local role service_role;
+select is(public.finish_outbox(test_h.ob(8), 2, false, 'x', -5), true, 'finish dopo la scadenza della presa ma prima di una nuova presa: si applica');
 reset role;
 select is((select next_attempt_at = now() + interval '60 seconds' from public.notifications_outbox where id = test_h.ob(3)), true, 'finish errore: ritento di default 60 s');
 select is((select next_attempt_at = now() from public.notifications_outbox where id = test_h.ob(8)), true, 'finish errore: ritento negativo -> subito (0 s)');
-update public.notifications_outbox set sent_at = null, attempts = 4 where id = test_h.ob(1);
+update public.notifications_outbox set sent_at = null, attempts = 4, locked_until = now() + interval '2 minutes' where id = test_h.ob(1);
 set local role service_role;
 select is(public.finish_outbox(test_h.ob(1), 4, false, null, 1000000), true, 'finish errore con 4 tentativi: true');
 reset role;
 select is((select (failed_at is null) || '|' || (next_attempt_at = now() + interval '86400 seconds') from public.notifications_outbox where id = test_h.ob(1)),
   'true|true', 'finish errore con 4 tentativi: ancora da ritentare (ritento limitato a 1 giorno)');
-update public.notifications_outbox set attempts = 5, failed_at = null where id = test_h.ob(1);
+update public.notifications_outbox set attempts = 5, failed_at = null, locked_until = now() + interval '2 minutes' where id = test_h.ob(1);
 set local role service_role;
 select is(public.finish_outbox(test_h.ob(1), 5, false, 'boom', 10), true, 'finish errore al 5° tentativo: true');
 reset role;

@@ -177,9 +177,11 @@ grant execute on function public.claim_outbox_batch(int) to service_role;
 
 -- Mittente: chiude un messaggio preso con claim_outbox_batch. p_attempts è il gettone della
 -- presa (il valore di attempts restituito dal claim): la riga cambia solo se id E attempts
--- coincidono e non è già inviata o fallita. Una chiusura in ritardo di un mittente la cui presa è
--- scaduta (e la riga è stata ripresa da un altro, attempts + 1) restituisce false e non tocca
--- nulla: non può sbloccare la presa del nuovo mittente.
+-- coincidono, la riga è presa (locked_until non nullo, anche se la presa è già scaduta ma nessuno
+-- l'ha ripresa) e non è già inviata o fallita; una seconda chiusura con lo stesso gettone non fa
+-- nulla. Una chiusura in ritardo di un mittente la cui presa è scaduta (e la riga è stata ripresa
+-- da un altro, attempts + 1) restituisce false e non tocca nulla: non può sbloccare la presa del
+-- nuovo mittente.
 -- p_ok -> sent_at = now(), blocco ed errore azzerati. Errore -> last_error (troncato a 500
 -- caratteri), sblocco; con attempts >= 5 il messaggio è abbandonato (failed_at = now()),
 -- altrimenti si ritenta a now() + p_retry_in_seconds (0..86400, null -> 60).
@@ -194,7 +196,7 @@ begin
   if p_ok then
     update public.notifications_outbox q
        set sent_at = now(), locked_until = null, last_error = null
-     where q.id = p_id and q.attempts = p_attempts and q.sent_at is null and q.failed_at is null;
+     where q.id = p_id and q.attempts = p_attempts and q.locked_until is not null and q.sent_at is null and q.failed_at is null;
   else
     update public.notifications_outbox q
        set last_error = left(p_error, 500),
@@ -202,7 +204,7 @@ begin
            failed_at = case when q.attempts >= 5 then now() end,
            next_attempt_at = case when q.attempts >= 5 then q.next_attempt_at
                                   else now() + make_interval(secs => greatest(0, least(coalesce(p_retry_in_seconds, 60), 86400))) end
-     where q.id = p_id and q.attempts = p_attempts and q.sent_at is null and q.failed_at is null;
+     where q.id = p_id and q.attempts = p_attempts and q.locked_until is not null and q.sent_at is null and q.failed_at is null;
   end if;
   return found;
 end $$;

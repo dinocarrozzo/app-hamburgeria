@@ -75,12 +75,22 @@ create policy push_tokens_own on public.push_tokens for all to authenticated
 -- register_push_token sposta la proprietà della riga al chiamante: possedere il token FCM (un
 -- valore lungo e non indovinabile, che FCM consegna solo all'app installata sul dispositivo) è la
 -- prova che il chiamante sta usando quel dispositivo adesso; chi prima lo usava non deve più
--- ricevere i messaggi su un dispositivo che non ha in mano. Il tipo di app resta vincolato da
--- can_register_push_app (un cliente non può prendersi un token 'staff').
--- Errori: not_authenticated; invalid_request (token 1..4096 caratteri, platform/app fuori elenco);
--- forbidden (app non ammessa per il chiamante). L'app la chiama al login e a ogni rinnovo del token.
+-- ricevere i messaggi su un dispositivo che non ha in mano.
+-- L'app di una riga esistente NON cambia MAI: i token FCM sono per installazione dell'app, quindi
+-- un token dell'app cliente e uno dell'app staff non coincidono mai legittimamente; una
+-- collisione con un'app diversa è respinta (forbidden). Così un cliente non può prendersi (né poi
+-- cancellare) il token di un tablet dello staff registrandolo come 'customer'. Il tipo di app
+-- resta inoltre vincolato da can_register_push_app (un cliente non registra token 'staff').
+-- Rischio accettato: un membro dello staff che conosce il token del tablet di un collega può
+-- spostarlo a sé (stessa ipotesi "possesso del token = possesso del dispositivo").
+-- Consenso marketing: NULL mantiene quello della riga se il proprietario non cambia; per una riga
+-- nuova o un nuovo proprietario NULL vale false (un nuovo proprietario non eredita mai il
+-- consenso); true/false espliciti lo impostano. Il token è salvato così com'è (nessun trim).
+-- Errori: not_authenticated; invalid_request (token 1..4096 caratteri e non di soli spazi,
+-- platform/app fuori elenco); forbidden (app non ammessa per il chiamante, o token già registrato
+-- per un'altra app). L'app la chiama al login e a ogni rinnovo del token.
 -- ---------------------------------------------------------------------------
-create function public.register_push_token(p_token text, p_platform text, p_app text, p_marketing_consent boolean default false)
+create function public.register_push_token(p_token text, p_platform text, p_app text, p_marketing_consent boolean default null)
 returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -89,8 +99,8 @@ begin
   if v_uid is null then
     raise exception using errcode = 'P0001', message = 'not_authenticated';
   end if;
-  if p_token is null or char_length(p_token) not between 1 and 4096 then
-    raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'token di 1..4096 caratteri';
+  if p_token is null or char_length(p_token) not between 1 and 4096 or p_token ~ '^\s*$' then
+    raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'token di 1..4096 caratteri, non vuoto';
   end if;
   if p_platform is null or p_platform not in ('ios', 'android', 'web') then
     raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'platform: ios, android o web';
@@ -106,8 +116,16 @@ begin
   on conflict (token) do update
     set user_id = excluded.user_id,
         platform = excluded.platform,
-        app = excluded.app,
-        marketing_consent = excluded.marketing_consent;
+        marketing_consent = case
+          when p_marketing_consent is not null then p_marketing_consent
+          when public.push_tokens.user_id = excluded.user_id then public.push_tokens.marketing_consent
+          else false
+        end
+    where public.push_tokens.app = excluded.app;
+  -- nessuna riga inserita né aggiornata: il token esiste per un'altra app
+  if not found then
+    raise exception using errcode = 'P0001', message = 'forbidden', hint = 'token già registrato per un''altra app';
+  end if;
 end $$;
 revoke all on function public.register_push_token(text, text, text, boolean) from public, anon, authenticated, service_role;
 grant execute on function public.register_push_token(text, text, text, boolean) to authenticated;
