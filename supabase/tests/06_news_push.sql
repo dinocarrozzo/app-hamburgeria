@@ -1,0 +1,216 @@
+begin;
+create extension if not exists pgtap;
+select plan(87);
+
+-- ===========================================================================
+-- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0010 novità, 0011 token.
+-- pgTAP gira in UNA transazione: now() è fisso. I conteggi sono sempre limitati alle righe
+-- create dal test (id o titolo), così un seed non li altera.
+-- ===========================================================================
+insert into public.locations (id, name) values
+  ('00000000-0000-0000-0002-000000000001', 'Lequile'),
+  ('00000000-0000-0000-0002-000000000002', 'Lecce');
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('00000000-0000-0000-0001-0000000000c1', 'c1@x.it', '{}'),
+  ('00000000-0000-0000-0001-0000000000c2', 'c2@x.it', '{}'),
+  ('00000000-0000-0000-0001-0000000000c3', 'c3@x.it', '{}'),
+  ('00000000-0000-0000-0001-0000000000e1', 'e1@x.it', '{}'),
+  ('00000000-0000-0000-0001-0000000000ad', 'ad@x.it', '{}');
+update public.profiles set role = 'staff', location_id = '00000000-0000-0000-0002-000000000001' where id = '00000000-0000-0000-0001-0000000000e1';
+update public.profiles set role = 'admin' where id = '00000000-0000-0000-0001-0000000000ad';
+
+insert into public.news (id, title, body, location_id, published_at) values
+  ('00000000-0000-0000-0010-000000000001', 'N1 pubblicata globale', 'corpo', null, now() - interval '1 day'),
+  ('00000000-0000-0000-0010-000000000002', 'N2 pubblicata Lequile', 'corpo', '00000000-0000-0000-0002-000000000001', now() - interval '1 hour'),
+  ('00000000-0000-0000-0010-000000000003', 'N3 futura globale', 'corpo', null, now() + interval '1 day'),
+  ('00000000-0000-0000-0010-000000000004', 'N4 futura Lecce', 'corpo', '00000000-0000-0000-0002-000000000002', now() + interval '1 hour'),
+  ('00000000-0000-0000-0010-000000000005', 'N5 pubblicata adesso', 'corpo', null, now()),
+  ('00000000-0000-0000-0010-000000000006', 'N6 pubblicata Lecce', 'corpo', '00000000-0000-0000-0002-000000000002', now() - interval '2 days');
+insert into public.push_tokens (id, user_id, token, platform, marketing_consent) values
+  ('00000000-0000-0000-0011-000000000001', '00000000-0000-0000-0001-0000000000c1', 'tok-c1', 'ios', false),
+  ('00000000-0000-0000-0011-000000000002', '00000000-0000-0000-0001-0000000000c2', 'tok-c2', 'android', true),
+  ('00000000-0000-0000-0011-000000000003', '00000000-0000-0000-0001-0000000000e1', 'tok-e1', 'web', false),
+  ('00000000-0000-0000-0011-000000000004', '00000000-0000-0000-0001-0000000000ad', 'tok-ad', 'web', false),
+  ('00000000-0000-0000-0011-000000000005', '00000000-0000-0000-0001-0000000000c3', 'tok-c3', 'ios', false);
+
+-- ---------------------------------------------------------------------------
+-- Helper (schema della transazione, annullato col rollback). Letture da superutente.
+-- ---------------------------------------------------------------------------
+create schema test_h;
+grant usage on schema test_h to authenticated, anon;
+-- titoli (ordinati) delle novità del test visibili al ruolo corrente
+create function test_h.seen() returns text language sql stable as
+$$ select coalesce(string_agg(left(title, 2), ',' order by title), '') from public.news where id::text like '00000000-0000-0000-0010-%' $$;
+create function test_h.n_news(p_where text) returns bigint language plpgsql stable security definer as
+$$ declare r bigint; begin execute 'select count(*) from public.news where id::text like ''00000000-0000-0000-0010-%'' and ' || p_where into r; return r; end $$;
+create function test_h.n_tok(p_where text) returns bigint language plpgsql stable security definer as
+$$ declare r bigint; begin execute 'select count(*) from public.push_tokens where ' || p_where into r; return r; end $$;
+-- esegue un'istruzione di scrittura come ruolo corrente (RLS applicata) e restituisce le righe toccate
+create function test_h.nrows(p_sql text) returns bigint language plpgsql as
+$$ declare r bigint; begin execute p_sql; get diagnostics r = row_count; return r; end $$;
+grant execute on all functions in schema test_h to authenticated, anon;
+
+-- ===========================================================================
+-- Catalogo e privilegi
+-- ===========================================================================
+select has_table('public', t, 'tabella ' || t) from unnest(array['news', 'push_tokens']) t;
+select is((select count(*) from pg_class where oid in ('public.news'::regclass, 'public.push_tokens'::regclass) and relrowsecurity), 2::bigint, 'RLS abilitata su news e push_tokens');
+select ok(has_table_privilege('anon', 'public.news', 'select')
+      and not has_table_privilege('anon', 'public.news', 'insert,update,delete,truncate,references,trigger'), 'anon: solo SELECT su news');
+select ok(has_table_privilege('authenticated', 'public.news', 'select,insert,update,delete')
+      and not has_table_privilege('authenticated', 'public.news', 'truncate,references,trigger'), 'authenticated: select/insert/update/delete su news (scritture solo via policy admin)');
+select ok(not has_table_privilege('anon', 'public.push_tokens', 'select,insert,update,delete,truncate,references,trigger')
+      and not has_any_column_privilege('anon', 'public.push_tokens', 'select,insert,update,references'), 'anon: nessun privilegio su push_tokens (nemmeno di colonna)');
+select ok(has_table_privilege('authenticated', 'public.push_tokens', 'select,insert,delete')
+      and not has_table_privilege('authenticated', 'public.push_tokens', 'update,truncate,references,trigger'), 'authenticated su push_tokens: select/insert/delete, update non a livello di tabella');
+select is((select string_agg(c, ',' order by c) from unnest(array['id','user_id','token','platform','marketing_consent','created_at']) c
+            where has_column_privilege('authenticated', 'public.push_tokens', c, 'update')), 'marketing_consent,token', 'update di colonna limitato a token e marketing_consent');
+select is((select count(*) from pg_policies where schemaname = 'public' and tablename = 'push_tokens'), 1::bigint, 'push_tokens: una sola policy');
+select is((select roles::text || '|' || cmd from pg_policies where schemaname = 'public' and tablename = 'push_tokens'), '{authenticated}|ALL', 'push_tokens: policy for all to authenticated');
+select is((select string_agg(cmd || ':' || roles::text, ',' order by cmd) from pg_policies where schemaname = 'public' and tablename = 'news'),
+  'ALL:{authenticated},SELECT:{anon,authenticated}', 'news: policy admin (all, authenticated) e lettura pubblica (select, anon+authenticated)');
+
+-- ===========================================================================
+-- Vincoli (superutente)
+-- ===========================================================================
+select lives_ok($$insert into public.news (title, body) values (repeat('t', 200), repeat('b', 5000))$$, 'news: titolo 200 e corpo 5000: ok');
+select throws_ok($$insert into public.news (title, body) values (repeat('t', 201), 'b')$$, '23514', null, 'news: titolo di 201 caratteri -> 23514');
+select throws_ok($$insert into public.news (title, body) values ('t', repeat('b', 5001))$$, '23514', null, 'news: corpo di 5001 caratteri -> 23514');
+select throws_ok($$insert into public.news (title, body) values ('', 'b')$$, '23514', null, 'news: titolo vuoto -> 23514');
+select throws_ok($$insert into public.news (title, body) values ('   ', 'b')$$, '23514', null, 'news: titolo solo spazi -> 23514');
+select throws_ok($$insert into public.news (title, body) values ('t', '')$$, '23514', null, 'news: corpo vuoto -> 23514');
+select throws_ok($$insert into public.news (title, body) values ('t', '  ')$$, '23514', null, 'news: corpo solo spazi -> 23514');
+select throws_ok($$insert into public.news (title, body) values (null, 'b')$$, '23502', null, 'news: titolo obbligatorio');
+select throws_ok($$insert into public.news (title, body, location_id) values ('t', 'b', '00000000-0000-0000-0002-0000000000ff')$$, '23503', null, 'news: sede inesistente -> 23503');
+select is((select (location_id is null) and (image_url is null) and published_at = now() and created_at = now() from public.news where title = repeat('t', 200)), true,
+  'news: location_id e image_url nulli, published_at e created_at = now() di default');
+
+select lives_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', repeat('k', 4096), 'ios')$$, 'push_tokens: token di 4096 caratteri: ok');
+select is((select marketing_consent from public.push_tokens where token = repeat('k', 4096)), false, 'push_tokens: marketing_consent di default false');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', repeat('k', 4097), 'ios')$$, '23514', null, 'push_tokens: token di 4097 caratteri -> 23514');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', '', 'ios')$$, '23514', null, 'push_tokens: token vuoto -> 23514');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', 'x1', 'windows')$$, '23514', null, 'push_tokens: platform non valida -> 23514');
+select lives_ok($$insert into public.push_tokens (user_id, token, platform) select '00000000-0000-0000-0001-0000000000c3', 'plat-' || p, p from unnest(array['ios','android','web']) p$$, 'push_tokens: ios, android, web accettati');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', 'tok-c1', 'ios')$$, '23505', null, 'push_tokens: token duplicato -> 23505');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values (null, 'x2', 'ios')$$, '23502', null, 'push_tokens: user_id obbligatorio');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000ff', 'x3', 'ios')$$, '23503', null, 'push_tokens: utente inesistente -> 23503');
+
+-- ===========================================================================
+-- news: lettura
+-- ===========================================================================
+set local role anon;
+set local request.jwt.claim.sub = '';
+select is(test_h.seen(), 'N1,N2,N5,N6', 'anon: solo novità con published_at <= now() (anche con e senza sede, e pubblicata esattamente adesso)');
+select is((select count(*) from public.news where id in ('00000000-0000-0000-0010-000000000003', '00000000-0000-0000-0010-000000000004')), 0::bigint, 'anon: le novità future non sono visibili');
+select is((select count(*) from public.news where id = '00000000-0000-0000-0010-000000000001' and location_id is null), 1::bigint, 'anon: legge una novità senza sede');
+select is((select count(*) from public.news where id = '00000000-0000-0000-0010-000000000002' and location_id is not null), 1::bigint, 'anon: legge una novità di una sede');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select is(test_h.seen(), 'N1,N2,N5,N6', 'cliente: solo novità pubblicate');
+select is((select count(*) from public.news where id in ('00000000-0000-0000-0010-000000000003', '00000000-0000-0000-0010-000000000004')), 0::bigint, 'cliente: le novità future non sono visibili');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select is(test_h.seen(), 'N1,N2,N5,N6', 'staff: solo novità pubblicate (nessun accesso alle bozze)');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select is(test_h.seen(), 'N1,N2,N3,N4,N5,N6', 'admin: vede anche le novità future');
+reset role;
+select is(test_h.n_news('true'), 6::bigint, 'le sei novità del test esistono');
+
+-- ===========================================================================
+-- news: scrittura (solo admin)
+-- ===========================================================================
+set local role anon;
+set local request.jwt.claim.sub = '';
+select throws_ok($$insert into public.news (title, body) values ('Anon', 'x')$$, '42501', 'permission denied for table news', 'anon: INSERT -> permission denied (nessun privilegio)');
+select throws_ok($$update public.news set title = 'Anon'$$, '42501', 'permission denied for table news', 'anon: UPDATE -> permission denied');
+select throws_ok($$delete from public.news$$, '42501', 'permission denied for table news', 'anon: DELETE -> permission denied');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select throws_ok($$insert into public.news (title, body) values ('Cliente', 'x')$$, '42501', 'new row violates row-level security policy for table "news"', 'cliente: INSERT -> violazione della policy RLS');
+select is(test_h.nrows($q$update public.news set title = 'Hack'$q$), 0::bigint, 'cliente: UPDATE tocca 0 righe');
+select is(test_h.nrows($q$delete from public.news$q$), 0::bigint, 'cliente: DELETE tocca 0 righe');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select throws_ok($$insert into public.news (title, body) values ('Staff', 'x')$$, '42501', 'new row violates row-level security policy for table "news"', 'staff: INSERT -> violazione della policy RLS');
+select is(test_h.nrows($q$update public.news set title = 'Hack'$q$), 0::bigint, 'staff: UPDATE tocca 0 righe');
+select is(test_h.nrows($q$delete from public.news$q$), 0::bigint, 'staff: DELETE tocca 0 righe');
+reset role;
+select is(test_h.n_news('title like ''N_ %'''), 6::bigint, 'novità del test intatte dopo i tentativi di cliente e staff');
+select is(test_h.n_news('title in (''Hack'', ''Cliente'', ''Staff'', ''Anon'')'), 0::bigint, 'nessuna scrittura non autorizzata applicata');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select lives_ok($$insert into public.news (id, title, body, published_at) values ('00000000-0000-0000-0010-000000000007', 'N7 admin', 'x', now() + interval '2 days')$$, 'admin: INSERT (anche programmata)');
+select is(test_h.nrows($q$update public.news set title = 'N7 admin modificata' where id = '00000000-0000-0000-0010-000000000007'$q$), 1::bigint, 'admin: UPDATE tocca 1 riga');
+select is((select title from public.news where id = '00000000-0000-0000-0010-000000000007'), 'N7 admin modificata', 'admin: UPDATE applicato');
+select is(test_h.nrows($q$delete from public.news where id = '00000000-0000-0000-0010-000000000007'$q$), 1::bigint, 'admin: DELETE tocca 1 riga');
+reset role;
+select is(test_h.n_news('id = ''00000000-0000-0000-0010-000000000007'''), 0::bigint, 'admin: la novità è stata cancellata');
+
+-- ===========================================================================
+-- push_tokens
+-- ===========================================================================
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select is((select string_agg(token, ',' order by token) from public.push_tokens), 'tok-c1', 'cliente: legge solo i propri token');
+select is((select count(*) from public.push_tokens where user_id = '00000000-0000-0000-0001-0000000000c2'), 0::bigint, 'cliente: non legge i token altrui (count 0)');
+reset role;
+select ok(test_h.n_tok('user_id = ''00000000-0000-0000-0001-0000000000c2''') = 1, 'il token di c2 esiste (letto da superutente)');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, marketing_consent) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c1-b', 'web', true)$$, 'cliente: inserisce un proprio token');
+select is((select count(*) from public.push_tokens), 2::bigint, 'cliente: ora vede 2 token (i propri)');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c2', 'tok-forged', 'ios')$$, '42501',
+  'new row violates row-level security policy for table "push_tokens"', 'cliente: INSERT con user_id altrui -> violazione RLS');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c2', 'ios')$$, '23505', null, 'cliente: token già registrato -> 23505');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-bad', 'symbian')$$, '23514', null, 'cliente: platform non valida -> 23514');
+
+select is(test_h.nrows($q$update public.push_tokens set token = 'tok-c1-new', marketing_consent = true where id = '00000000-0000-0000-0011-000000000001'$q$), 1::bigint, 'cliente: aggiorna token e marketing_consent della propria riga');
+select is((select token || '|' || marketing_consent from public.push_tokens where id = '00000000-0000-0000-0011-000000000001'), 'tok-c1-new|true', 'cliente: token e marketing_consent davvero cambiati');
+-- user_id impostato al PROPRIO id: la policy lo lascerebbe passare, lo nega solo il grant di colonna
+select throws_ok($$update public.push_tokens set user_id = '00000000-0000-0000-0001-0000000000c1' where id = '00000000-0000-0000-0011-000000000001'$$, '42501', 'permission denied for table push_tokens', 'cliente: UPDATE di user_id (anche al proprio id) -> 42501 dal grant di colonna');
+select throws_ok($$update public.push_tokens set platform = 'web' where id = '00000000-0000-0000-0011-000000000001'$$, '42501', 'permission denied for table push_tokens', 'cliente: UPDATE di platform -> 42501');
+select throws_ok($$update public.push_tokens set user_id = '00000000-0000-0000-0001-0000000000c2' where id = '00000000-0000-0000-0011-000000000001'$$, '42501', 'permission denied for table push_tokens', 'cliente: passare un token a un altro utente -> 42501');
+select is(test_h.nrows($q$update public.push_tokens set marketing_consent = true where id = '00000000-0000-0000-0011-000000000002'$q$), 0::bigint, 'cliente: UPDATE della riga altrui tocca 0 righe');
+select is(test_h.nrows($q$delete from public.push_tokens where id = '00000000-0000-0000-0011-000000000002'$q$), 0::bigint, 'cliente: DELETE della riga altrui tocca 0 righe');
+reset role;
+select is((select token || '|' || marketing_consent || '|' || user_id from public.push_tokens where id = '00000000-0000-0000-0011-000000000002'),
+  'tok-c2|true|00000000-0000-0000-0001-0000000000c2', 'la riga di c2 è intatta (superutente)');
+select is((select user_id::text || '|' || platform from public.push_tokens where id = '00000000-0000-0000-0011-000000000001'), '00000000-0000-0000-0001-0000000000c1|ios', 'la riga di c1 conserva user_id e platform');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select is(test_h.nrows($q$delete from public.push_tokens where token = 'tok-c1-b'$q$), 1::bigint, 'cliente: cancella un proprio token');
+select is((select count(*) from public.push_tokens), 1::bigint, 'cliente: resta 1 token');
+
+-- staff: stesso isolamento
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select is((select string_agg(token, ',') from public.push_tokens), 'tok-e1', 'staff: legge solo il proprio token');
+
+-- admin: nessun accesso speciale ai token altrui
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select is((select string_agg(token, ',') from public.push_tokens), 'tok-ad', 'admin: legge solo il proprio token');
+select is((select count(*) from public.push_tokens where user_id <> '00000000-0000-0000-0001-0000000000ad'), 0::bigint, 'admin: i token altrui non sono leggibili (count 0)');
+select is(test_h.nrows($q$update public.push_tokens set marketing_consent = true where id = '00000000-0000-0000-0011-000000000001'$q$), 0::bigint, 'admin: UPDATE del token altrui tocca 0 righe');
+select is(test_h.nrows($q$delete from public.push_tokens where id = '00000000-0000-0000-0011-000000000001'$q$), 0::bigint, 'admin: DELETE del token altrui tocca 0 righe');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-admin-forged', 'ios')$$, '42501',
+  'new row violates row-level security policy for table "push_tokens"', 'admin: INSERT per un altro utente -> violazione RLS');
+
+-- anon
+set local role anon;
+set local request.jwt.claim.sub = '';
+select throws_ok($$select count(*) from public.push_tokens$$, '42501', 'permission denied for table push_tokens', 'anon: SELECT su push_tokens -> 42501');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-anon', 'ios')$$, '42501', 'permission denied for table push_tokens', 'anon: INSERT su push_tokens -> 42501');
+reset role;
+select is(test_h.n_tok('token in (''tok-forged'', ''tok-admin-forged'', ''tok-anon'', ''tok-bad'')'), 0::bigint, 'nessun token non autorizzato inserito');
+
+-- cascata
+delete from public.locations where id = '00000000-0000-0000-0002-000000000002';
+select is(test_h.n_news('id in (''00000000-0000-0000-0010-000000000004'', ''00000000-0000-0000-0010-000000000006'')'), 0::bigint, 'cancellando una sede si cancellano le sue novità');
+select is(test_h.n_news('id in (''00000000-0000-0000-0010-000000000001'', ''00000000-0000-0000-0010-000000000002'', ''00000000-0000-0000-0010-000000000003'', ''00000000-0000-0000-0010-000000000005'')'), 4::bigint, 'le novità senza sede o di altre sedi restano');
+delete from auth.users where id = '00000000-0000-0000-0001-0000000000c3';
+select is(test_h.n_tok('user_id = ''00000000-0000-0000-0001-0000000000c3'''), 0::bigint, 'cancellando l''utente si cancellano i suoi token');
+select is(test_h.n_tok('user_id = ''00000000-0000-0000-0001-0000000000c1'''), 1::bigint, 'i token degli altri utenti restano');
+
+select * from finish();
+rollback;
