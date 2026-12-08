@@ -1,0 +1,5 @@
+.superpowers/
+.env*
+supabase/.temp
+build/
+.dart_tool/
