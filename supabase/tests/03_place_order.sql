@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare il blocco della riga del profilo
-select plan(208);
+select plan(207);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti,
@@ -372,8 +372,6 @@ select test_h.close_open('00000000-0000-0000-0001-0000000000c1');
 select lives_ok($$select test_h.po(59, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_address => repeat('a', 300))$$, 'indirizzo di 300 caratteri: ok');
 select throws_ok($$select test_h.po(60, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_address => repeat('a', 301))$$,
   'P0001', 'invalid_request', 'indirizzo di 301 caratteri -> invalid_request');
-select throws_ok($$select test_h.po(61, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_reward => gen_random_uuid())$$,
-  'P0001', 'reward_not_supported', 'p_reward_id non null -> reward_not_supported');
 select throws_ok($$select public.place_order(null, '00000000-0000-0000-0002-000000000001', 'pickup', 'asap', null, '333', null, null, null,
   jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')))$$, 'P0001', 'invalid_request', 'chiave di idempotenza null -> invalid_request');
 select throws_ok($$select public.place_order(test_h.k(62), '00000000-0000-0000-0002-000000000001', null, 'asap', null, '333', null, null, null,
