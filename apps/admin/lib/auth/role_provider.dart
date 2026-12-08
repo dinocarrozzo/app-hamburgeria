@@ -49,16 +49,19 @@ abstract class AuthRepository {
 }
 
 class SupabaseAuthRepository implements AuthRepository {
-  SupabaseAuthRepository(this._client);
+  /// [rawIdEvents] sostituisce `onAuthStateChange` (solo test).
+  SupabaseAuthRepository(this._client, {this.rawIdEvents});
 
   final SupabaseClient _client;
+  final Stream<String?>? rawIdEvents;
 
   @override
   String? get currentUserId => _client.auth.currentUser?.id;
 
   @override
   Stream<String?> authUserIdChanges() => userIdChanges(
-        _client.auth.onAuthStateChange.map((state) => state.session?.user.id),
+        rawIdEvents ??
+            _client.auth.onAuthStateChange.map((state) => state.session?.user.id),
         initial: currentUserId,
       );
 

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'dart:async';
 
 import 'package:admin/auth/role_provider.dart';
@@ -23,6 +25,7 @@ class FakeAuthRepository implements AuthRepository {
   final List<String> loadedIds = [];
   final List<({String email, String password})> signIns = [];
   Object? signInError;
+  Object? signOutError;
   Completer<void>? signInGate;
   Object? loadError;
   Completer<void>? loadGate;
@@ -49,6 +52,7 @@ class FakeAuthRepository implements AuthRepository {
   @override
   Future<void> signOut() async {
     log.entries.add('signOut');
+    if (signOutError != null) throw signOutError!;
     emitRaw(null);
   }
 
@@ -73,6 +77,7 @@ class FakePushBackend implements PushBackend {
   Object? registerError;
   Object? unregisterError;
   Completer<void>? unregisterGate;
+  Completer<void>? registerGate;
 
   @override
   Future<void> register({
@@ -80,13 +85,15 @@ class FakePushBackend implements PushBackend {
     required String platform,
     required String app,
   }) async {
+    log.entries.add('register:$token');
+    await registerGate?.future;
     if (registerError != null) throw registerError!;
     registered.add((token: token, platform: platform, app: app));
   }
 
   @override
   Future<void> unregister(String token) async {
-    log.entries.add('unregister');
+    log.entries.add('unregister:$token');
     await unregisterGate?.future;
     if (unregisterError != null) throw unregisterError!;
     unregistered.add(token);
@@ -116,3 +123,12 @@ class FakePushTokenSource implements PushTokenSource {
 const staffProfile = Profile(id: 'u-staff', role: AppRole.staff, locationId: 'loc-1');
 const adminProfile = Profile(id: 'u-admin', role: AppRole.admin);
 const customerProfile = Profile(id: 'u-cust', role: AppRole.customer);
+
+/// Cattura `debugPrint` (ripristinato a fine test) per tenere pulito l'output.
+List<String> captureDebugPrint() {
+  final printed = <String>[];
+  final old = debugPrint;
+  debugPrint = (String? m, {int? wrapWidth}) => printed.add(m ?? '');
+  addTearDown(() => debugPrint = old);
+  return printed;
+}

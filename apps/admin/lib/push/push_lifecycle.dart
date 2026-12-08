@@ -1,0 +1,56 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../auth/role_provider.dart';
+import 'push_registrar.dart';
+
+/// Tiene la registrazione push allineata alla sessione, qualunque sia il modo
+/// in cui finisce: quando l'utente diventa null o CAMBIA, annulla il token del
+/// precedente; poi registra quello del nuovo staff/admin. Le operazioni sono
+/// serializzate, così un annullamento non cancella mai la nuova registrazione.
+class PushLifecycle extends ConsumerStatefulWidget {
+  const PushLifecycle({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<PushLifecycle> createState() => _PushLifecycleState();
+}
+
+class _PushLifecycleState extends ConsumerState<PushLifecycle> {
+  Future<void> _chain = Future<void>.value();
+  bool _seenUser = false;
+  String? _lastUserId;
+
+  void _enqueue(Future<void> Function() job) {
+    _chain = _chain.then((_) => job()).catchError((Object e) {
+      debugPrint('Push: operazione non riuscita (${e.runtimeType})');
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual<AsyncValue<String?>>(authUserIdProvider, (_, next) {
+      if (!next.hasValue) return;
+      final id = next.requireValue;
+      final changed = _seenUser && id != _lastUserId;
+      _seenUser = true;
+      _lastUserId = id;
+      if (changed) _enqueue(ref.read(pushRegistrarProvider).unregister);
+    }, fireImmediately: true);
+    ref.listenManual<AsyncValue<Profile?>>(currentProfileProvider, (_, next) {
+      final profile = next.isLoading ? null : next.value;
+      if (profile == null || profile.id != _lastUserId) return;
+      if (profile.role == AppRole.customer) return;
+      if (profile.role == AppRole.staff && profile.locationId == null) return;
+      final registrar = ref.read(pushRegistrarProvider);
+      _enqueue(() => registrar.start(profile));
+    }, fireImmediately: true);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

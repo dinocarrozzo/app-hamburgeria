@@ -41,7 +41,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     super.initState();
     _sections = _sectionsFor(widget.profile.role);
     _visited.add(_sections[_index]);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _startPush());
   }
 
   @override
@@ -53,13 +52,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       _visited
         ..clear()
         ..add(_sections[_index]);
-      _startPush();
     }
-  }
-
-  void _startPush() {
-    if (!mounted) return;
-    ref.read(pushRegistrarProvider).start(widget.profile);
   }
 
   Future<void> _logout() async {
@@ -68,11 +61,14 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     try {
       // Prima il token push, poi la sessione (serve ancora l'autenticazione).
       await ref.read(pushRegistrarProvider).unregister();
-    } catch (_) {
-      // Mai bloccare l'uscita.
+    } catch (e) {
+      // Mai bloccare l'uscita (unregister è già limitato da un timeout).
+      debugPrint('Token push: uscita senza annullamento (${e.runtimeType})');
     }
     try {
       await ref.read(authRepositoryProvider).signOut();
+    } catch (e) {
+      debugPrint('Uscita non riuscita (${e.runtimeType})');
     } finally {
       if (mounted) setState(() => _loggingOut = false);
     }

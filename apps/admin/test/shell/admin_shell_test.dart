@@ -36,12 +36,26 @@ Future<void> pumpShell(
   FakeAuthRepository? repo,
   FakePushBackend? backend,
   FakePushTokenSource? source,
+  void Function(String)? registrarLog,
+  Duration? timeout,
 }) async {
   await tester.pumpWidget(ProviderScope(
     overrides: [
       authRepositoryProvider.overrideWithValue(repo ?? FakeAuthRepository()),
       pushBackendProvider.overrideWithValue(backend ?? FakePushBackend()),
       if (source != null) pushTokenSourceProvider.overrideWithValue(source),
+      if (timeout != null) pushTimeoutProvider.overrideWithValue(timeout),
+      if (registrarLog != null)
+        pushRegistrarProvider.overrideWith((ref) {
+          final r = PushRegistrar(
+            backend: ref.watch(pushBackendProvider),
+            source: ref.watch(pushTokenSourceProvider),
+            timeout: ref.watch(pushTimeoutProvider),
+            log: registrarLog,
+          );
+          ref.onDispose(r.dispose);
+          return r;
+        }),
     ],
     child: MaterialApp(home: AdminShell(profile: profile, pages: pages)),
   ));
@@ -82,53 +96,90 @@ void main() {
     expect(find.text('pagina-ordini'), findsOneWidget);
   });
 
+  Future<PushRegistrar> startedRegistrar(WidgetTester tester) async {
+    final container = ProviderScope.containerOf(tester.element(find.byType(AdminShell)));
+    final registrar = container.read(pushRegistrarProvider);
+    unawaited(registrar.start(staffProfile));
+    await tester.pump();
+    await tester.pump();
+    return registrar;
+  }
+
   testWidgets('logout: unregister PRIMA di signOut', (tester) async {
     final log = CallLog();
     final repo = FakeAuthRepository(log: log);
     final backend = FakePushBackend(log: log);
-    final source = FakePushTokenSource(token: 'tok-1');
     final gate = Completer<void>();
     backend.unregisterGate = gate;
-    await pumpShell(tester, repo: repo, backend: backend, source: source);
-    await tester.pump();
+    await pumpShell(tester,
+        repo: repo, backend: backend, source: FakePushTokenSource(token: 'tok-1'));
+    await startedRegistrar(tester);
     expect(backend.registered, hasLength(1));
     await tester.tap(find.text('Esci'));
     await tester.pump();
     await tester.pump();
     // unregister ancora in corso: signOut non deve essere partito.
-    expect(log.entries, ['unregister']);
+    expect(log.entries, ['register:tok-1', 'unregister:tok-1']);
     gate.complete();
     await tester.pump();
     await tester.pump();
-    expect(log.entries, ['unregister', 'signOut']);
+    expect(log.entries, ['register:tok-1', 'unregister:tok-1', 'signOut']);
     expect(backend.unregistered, ['tok-1']);
   });
 
-  testWidgets('logout: un errore di unregister non impedisce signOut', (tester) async {
+  testWidgets('logout: unregister che non termina mai -> signOut dopo il timeout',
+      (tester) async {
     final log = CallLog();
     final repo = FakeAuthRepository(log: log);
-    final backend = FakePushBackend(log: log)..unregisterError = Exception('rete');
-    final source = FakePushTokenSource(token: 'tok-1');
+    final backend = FakePushBackend(log: log)..unregisterGate = Completer<void>();
     final logs = <String>[];
-    final old = debugPrint;
-    debugPrint = (String? m, {int? wrapWidth}) => logs.add(m ?? '');
-    addTearDown(() => debugPrint = old);
-    await pumpShell(tester, repo: repo, backend: backend, source: source);
-    await tester.pump();
+    await pumpShell(tester,
+        repo: repo,
+        backend: backend,
+        source: FakePushTokenSource(token: 'tok-1'),
+        registrarLog: logs.add,
+        timeout: const Duration(seconds: 2));
+    await startedRegistrar(tester);
     await tester.tap(find.text('Esci'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(log.entries.contains('signOut'), isFalse);
+    await tester.pump(const Duration(seconds: 2));
     await tester.pump();
-    await tester.pump();
-    expect(log.entries, ['unregister', 'signOut']);
+    expect(log.entries.last, 'signOut');
+    expect(logs, isNotEmpty);
     expect(logs.join(), isNot(contains('tok-1')));
   });
 
-  testWidgets('avvia la registrazione push per il profilo mostrato', (tester) async {
-    final backend = FakePushBackend();
+  testWidgets('logout: errore di unregister -> signOut, con log senza token', (tester) async {
+    final log = CallLog();
+    final repo = FakeAuthRepository(log: log);
+    final backend = FakePushBackend(log: log)..unregisterError = Exception('rete tok-1');
+    final logs = <String>[];
     await pumpShell(tester,
-        backend: backend, source: FakePushTokenSource(token: 'tok-s'));
+        repo: repo,
+        backend: backend,
+        source: FakePushTokenSource(token: 'tok-1'),
+        registrarLog: logs.add);
+    await startedRegistrar(tester);
+    await tester.tap(find.text('Esci'));
     await tester.pump();
-    expect(backend.registered.single.app, 'staff');
-    expect(backend.registered.single.token, 'tok-s');
+    await tester.pump();
+    expect(log.entries, ['register:tok-1', 'unregister:tok-1', 'signOut']);
+    expect(logs, isNotEmpty);
+    expect(logs.join(), isNot(contains('tok-1')));
+  });
+
+  testWidgets('logout: signOut che fallisce non lancia e "Esci" resta utilizzabile',
+      (tester) async {
+    final repo = FakeAuthRepository()..signOutError = Exception('rete');
+    final printed = captureDebugPrint();
+    await pumpShell(tester, repo: repo);
+    await tester.tap(find.text('Esci'));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(printed, ['Uscita non riuscita (_Exception)']);
+    final button = tester.widget<TextButton>(find.byType(TextButton));
+    expect(button.onPressed, isNotNull);
   });
 }
-

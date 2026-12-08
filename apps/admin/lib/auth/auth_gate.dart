@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../push/push_lifecycle.dart';
 import '../shell/admin_shell.dart';
 import 'login_page.dart';
 import 'role_provider.dart';
@@ -13,7 +14,10 @@ class AuthGate extends ConsumerWidget {
   static const _loading = Scaffold(body: Center(child: CircularProgressIndicator()));
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context, WidgetRef ref) =>
+      PushLifecycle(child: _page(context, ref));
+
+  Widget _page(BuildContext context, WidgetRef ref) {
     final userAsync = ref.watch(authUserIdProvider);
     if (userAsync.hasError) return const _GateErrorPage();
     if (!userAsync.hasValue) return _loading;
@@ -69,7 +73,13 @@ class _MessagePage extends ConsumerWidget {
                       child: const Text('Riprova'),
                     ),
                   OutlinedButton(
-                    onPressed: () => ref.read(authRepositoryProvider).signOut(),
+                    onPressed: () async {
+                      try {
+                        await ref.read(authRepositoryProvider).signOut();
+                      } catch (e) {
+                        debugPrint('Uscita non riuscita (${e.runtimeType})');
+                      }
+                    },
                     child: const Text('Esci'),
                   ),
                 ],

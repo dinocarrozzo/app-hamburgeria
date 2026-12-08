@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:admin/push/push_registrar.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -105,5 +107,49 @@ void main() {
     source.refresh.add('tok-9');
     await Future<void>.delayed(Duration.zero);
     expect(backend.registered, hasLength(1));
+  });
+
+  test('logout durante una registrazione in corso: register poi unregister, nulla resta',
+      () async {
+    final gate = Completer<void>();
+    backend.registerGate = gate;
+    unawaited(registrar.start(staffProfile));
+    await Future<void>.delayed(Duration.zero);
+    final done = registrar.unregister();
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.unregistered, isEmpty); // attende la registrazione in corso
+    gate.complete();
+    await done;
+    expect(backend.log.entries, ['register:tok-1', 'unregister:tok-1']);
+    expect(backend.unregistered, ['tok-1']);
+    // Un secondo unregister non fa nulla.
+    await registrar.unregister();
+    expect(backend.unregistered, ['tok-1']);
+  });
+
+  test('registrazione in corso fallita: unregister non annulla nulla', () async {
+    final gate = Completer<void>();
+    backend.registerGate = gate;
+    backend.registerError = Exception('x');
+    unawaited(registrar.start(staffProfile));
+    await Future<void>.delayed(Duration.zero);
+    final done = registrar.unregister();
+    gate.complete();
+    await done;
+    expect(backend.unregistered, isEmpty);
+  });
+
+  test('unregister è limitato dal timeout e non lancia', () async {
+    final slow = PushRegistrar(
+        backend: backend,
+        source: source,
+        log: logs.add,
+        timeout: const Duration(milliseconds: 20));
+    await slow.start(staffProfile);
+    backend.unregisterGate = Completer<void>();
+    await slow.unregister();
+    expect(logs, isNotEmpty);
+    expect(logs.join(), isNot(contains('tok-1')));
+    slow.dispose();
   });
 }

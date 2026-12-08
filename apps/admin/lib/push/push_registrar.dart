@@ -39,21 +39,32 @@ class SupabasePushBackend implements PushBackend {
 
 /// Registra il token del dispositivo per lo staff/admin che ha fatto accesso.
 /// Gli errori non bloccano mai l'app e il token non viene mai scritto nei log.
+///
+/// Per scelta: se `unregister` fallisce (rete assente, timeout) il token resta
+/// legato al vecchio utente; il database lo riassegna alla prossima
+/// `register_push_token` e il trigger sul cambio ruolo rimuove i token dello
+/// staff che perde il ruolo.
 class PushRegistrar {
   PushRegistrar({
     required this.backend,
     required this.source,
     void Function(String message)? log,
+    this.timeout = const Duration(seconds: 5),
   }) : _log = log ?? debugPrint;
 
   static const app = 'staff';
 
   final PushBackend backend;
   final PushTokenSource source;
+  final Duration timeout;
   final void Function(String message) _log;
 
   String? _startedFor;
   String? _lastToken;
+  // Registrazione in corso: serve a `unregister` per non lasciare un token
+  // registrato dopo l'uscita.
+  Future<bool>? _inFlight;
+  String? _inFlightToken;
   StreamSubscription<String>? _refreshSub;
   int _generation = 0;
 
@@ -75,28 +86,63 @@ class PushRegistrar {
     }
   }
 
-  Future<void> _register(String token, int generation) async {
-    if (token.isEmpty || generation != _generation) return;
+  Future<bool> _register(String token, int generation) {
+    if (token.isEmpty || generation != _generation) return Future.value(false);
+    final future = _doRegister(token, generation);
+    _inFlight = future;
+    _inFlightToken = token;
+    return future;
+  }
+
+  Future<bool> _doRegister(String token, int generation) async {
     try {
       await backend.register(token: token, platform: source.platform, app: app);
+      // Se nel frattempo c'è stato un unregister, il risultato tardivo non
+      // lascia stato (l'unregister stesso cancella questo token).
       if (generation == _generation) _lastToken = token;
+      return true;
     } catch (e) {
       _log('Token push: registrazione non riuscita (${e.runtimeType})');
+      return false;
     }
   }
 
   /// Da chiamare PRIMA di `signOut`: il dispositivo smette di ricevere gli avvisi.
+  /// Limitato dal [timeout]; idempotente; non lancia mai.
   Future<void> unregister() async {
+    final inFlight = _inFlight;
+    final inFlightToken = _inFlightToken;
     _generation++;
     _startedFor = null;
     _cancelRefresh();
-    final token = _lastToken;
+    final lastToken = _lastToken;
     _lastToken = null;
-    if (token == null) return;
+    _inFlight = null;
+    _inFlightToken = null;
     try {
-      await backend.unregister(token);
+      await _unregisterTokens(inFlight, inFlightToken, lastToken).timeout(timeout);
+    } on TimeoutException {
+      _log('Token push: cancellazione scaduta');
     } catch (e) {
       _log('Token push: cancellazione non riuscita (${e.runtimeType})');
+    }
+  }
+
+  Future<void> _unregisterTokens(
+    Future<bool>? inFlight,
+    String? inFlightToken,
+    String? lastToken,
+  ) async {
+    final tokens = <String>{?lastToken};
+    if (inFlight != null && inFlightToken != null) {
+      if (await inFlight) tokens.add(inFlightToken);
+    }
+    for (final token in tokens) {
+      try {
+        await backend.unregister(token);
+      } catch (e) {
+        _log('Token push: cancellazione non riuscita (${e.runtimeType})');
+      }
     }
   }
 
@@ -119,10 +165,14 @@ final pushBackendProvider = Provider<PushBackend>(
   (ref) => throw UnimplementedError('pushBackendProvider non sovrascritto'),
 );
 
+/// Tempo massimo per annullare la registrazione all'uscita (sovrascrivibile nei test).
+final pushTimeoutProvider = Provider<Duration>((ref) => const Duration(seconds: 5));
+
 final pushRegistrarProvider = Provider<PushRegistrar>((ref) {
   final registrar = PushRegistrar(
     backend: ref.watch(pushBackendProvider),
     source: ref.watch(pushTokenSourceProvider),
+    timeout: ref.watch(pushTimeoutProvider),
   );
   ref.onDispose(registrar.dispose);
   return registrar;
