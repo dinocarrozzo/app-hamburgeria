@@ -1,0 +1,108 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+enum AppRole {
+  customer,
+  staff,
+  admin;
+
+  static AppRole fromDb(String value) => switch (value) {
+        'customer' => AppRole.customer,
+        'staff' => AppRole.staff,
+        'admin' => AppRole.admin,
+        _ => throw FormatException('Ruolo sconosciuto: $value'),
+      };
+}
+
+class Profile {
+  const Profile({required this.id, required this.role, this.locationId});
+
+  final String id;
+  final AppRole role;
+  final String? locationId;
+
+  factory Profile.fromRow(Map<String, dynamic> row) => Profile(
+        id: row['id'] as String,
+        role: AppRole.fromDb(row['role'] as String),
+        locationId: row['location_id'] as String?,
+      );
+}
+
+/// Emette l'id utente solo quando cambia davvero: i rinnovi del token
+/// (stesso id) non devono ricaricare il profilo né smontare il pannello.
+/// [initial] è l'id già noto all'ascoltatore: il primo evento uguale è scartato.
+Stream<String?> userIdChanges(Stream<String?> raw, {String? initial}) async* {
+  var last = initial;
+  await for (final id in raw) {
+    if (id == last) continue;
+    last = id;
+    yield id;
+  }
+}
+
+abstract class AuthRepository {
+  Stream<String?> authUserIdChanges();
+  String? get currentUserId;
+  Future<void> signIn({required String email, required String password});
+  Future<void> signOut();
+  Future<Profile> loadProfile(String userId);
+}
+
+class SupabaseAuthRepository implements AuthRepository {
+  SupabaseAuthRepository(this._client);
+
+  final SupabaseClient _client;
+
+  @override
+  String? get currentUserId => _client.auth.currentUser?.id;
+
+  @override
+  Stream<String?> authUserIdChanges() => userIdChanges(
+        _client.auth.onAuthStateChange.map((state) => state.session?.user.id),
+        initial: currentUserId,
+      );
+
+  @override
+  Future<void> signIn({required String email, required String password}) async {
+    await _client.auth.signInWithPassword(email: email, password: password);
+  }
+
+  @override
+  Future<void> signOut() => _client.auth.signOut();
+
+  @override
+  Future<Profile> loadProfile(String userId) async {
+    final row = await _client
+        .from('profiles')
+        .select('id, role, location_id')
+        .eq('id', userId)
+        .maybeSingle();
+    if (row == null) throw StateError('Profilo non trovato');
+    return Profile.fromRow(row);
+  }
+}
+
+/// Sovrascritto in `main.dart` (e nei test).
+final authRepositoryProvider = Provider<AuthRepository>(
+  (ref) => throw UnimplementedError('authRepositoryProvider non sovrascritto'),
+);
+
+final authUserIdProvider = StreamProvider<String?>(
+  (ref) async* {
+    final repo = ref.watch(authRepositoryProvider);
+    yield repo.currentUserId;
+    yield* repo.authUserIdChanges();
+  },
+  retry: (_, _) => null,
+);
+
+/// `null` quando non c'è sessione. Nessun retry automatico (Riverpod 3):
+/// la pagina di errore deve restare stabile finché l'utente non preme "Riprova".
+final currentProfileProvider = FutureProvider<Profile?>(
+  (ref) async {
+    final userId = await ref.watch(authUserIdProvider.future);
+    if (userId == null) return null;
+    return ref.watch(authRepositoryProvider).loadProfile(userId);
+  },
+  retry: (_, _) => null,
+);

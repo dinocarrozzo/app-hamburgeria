@@ -1,0 +1,118 @@
+import 'dart:async';
+
+import 'package:admin/auth/role_provider.dart';
+import 'package:admin/push/push_registrar.dart';
+import 'package:admin/push/push_token_source.dart';
+
+/// Registro condiviso per verificare l'ordine delle chiamate.
+class CallLog {
+  final List<String> entries = [];
+}
+
+class FakeAuthRepository implements AuthRepository {
+  FakeAuthRepository({this.userId, Map<String, Profile>? profiles, CallLog? log})
+      : profiles = profiles ?? {},
+        log = log ?? CallLog();
+
+  final Map<String, Profile> profiles;
+  final CallLog log;
+  String? userId;
+  final _raw = StreamController<String?>.broadcast();
+
+  int loadCount = 0;
+  final List<String> loadedIds = [];
+  final List<({String email, String password})> signIns = [];
+  Object? signInError;
+  Completer<void>? signInGate;
+  Object? loadError;
+  Completer<void>? loadGate;
+
+  @override
+  String? get currentUserId => userId;
+
+  /// Eventi grezzi dell'auth (come `onAuthStateChange`), con id ripetuti ammessi.
+  void emitRaw(String? id) {
+    userId = id;
+    _raw.add(id);
+  }
+
+  @override
+  Stream<String?> authUserIdChanges() => userIdChanges(_raw.stream, initial: userId);
+
+  @override
+  Future<void> signIn({required String email, required String password}) async {
+    signIns.add((email: email, password: password));
+    await signInGate?.future;
+    if (signInError != null) throw signInError!;
+  }
+
+  @override
+  Future<void> signOut() async {
+    log.entries.add('signOut');
+    emitRaw(null);
+  }
+
+  @override
+  Future<Profile> loadProfile(String userId) async {
+    loadCount++;
+    loadedIds.add(userId);
+    await loadGate?.future;
+    if (loadError != null) throw loadError!;
+    final p = profiles[userId];
+    if (p == null) throw StateError('no profile');
+    return p;
+  }
+}
+
+class FakePushBackend implements PushBackend {
+  FakePushBackend({CallLog? log}) : log = log ?? CallLog();
+
+  final CallLog log;
+  final List<({String token, String platform, String app})> registered = [];
+  final List<String> unregistered = [];
+  Object? registerError;
+  Object? unregisterError;
+  Completer<void>? unregisterGate;
+
+  @override
+  Future<void> register({
+    required String token,
+    required String platform,
+    required String app,
+  }) async {
+    if (registerError != null) throw registerError!;
+    registered.add((token: token, platform: platform, app: app));
+  }
+
+  @override
+  Future<void> unregister(String token) async {
+    log.entries.add('unregister');
+    await unregisterGate?.future;
+    if (unregisterError != null) throw unregisterError!;
+    unregistered.add(token);
+  }
+}
+
+class FakePushTokenSource implements PushTokenSource {
+  FakePushTokenSource({this.token, this.tokenError});
+
+  String? token;
+  Object? tokenError;
+  final refresh = StreamController<String>.broadcast();
+
+  @override
+  String get platform => 'android';
+
+  @override
+  Future<String?> currentToken() async {
+    if (tokenError != null) throw tokenError!;
+    return token;
+  }
+
+  @override
+  Stream<String> onTokenRefresh() => refresh.stream;
+}
+
+const staffProfile = Profile(id: 'u-staff', role: AppRole.staff, locationId: 'loc-1');
+const adminProfile = Profile(id: 'u-admin', role: AppRole.admin);
+const customerProfile = Profile(id: 'u-cust', role: AppRole.customer);

@@ -1,0 +1,109 @@
+import 'package:admin/push/push_registrar.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/fakes.dart';
+
+void main() {
+  late FakePushBackend backend;
+  late FakePushTokenSource source;
+  late List<String> logs;
+  late PushRegistrar registrar;
+
+  setUp(() {
+    backend = FakePushBackend();
+    source = FakePushTokenSource(token: 'tok-1');
+    logs = [];
+    registrar = PushRegistrar(backend: backend, source: source, log: logs.add);
+  });
+  tearDown(() => registrar.dispose());
+
+  test('staff: registra il token con app "staff" e la piattaforma della sorgente', () async {
+    await registrar.start(staffProfile);
+    expect(backend.registered, [(token: 'tok-1', platform: 'android', app: 'staff')]);
+  });
+
+  test('admin: registra', () async {
+    await registrar.start(adminProfile);
+    expect(backend.registered, hasLength(1));
+    expect(backend.registered.single.app, 'staff');
+  });
+
+  test('customer: nessuna registrazione', () async {
+    await registrar.start(customerProfile);
+    expect(backend.registered, isEmpty);
+  });
+
+  test('un rinnovo del token viene ri-registrato e diventa l\'ultimo', () async {
+    await registrar.start(staffProfile);
+    source.refresh.add('tok-2');
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.registered.map((r) => r.token), ['tok-1', 'tok-2']);
+    await registrar.unregister();
+    expect(backend.unregistered, ['tok-2']);
+  });
+
+  test('unregister senza token registrato: nessuna chiamata', () async {
+    source.token = null;
+    await registrar.start(staffProfile);
+    await registrar.unregister();
+    expect(backend.unregistered, isEmpty);
+    await registrar.unregister();
+    expect(backend.unregistered, isEmpty);
+  });
+
+  test('token nullo o vuoto: il backend non viene mai chiamato', () async {
+    source.token = null;
+    await registrar.start(staffProfile);
+    source.token = '';
+    await registrar.start(adminProfile);
+    expect(backend.registered, isEmpty);
+  });
+
+  test('errori di registrazione: nessuna eccezione, log senza token', () async {
+    backend.registerError = Exception('boom tok-1');
+    await registrar.start(staffProfile);
+    expect(logs, isNotEmpty);
+    expect(logs.join(), isNot(contains('tok-1')));
+    source.refresh.add('tok-2');
+    await Future<void>.delayed(Duration.zero);
+    expect(logs.join(), isNot(contains('tok-2')));
+  });
+
+  test('errore nella lettura del token: nessuna eccezione', () async {
+    source.tokenError = Exception('fcm');
+    await registrar.start(staffProfile);
+    expect(logs, isNotEmpty);
+  });
+
+  test('errore di unregister: nessuna eccezione, log senza token', () async {
+    await registrar.start(staffProfile);
+    backend.unregisterError = Exception('rete');
+    await registrar.unregister();
+    expect(logs.join(), isNot(contains('tok-1')));
+    expect(logs, isNotEmpty);
+  });
+
+  test('start è idempotente per lo stesso utente', () async {
+    await registrar.start(staffProfile);
+    await registrar.start(staffProfile);
+    expect(backend.registered, hasLength(1));
+    // Una sola sottoscrizione ai rinnovi.
+    source.refresh.add('tok-2');
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.registered, hasLength(2));
+  });
+
+  test('start con un altro utente ri-registra (il token passa al nuovo utente)', () async {
+    await registrar.start(staffProfile);
+    await registrar.start(adminProfile);
+    expect(backend.registered, hasLength(2));
+  });
+
+  test('dopo unregister un rinnovo non registra più', () async {
+    await registrar.start(staffProfile);
+    await registrar.unregister();
+    source.refresh.add('tok-9');
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.registered, hasLength(1));
+  });
+}
