@@ -10,8 +10,8 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 4 Ordini e place_order | implementato e revisionato; ritocchi §7 applicati direttamente a 0003/03 (on conflict → idempotency_conflict, telefono ≤ 30 / email ≤ 254, programmati ≤ 7 giorni, order_items.position; 03_place_order 208 asserzioni) |
 | 5 Workflow ordini + set_orders_enabled | implementato in 0004_order_workflow.sql (04_workflow 279 asserzioni dopo il fix round 1, suite 5/5), in attesa di revisione. Scelte: set_orders_enabled nella stessa migrazione (non in una propria); realtime tramite funzione interna `add_orders_to_realtime_publication()` richiamata dalla migrazione (rieseguibile nei test); `p_enabled` NULL → `invalid_request`; nessuna riga outbox se l'ordine non ha più cliente |
 | 6 Fedeltà | completato e revisionato (05_loyalty 163 asserzioni; ritocchi in decisions §8 da fare nel Task 7) |
-| 7 Novità e token push (+ ritocchi Task 6) | in corso |
-| 8 Avvisi Pushover | da fare |
+| 7 Novità e token push (+ ritocchi Task 6) | completato e revisionato (06_news_push 123 asserzioni, 05_loyalty 177) |
+| 8 Avvisi Pushover | in corso |
 | 9 Pannello: login e ruoli | da fare |
 | 10 Pannello: ordini | da fare |
 | 11 Pannello: menu (+ save_product, set_product_availability) | da fare |
