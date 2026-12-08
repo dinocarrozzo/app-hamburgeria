@@ -10,7 +10,10 @@
 -- Impostazioni (tutte facoltative: se mancano o sono vuote non succede nulla, nessun errore):
 --   app.settings.functions_url           es. https://<progetto>.supabase.co/functions/v1
 --   app.settings.webhook_secret          lo stesso valore del secret WEBHOOK_SECRET di send-push
---   app.settings.unseen_reminder_minutes soglia dei rinvii in minuti (default 5; intero > 0)
+--   app.settings.unseen_reminder_minutes soglia dei rinvii in minuti (intero 1..1440; vuota o non
+--                                        valida -> 5, vedi unseen_reminder_minutes())
+-- Dopo averle impostate (o dopo aver attivato pg_cron/pg_net) eseguire select public.schedule_push_jobs();
+-- (vedi in fondo).
 -- Si impostano con:
 --   alter database postgres set "app.settings.functions_url" = 'https://<progetto>.supabase.co/functions/v1';
 --   alter database postgres set "app.settings.webhook_secret" = '<segreto>';
@@ -123,20 +126,37 @@ grant execute on function public.enqueue_unseen_order_reminders(int) to service_
 
 -- ---------------------------------------------------------------------------
 -- Mittente: prende fino a p_limit (1..100; null -> 50) messaggi da inviare, i più vecchi prima:
--- non inviati, non falliti, next_attempt_at <= now(), non bloccati (locked_until nullo o
--- passato). FOR UPDATE SKIP LOCKED: due mittenti concorrenti non prendono la stessa riga.
+-- non inviati, non falliti, attempts < 5, next_attempt_at <= now(), non bloccati (locked_until
+-- nullo o passato). FOR UPDATE SKIP LOCKED: due mittenti concorrenti non prendono la stessa riga.
 -- Ogni riga presa: locked_until = now() + 2 minuti (finestra in cui nessun altro la riprende se
 -- il mittente muore), attempts + 1. Restituisce le righe aggiornate in ordine di created_at.
+-- Il valore di attempts restituito è il GETTONE della presa: finish_outbox lo richiede, così una
+-- chiusura in ritardo (presa scaduta e ripresa da un altro mittente) non tocca la presa nuova.
+-- Prima di prendere, abbandona (failed_at = now()) i messaggi che hanno già esaurito i 5
+-- tentativi senza esito e la cui presa è scaduta: un mittente che muore o va in timeout senza
+-- chiamare finish_outbox non può far ritentare un messaggio all'infinito (e il messaggio
+-- abbandonato rientra nella pulizia dei 30 giorni).
 -- ---------------------------------------------------------------------------
 create function public.claim_outbox_batch(p_limit int default 50) returns setof public.notifications_outbox
 language plpgsql security definer set search_path = '' as $$
 begin
+  update public.notifications_outbox q
+     set failed_at = now(),
+         locked_until = null,
+         last_error = coalesce(q.last_error, 'max attempts reached without result')
+   where q.id in (
+     select x.id from public.notifications_outbox x
+      where x.sent_at is null and x.failed_at is null and x.attempts >= 5
+        and (x.locked_until is null or x.locked_until < now())
+      for update skip locked);
+
   return query
   with picked as (
     select q.id
       from public.notifications_outbox q
      where q.sent_at is null
        and q.failed_at is null
+       and q.attempts < 5
        and q.next_attempt_at <= now()
        and (q.locked_until is null or q.locked_until < now())
      order by q.created_at, q.id
@@ -155,38 +175,55 @@ end $$;
 revoke all on function public.claim_outbox_batch(int) from public, anon, authenticated, service_role;
 grant execute on function public.claim_outbox_batch(int) to service_role;
 
--- Mittente: chiude un messaggio. p_ok -> sent_at = now(), blocco ed errore azzerati.
--- Errore -> last_error (troncato a 500 caratteri), sblocco; con attempts >= 5 il messaggio è
--- abbandonato (failed_at = now()), altrimenti si ritenta a now() + p_retry_in_seconds
--- (0..86400, null -> 60). Righe già inviate o fallite non cambiano; id sconosciuto -> nessuna
--- riga. Restituisce la riga aggiornata (0 o 1). p_ok null -> invalid_request.
-create function public.finish_outbox(p_id uuid, p_ok boolean, p_error text default null, p_retry_in_seconds int default null)
-returns setof public.notifications_outbox
+-- Mittente: chiude un messaggio preso con claim_outbox_batch. p_attempts è il gettone della
+-- presa (il valore di attempts restituito dal claim): la riga cambia solo se id E attempts
+-- coincidono e non è già inviata o fallita. Una chiusura in ritardo di un mittente la cui presa è
+-- scaduta (e la riga è stata ripresa da un altro, attempts + 1) restituisce false e non tocca
+-- nulla: non può sbloccare la presa del nuovo mittente.
+-- p_ok -> sent_at = now(), blocco ed errore azzerati. Errore -> last_error (troncato a 500
+-- caratteri), sblocco; con attempts >= 5 il messaggio è abbandonato (failed_at = now()),
+-- altrimenti si ritenta a now() + p_retry_in_seconds (0..86400, null -> 60).
+-- Restituisce true solo se una riga è stata aggiornata. p_ok null -> invalid_request.
+create function public.finish_outbox(p_id uuid, p_attempts int, p_ok boolean, p_error text default null, p_retry_in_seconds int default null)
+returns boolean
 language plpgsql security definer set search_path = '' as $$
 begin
   if p_ok is null then
     raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'p_ok obbligatorio';
   end if;
   if p_ok then
-    return query
     update public.notifications_outbox q
        set sent_at = now(), locked_until = null, last_error = null
-     where q.id = p_id and q.sent_at is null and q.failed_at is null
-    returning q.*;
+     where q.id = p_id and q.attempts = p_attempts and q.sent_at is null and q.failed_at is null;
   else
-    return query
     update public.notifications_outbox q
        set last_error = left(p_error, 500),
            locked_until = null,
            failed_at = case when q.attempts >= 5 then now() end,
            next_attempt_at = case when q.attempts >= 5 then q.next_attempt_at
                                   else now() + make_interval(secs => greatest(0, least(coalesce(p_retry_in_seconds, 60), 86400))) end
-     where q.id = p_id and q.sent_at is null and q.failed_at is null
-    returning q.*;
+     where q.id = p_id and q.attempts = p_attempts and q.sent_at is null and q.failed_at is null;
   end if;
+  return found;
 end $$;
-revoke all on function public.finish_outbox(uuid, boolean, text, int) from public, anon, authenticated, service_role;
-grant execute on function public.finish_outbox(uuid, boolean, text, int) to service_role;
+revoke all on function public.finish_outbox(uuid, int, boolean, text, int) from public, anon, authenticated, service_role;
+grant execute on function public.finish_outbox(uuid, int, boolean, text, int) to service_role;
+
+-- Soglia dei rinvii dall'impostazione app.settings.unseen_reminder_minutes: intero 1..1440
+-- (spazi ammessi attorno); vuota, assente o non valida -> 5. Non solleva mai: il cast avviene
+-- solo su un valore già validato (al più 4 cifre). Usata dal job enqueue-unseen-order-reminders.
+create function public.unseen_reminder_minutes() returns int
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_digits text := substring(current_setting('app.settings.unseen_reminder_minutes', true) from '^\s*([0-9]{1,4})\s*$');
+begin
+  if v_digits is not null and v_digits::int between 1 and 1440 then
+    return v_digits::int;
+  end if;
+  return 5;
+end $$;
+revoke all on function public.unseen_reminder_minutes() from public, anon, authenticated, service_role;
+grant execute on function public.unseen_reminder_minutes() to service_role;
 
 -- ---------------------------------------------------------------------------
 -- Grant espliciti a service_role (send-push usa la service role key). Non ci si affida ai
@@ -215,7 +252,7 @@ create function public.request_push_drain(p_reason text) returns boolean
 language plpgsql security definer set search_path = '' as $$
 declare
   v_url text := nullif(btrim(current_setting('app.settings.functions_url', true)), '');
-  v_secret text := nullif(current_setting('app.settings.webhook_secret', true), '');
+  v_secret text := nullif(btrim(current_setting('app.settings.webhook_secret', true)), '');
 begin
   if v_url is null or v_secret is null then
     return false;
@@ -231,6 +268,21 @@ begin
   return true;
 end $$;
 revoke all on function public.request_push_drain(text) from public, anon, authenticated, service_role;
+
+-- Job push-outbox-drain: sveglia send-push solo se c'è almeno un messaggio prendibile (da
+-- inviare, scaduto il ritento, non bloccato, tentativi non esauriti) oppure uno da abbandonare
+-- (tentativi esauriti, presa scaduta: lo marca il claim). Niente chiamate HTTP a vuoto.
+create function public.cron_push_drain() returns boolean
+language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from public.notifications_outbox q
+              where q.sent_at is null and q.failed_at is null and q.next_attempt_at <= now()
+                and (q.locked_until is null or q.locked_until < now())) then
+    return public.request_push_drain('cron');
+  end if;
+  return false;
+end $$;
+revoke all on function public.cron_push_drain() from public, anon, authenticated, service_role;
 
 -- Dopo ogni insert in coda (una volta per istruzione, solo se ha inserito righe) sveglia
 -- send-push: niente Database Webhook da configurare a mano. Una chiamata che fallisce non blocca
@@ -270,19 +322,53 @@ revoke all on function public.cleanup_notifications_outbox() from public, anon, 
 
 -- ---------------------------------------------------------------------------
 -- Job pg_cron (solo se l'estensione è disponibile: in locale non c'è e non succede nulla).
--- Idempotente: ogni job con lo stesso nome viene prima rimosso (unschedule) e poi ricreato.
---   enqueue-unseen-order-reminders  ogni minuto  (solo pg_cron)
---   push-outbox-drain               ogni minuto  (pg_cron + pg_net; senza impostazioni non fa nulla)
+--   enqueue-unseen-order-reminders  ogni minuto  (solo pg_cron; soglia da unseen_reminder_minutes())
+--   push-outbox-drain               ogni minuto  (pg_cron + pg_net; senza impostazioni o senza
+--                                                 messaggi in coda non fa nulla)
 --   cron-run-details-cleanup        ogni giorno  cron.job_run_details più vecchio di 7 giorni
 --   push-outbox-cleanup             ogni giorno  coda inviata/fallita da più di 30 giorni
--- Chiamate dinamiche (execute): la funzione si crea anche senza lo schema cron.
--- Interna: solo la migrazione la esegue (rieseguibile).
+-- IMPORTANTE: la migrazione pianifica i job solo se pg_cron è disponibile in quel momento. Dopo
+-- aver attivato pg_cron e/o pg_net in un secondo tempo (Dashboard > Database > Extensions)
+-- eseguire di nuovo, da SQL editor:
+--   select public.schedule_push_jobs();
+-- (idempotente). Le impostazioni app.settings.* invece si leggono a ogni esecuzione dei job:
+-- cambiarle non richiede di ripianificare, ma rieseguire la funzione non fa danni.
+--
+-- schedule_push_jobs_cron(p_with_net) è il corpo (unschedule + schedule, chiamate dinamiche
+-- così si crea anche senza lo schema cron); schedule_push_jobs() la guardia sulle estensioni.
+-- Interne: solo la migrazione (o l'amministratore da SQL) le esegue.
 -- ---------------------------------------------------------------------------
+create function public.schedule_push_jobs_cron(p_with_net boolean) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_jobs text[] := array['enqueue-unseen-order-reminders', 'push-outbox-drain', 'cron-run-details-cleanup', 'push-outbox-cleanup'];
+  v_count int := 3;
+begin
+  -- idempotente: prima si tolgono i job con gli stessi nomi (anche push-outbox-drain se pg_net
+  -- non c'è più), poi si ricreano
+  execute 'select cron.unschedule(j.jobid) from cron.job j where j.jobname = any($1)' using v_jobs;
+
+  execute 'select cron.schedule($1, $2, $3)' using
+    'enqueue-unseen-order-reminders', '* * * * *',
+    'select public.enqueue_unseen_order_reminders(public.unseen_reminder_minutes())';
+  if coalesce(p_with_net, false) then
+    execute 'select cron.schedule($1, $2, $3)' using
+      'push-outbox-drain', '* * * * *', 'select public.cron_push_drain()';
+    v_count := 4;
+  end if;
+  execute 'select cron.schedule($1, $2, $3)' using
+    'cron-run-details-cleanup', '17 3 * * *', $job$delete from cron.job_run_details where end_time < now() - interval '7 days'$job$;
+  execute 'select cron.schedule($1, $2, $3)' using
+    'push-outbox-cleanup', '27 3 * * *', 'select public.cleanup_notifications_outbox()';
+  return v_count;
+end $$;
+revoke all on function public.schedule_push_jobs_cron(boolean) from public, anon, authenticated, service_role;
+
 create function public.schedule_push_jobs() returns text
 language plpgsql security definer set search_path = '' as $$
 declare
   v_net boolean := exists (select 1 from pg_catalog.pg_available_extensions where name = 'pg_net');
-  v_jobs text[] := array['enqueue-unseen-order-reminders', 'push-outbox-drain', 'cron-run-details-cleanup', 'push-outbox-cleanup'];
+  v_count int;
 begin
   if not exists (select 1 from pg_catalog.pg_available_extensions where name = 'pg_cron') then
     return 'pg_cron non disponibile: nessun job';
@@ -301,21 +387,8 @@ begin
       v_net := false;
     end;
   end if;
-
-  execute 'select cron.unschedule(j.jobid) from cron.job j where j.jobname = any($1)' using v_jobs;
-
-  execute 'select cron.schedule($1, $2, $3)' using
-    'enqueue-unseen-order-reminders', '* * * * *',
-    $job$select public.enqueue_unseen_order_reminders(coalesce(nullif(current_setting('app.settings.unseen_reminder_minutes', true), '')::int, 5))$job$;
-  if v_net then
-    execute 'select cron.schedule($1, $2, $3)' using
-      'push-outbox-drain', '* * * * *', $job$select public.request_push_drain('cron')$job$;
-  end if;
-  execute 'select cron.schedule($1, $2, $3)' using
-    'cron-run-details-cleanup', '17 3 * * *', $job$delete from cron.job_run_details where end_time < now() - interval '7 days'$job$;
-  execute 'select cron.schedule($1, $2, $3)' using
-    'push-outbox-cleanup', '27 3 * * *', $job$select public.cleanup_notifications_outbox()$job$;
-  return case when v_net then 'job pianificati: 4' else 'job pianificati: 3 (pg_net assente: niente push-outbox-drain)' end;
+  v_count := public.schedule_push_jobs_cron(v_net);
+  return 'job pianificati: ' || v_count;
 end $$;
 revoke all on function public.schedule_push_jobs() from public, anon, authenticated, service_role;
 select public.schedule_push_jobs();

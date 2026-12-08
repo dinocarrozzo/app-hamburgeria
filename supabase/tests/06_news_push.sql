@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(159);
+select plan(203);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0010 novità, 0011 token.
@@ -86,6 +86,17 @@ select ok((select 'search_path=""' = any(proconfig) from pg_proc where oid = 'pu
 select is(test_h.fn_grantees('public.can_register_push_app(text)'), 'authenticated', 'can_register_push_app: EXECUTE solo ad authenticated (oltre al proprietario)');
 select is(has_function_privilege(r, 'public.can_register_push_app(text)', 'execute'), e, r || ' EXECUTE su can_register_push_app: ' || e::text)
   from (values ('anon', false), ('authenticated', true), ('service_role', false)) v(r, e);
+select is((select prosecdef and 'search_path=""' = any(proconfig) from pg_proc where oid = f::regprocedure), true, f || ': security definer, search_path vuoto')
+  from unnest(array['public.register_push_token(text,text,text,boolean)', 'public.unregister_push_token(text)', 'public.drop_push_tokens_on_role_change()']) f;
+select is(test_h.fn_grantees(f::regprocedure), g, f || ': EXECUTE a [' || g || ']')
+  from (values ('public.register_push_token(text,text,text,boolean)', 'authenticated'), ('public.unregister_push_token(text)', 'authenticated'),
+               ('public.drop_push_tokens_on_role_change()', '')) v(f, g);
+select is(has_function_privilege(r, f, 'execute'), false, r || ' senza EXECUTE su ' || f)
+  from unnest(array['public.register_push_token(text,text,text,boolean)', 'public.unregister_push_token(text)']) f, unnest(array['anon', 'service_role']) r;
+select is((select tgfoid = 'public.drop_push_tokens_on_role_change()'::regprocedure and (tgtype & 16) = 16 /* update */ and (tgtype & 2) = 0 /* after */
+                  and tgattr::text = (select attnum::text from pg_attribute where attrelid = 'public.profiles'::regclass and attname = 'role')
+             from pg_trigger where tgrelid = 'public.profiles'::regclass and tgname = 'profiles_drop_push_tokens_on_role_change'), true,
+  'profiles_drop_push_tokens_on_role_change: AFTER UPDATE OF role');
 select is((select string_agg(cmd || ':' || roles::text, ',' order by cmd) from pg_policies where schemaname = 'public' and tablename = 'news'),
   'ALL:{authenticated},SELECT:{anon,authenticated}', 'news: policy admin (all, authenticated) e lettura pubblica (select, anon+authenticated)');
 
@@ -269,14 +280,73 @@ select is((select string_agg(token || ':' || app, ',' order by token) from publi
   'tok-ad-staff:staff,tok-e1-cust:customer,tok-e1-staff:staff', 'solo i token ammessi sono stati registrati (con il loro app)');
 set local role authenticated;
 
+-- register_push_token / unregister_push_token (tablet condivisi: il token è del dispositivo)
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select lives_ok($$select public.register_push_token('tok-shared', 'android', 'customer')$$, 'c1 registra tok-shared via RPC');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
+select lives_ok($$select public.register_push_token('tok-shared', 'ios', 'customer', true)$$, 'c2 registra lo stesso token (stesso dispositivo, altro utente)');
+reset role;
+select is((select string_agg(right(user_id::text, 2) || '|' || platform || '|' || app || '|' || marketing_consent, ',') from public.push_tokens where token = 'tok-shared'),
+  'c2|ios|customer|true', 'la proprietà del token passa a c2 (una sola riga, platform/app/consenso aggiornati)');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select throws_ok($$select public.register_push_token('tok-e1', 'android', 'staff')$$, 'P0001', 'forbidden', 'cliente: register_push_token app=staff -> forbidden');
+select throws_ok($$select public.register_push_token('tok-c1-rider', 'android', 'rider')$$, 'P0001', 'forbidden', 'cliente: register_push_token app=rider -> forbidden');
+select throws_ok($$select public.register_push_token('tok-shared', 'android', 'staff')$$, 'P0001', 'forbidden', 'cliente: non può prendersi un token esistente come staff');
+select throws_ok(format('select public.register_push_token(%L, %L, %L)', t, p, a), 'P0001', 'invalid_request', 'register_push_token: ' || d || ' -> invalid_request')
+  from (values ('', 'android', 'customer', 'token vuoto'), (repeat('k', 4097), 'android', 'customer', 'token di 4097 caratteri'), (null, 'android', 'customer', 'token null'),
+               ('tok-v1', 'symbian', 'customer', 'platform non valida'), ('tok-v2', null, 'customer', 'platform null'),
+               ('tok-v3', 'android', 'pos', 'app non valida'), ('tok-v4', 'android', null, 'app null')) v(t, p, a, d);
+select lives_ok(format('select public.register_push_token(%L, %L, %L)', repeat('q', 4096), 'web', 'customer'), 'register_push_token: token di 4096 caratteri ok');
+select lives_ok(format('select public.unregister_push_token(%L)', repeat('q', 4096)), 'unregister_push_token del proprio token di 4096 caratteri');
+reset role;
+select is((select right(user_id::text, 2) || '|' || app from public.push_tokens where token = 'tok-e1'), 'e1|staff', 'dopo i forbidden il token staff di e1 è invariato');
+select is((select right(user_id::text, 2) || '|' || app from public.push_tokens where token = 'tok-shared'), 'c2|customer', 'dopo i forbidden tok-shared è invariato');
+select is((select count(*) from public.push_tokens where token like 'tok-v%' or token = 'tok-c1-rider' or token = repeat('q', 4096)), 0::bigint, 'nessun token non valido registrato; quello di 4096 caratteri cancellato dal proprietario');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select lives_ok($$select public.register_push_token('tok-shared', 'android', 'staff')$$, 'staff: prende tok-shared come token staff (tablet del negozio)');
+reset role;
+select is((select right(user_id::text, 2) || '|' || app || '|' || marketing_consent from public.push_tokens where token = 'tok-shared'), 'e1|staff|false', 'tok-shared ora è di e1, app staff, consenso di default false');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
+select lives_ok($$select public.unregister_push_token('tok-shared')$$, 'c2: unregister di un token ora di un altro: nessun errore');
+select lives_ok($$select public.unregister_push_token('tok-c2')$$, 'c2: unregister del proprio token');
+select lives_ok($$select public.unregister_push_token('tok-inesistente')$$, 'c2: unregister di un token inesistente: nessun errore');
+reset role;
+select is((select string_agg(token || ':' || right(user_id::text, 2), ',' order by token) from public.push_tokens where token in ('tok-shared', 'tok-c2', 'tok-c1-new')),
+  'tok-c1-new:c1,tok-shared:e1', 'unregister: cancellata solo la riga di c2; tok-shared (di e1) e il token di c1 intatti');
+set local role authenticated;
+set local request.jwt.claim.sub = '';
+select throws_ok($$select public.register_push_token('tok-nouid', 'android', 'customer')$$, 'P0001', 'not_authenticated', 'register_push_token senza utente -> not_authenticated');
+select throws_ok($$select public.unregister_push_token('tok-shared')$$, 'P0001', 'not_authenticated', 'unregister_push_token senza utente -> not_authenticated');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+
 -- anon
 set local role anon;
 set local request.jwt.claim.sub = '';
 select throws_ok($$select public.can_register_push_app('customer')$$, '42501', 'permission denied for function can_register_push_app', 'anon: EXECUTE su can_register_push_app -> 42501');
+select throws_ok($$select public.register_push_token('tok-anon2', 'android', 'customer')$$, '42501', 'permission denied for function register_push_token', 'anon: register_push_token -> 42501');
+select throws_ok($$select public.unregister_push_token('tok-c1-new')$$, '42501', 'permission denied for function unregister_push_token', 'anon: unregister_push_token -> 42501');
 select throws_ok($$select count(*) from public.push_tokens$$, '42501', 'permission denied for table push_tokens', 'anon: SELECT su push_tokens -> 42501');
 select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-anon', 'ios', 'customer')$$, '42501', 'permission denied for table push_tokens', 'anon: INSERT su push_tokens -> 42501');
 reset role;
 select is(test_h.n_tok('token in (''tok-forged'', ''tok-admin-forged'', ''tok-anon'', ''tok-bad'')'), 0::bigint, 'nessun token non autorizzato inserito');
+
+-- cambio di ruolo: chi non è più staff/admin perde i token staff (e rider), tiene i customer
+insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', 'tok-c3-rider', 'android', 'rider');
+update public.profiles set role = 'staff', location_id = '00000000-0000-0000-0002-000000000001' where id = '00000000-0000-0000-0001-0000000000ad';
+select is((select string_agg(token, ',' order by token) from public.push_tokens where user_id = '00000000-0000-0000-0001-0000000000ad'), 'tok-ad,tok-ad-staff', 'admin -> staff: i token staff restano');
+update public.profiles set role = 'admin' where id = '00000000-0000-0000-0001-0000000000ad';
+select is((select string_agg(token, ',' order by token) from public.push_tokens where user_id = '00000000-0000-0000-0001-0000000000ad'), 'tok-ad,tok-ad-staff', 'staff -> admin: i token staff restano');
+update public.profiles set role = 'customer' where id = '00000000-0000-0000-0001-0000000000e1';
+select is((select string_agg(token || ':' || app, ',' order by token) from public.push_tokens where user_id = '00000000-0000-0000-0001-0000000000e1'), 'tok-e1-cust:customer',
+  'staff -> customer: cancellati i token staff (anche quello del tablet condiviso), resta quello customer');
+update public.profiles set full_name = 'X' where id = '00000000-0000-0000-0001-0000000000c3';
+select is(test_h.n_tok('token = ''tok-c3-rider'''), 1::bigint, 'update di altre colonne del profilo: il trigger non scatta');
+update public.profiles set role = 'customer' where id = '00000000-0000-0000-0001-0000000000c3';
+select is((select string_agg(token || ':' || app, ',' order by token) from public.push_tokens where user_id = '00000000-0000-0000-0001-0000000000c3' and token like 'tok-c3%'), 'tok-c3:customer',
+  'ruolo diverso da rider: i token rider vengono cancellati, quelli customer restano');
 
 -- cascata
 delete from public.locations where id = '00000000-0000-0000-0002-000000000002';

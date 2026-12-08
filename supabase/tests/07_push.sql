@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(207);
+select plan(279);
 
 -- ===========================================================================
 -- 07 notifiche push (decisions §9.1): trigger del nuovo ordine (constraint trigger DIFFERITO:
@@ -96,6 +96,10 @@ $$ select coalesce(string_agg(case when a.grantee = 0 then 'PUBLIC' else a.grant
 -- esegue un'istruzione di scrittura come ruolo corrente e restituisce le righe toccate
 create function test_h.nrows(p_sql text) returns bigint language plpgsql as
 $$ declare r bigint; begin execute p_sql; get diagnostics r = row_count; return r; end $$;
+-- unseen_reminder_minutes() con l'impostazione al valore v (solo per questa chiamata)
+create function test_h.urm(v text) returns int language plpgsql as
+$$ declare r int; begin perform set_config('app.settings.unseen_reminder_minutes', v, true); r := public.unseen_reminder_minutes();
+   perform set_config('app.settings.unseen_reminder_minutes', '', true); return r; end $$;
 -- chiamate registrate dal finto net.http_post (sezione cablaggio)
 create table test_h.calls (n serial, url text, body jsonb, headers jsonb, timeout_ms int);
 grant execute on all functions in schema test_h to authenticated, anon, service_role;
@@ -106,28 +110,35 @@ grant execute on all functions in schema test_h to authenticated, anon, service_
 -- ===========================================================================
 select is((select prosecdef from pg_proc where oid = f::regprocedure), true, f || ': security definer')
   from unnest(array['public.enqueue_new_order_push()','public.push_staff_recipients(uuid)','public.enqueue_unseen_order_reminders(integer)',
-                    'public.claim_outbox_batch(integer)','public.finish_outbox(uuid,boolean,text,integer)','public.request_push_drain(text)',
-                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()']) f;
+                    'public.claim_outbox_batch(integer)','public.finish_outbox(uuid,integer,boolean,text,integer)','public.request_push_drain(text)',
+                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()',
+                    'public.unseen_reminder_minutes()','public.cron_push_drain()','public.schedule_push_jobs_cron(boolean)']) f;
 select ok((select 'search_path=""' = any(proconfig) from pg_proc where oid = f::regprocedure), f || ': search_path vuoto')
   from unnest(array['public.enqueue_new_order_push()','public.push_staff_recipients(uuid)','public.enqueue_unseen_order_reminders(integer)',
-                    'public.claim_outbox_batch(integer)','public.finish_outbox(uuid,boolean,text,integer)','public.request_push_drain(text)',
-                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()']) f;
+                    'public.claim_outbox_batch(integer)','public.finish_outbox(uuid,integer,boolean,text,integer)','public.request_push_drain(text)',
+                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()',
+                    'public.unseen_reminder_minutes()','public.cron_push_drain()','public.schedule_push_jobs_cron(boolean)']) f;
 select is(test_h.fn_grantees(f::regprocedure), g, f || ': EXECUTE a [' || g || '] (oltre al proprietario)')
   from (values ('public.enqueue_unseen_order_reminders(integer)', 'service_role'),
                ('public.claim_outbox_batch(integer)', 'service_role'),
-               ('public.finish_outbox(uuid,boolean,text,integer)', 'service_role'),
+               ('public.finish_outbox(uuid,integer,boolean,text,integer)', 'service_role'),
                ('public.enqueue_new_order_push()', ''),
                ('public.push_staff_recipients(uuid)', ''),
                ('public.request_push_drain(text)', ''),
                ('public.notify_push_sender()', ''),
                ('public.cleanup_notifications_outbox()', ''),
-               ('public.schedule_push_jobs()', '')) v(f, g);
+               ('public.schedule_push_jobs()', ''),
+               ('public.unseen_reminder_minutes()', 'service_role'),
+               ('public.cron_push_drain()', ''),
+               ('public.schedule_push_jobs_cron(boolean)', '')) v(f, g);
+select is(to_regprocedure('public.finish_outbox(uuid,boolean,text,integer)'), null, 'la vecchia firma di finish_outbox (senza gettone) non esiste');
 select is(has_function_privilege(r, f, 'execute'), r = 'service_role', r || ' EXECUTE su ' || f || ': ' || (r = 'service_role')::text)
-  from unnest(array['public.enqueue_unseen_order_reminders(integer)','public.claim_outbox_batch(integer)','public.finish_outbox(uuid,boolean,text,integer)']) f,
+  from unnest(array['public.enqueue_unseen_order_reminders(integer)','public.claim_outbox_batch(integer)','public.finish_outbox(uuid,integer,boolean,text,integer)','public.unseen_reminder_minutes()']) f,
        unnest(array['anon','authenticated','service_role']) r;
 select is(has_function_privilege(r, f, 'execute'), false, r || ' senza EXECUTE su ' || f)
   from unnest(array['public.enqueue_new_order_push()','public.push_staff_recipients(uuid)','public.request_push_drain(text)',
-                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()']) f,
+                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()',
+                    'public.cron_push_drain()','public.schedule_push_jobs_cron(boolean)']) f,
        unnest(array['anon','authenticated','service_role']) r;
 
 select is((select t.tgconstraint <> 0 and t.tgdeferrable and t.tginitdeferred and t.tgenabled = 'O'
@@ -309,43 +320,93 @@ update public.notifications_outbox set locked_until = now() - interval '1 second
 set local role service_role;
 select is((select string_agg(right(id::text, 1) || ':' || attempts, ',') from public.claim_outbox_batch(100)), '1:2', 'claim: scaduto il blocco la riga torna disponibile (attempts 2)');
 
--- finish: ok
-select is((select (sent_at = now())::text || '|' || coalesce(locked_until::text, 'null') || '|' || coalesce(last_error, 'null') from public.finish_outbox(test_h.ob(1), true, null, null)),
+-- finish: ok (gettone = attempts restituito dal claim: ob1 ora ha attempts 2)
+select is(public.finish_outbox(test_h.ob(1), 2, true, null, null), true, 'finish ok con il gettone giusto: true');
+reset role;
+select is((select (sent_at = now())::text || '|' || coalesce(locked_until::text, 'null') || '|' || coalesce(last_error, 'null') from public.notifications_outbox where id = test_h.ob(1)),
   'true|null|null', 'finish ok: sent_at = now(), blocco ed errore azzerati');
-select is((select count(*) from public.finish_outbox(test_h.ob(1), false, 'tardi', 10)), 0::bigint, 'finish su riga già inviata: nessuna riga restituita');
-select is((select count(*) from public.finish_outbox(test_h.ob(1), true, null, null)), 0::bigint, 'finish ok ripetuto su riga già inviata: nessuna riga restituita');
+set local role service_role;
+select is(public.finish_outbox(test_h.ob(1), 2, false, 'tardi', 10), false, 'finish errore su riga già inviata: false');
+select is(public.finish_outbox(test_h.ob(1), 2, true, null, null), false, 'finish ok ripetuto su riga già inviata: false');
 reset role;
 select is((select (sent_at = now())::text || '|' || coalesce(last_error, 'null') || '|' || (failed_at is null) || '|' || attempts from public.notifications_outbox where id = test_h.ob(1)),
   'true|null|true|2', 'la riga inviata è rimasta invariata');
+
+-- chiusura in ritardo: la presa di A (ob2, gettone 1) scade e B la riprende (gettone 2)
+update public.notifications_outbox set locked_until = now() - interval '1 second' where id = test_h.ob(2);
 set local role service_role;
--- finish: errore con ritento
+select is((select string_agg(right(id::text, 1) || ':' || attempts, ',') from public.claim_outbox_batch(100)), '2:2', 'B riprende ob2 scaduta (gettone 2)');
+select is(public.finish_outbox(test_h.ob(2), 1, true, null, null), false, 'finish ok di A con il gettone vecchio: false');
+select is(public.finish_outbox(test_h.ob(2), 1, false, 'timeout', 0), false, 'finish errore di A con il gettone vecchio: false');
+reset role;
+select is((select coalesce(sent_at::text, 'null') || '|' || (locked_until = now() + interval '2 minutes') || '|' || coalesce(last_error, 'null') || '|' || attempts from public.notifications_outbox where id = test_h.ob(2)),
+  'null|true|null|2', 'la presa di B è intatta (non inviata, ancora bloccata, nessun errore)');
+set local role service_role;
+select is((select count(*) from public.claim_outbox_batch(100)), 0::bigint, 'C non può prendere ob2 mentre B la sta inviando');
+-- finish: errore con ritento (B)
+select is(public.finish_outbox(test_h.ob(2), 2, false, repeat('é', 600), 30), true, 'finish errore di B con il gettone giusto: true');
+reset role;
 select is((select char_length(last_error) || '|' || (next_attempt_at = now() + interval '30 seconds') || '|' || coalesce(locked_until::text, 'null') || '|' || (failed_at is null) || '|' || attempts
-             from public.finish_outbox(test_h.ob(2), false, repeat('é', 600), 30)),
-  '500|true|null|true|1', 'finish errore: last_error troncato a 500 caratteri, ritento tra 30 s, sbloccata, non fallita, attempts invariato');
-select is((select next_attempt_at = now() + interval '60 seconds' from public.finish_outbox(test_h.ob(3), false, 'x', null)), true, 'finish errore: ritento di default 60 s');
-select is((select next_attempt_at = now() from public.finish_outbox(test_h.ob(8), false, 'x', -5)), true, 'finish errore: ritento negativo -> subito (0 s)');
-reset role;
-update public.notifications_outbox set sent_at = null where id = test_h.ob(1);
-update public.notifications_outbox set attempts = 4 where id = test_h.ob(1);
+             from public.notifications_outbox where id = test_h.ob(2)),
+  '500|true|null|true|2', 'finish errore: last_error troncato a 500 caratteri, ritento tra 30 s, sbloccata, non fallita, attempts invariato');
 set local role service_role;
-select is((select (failed_at is null) || '|' || (next_attempt_at = now() + interval '86400 seconds') from public.finish_outbox(test_h.ob(1), false, null, 1000000)),
-  'true|true', 'finish errore con 4 tentativi: ancora da ritentare (ritento limitato a 1 giorno)');
+select is(public.finish_outbox(test_h.ob(3), 1, false, 'x', null), true, 'finish errore ob3');
+select is(public.finish_outbox(test_h.ob(8), 2, false, 'x', -5), true, 'finish errore ob8');
 reset role;
+select is((select next_attempt_at = now() + interval '60 seconds' from public.notifications_outbox where id = test_h.ob(3)), true, 'finish errore: ritento di default 60 s');
+select is((select next_attempt_at = now() from public.notifications_outbox where id = test_h.ob(8)), true, 'finish errore: ritento negativo -> subito (0 s)');
+update public.notifications_outbox set sent_at = null, attempts = 4 where id = test_h.ob(1);
+set local role service_role;
+select is(public.finish_outbox(test_h.ob(1), 4, false, null, 1000000), true, 'finish errore con 4 tentativi: true');
+reset role;
+select is((select (failed_at is null) || '|' || (next_attempt_at = now() + interval '86400 seconds') from public.notifications_outbox where id = test_h.ob(1)),
+  'true|true', 'finish errore con 4 tentativi: ancora da ritentare (ritento limitato a 1 giorno)');
 update public.notifications_outbox set attempts = 5, failed_at = null where id = test_h.ob(1);
 set local role service_role;
-select is((select (failed_at = now()) || '|' || coalesce(last_error, 'null') || '|' || coalesce(locked_until::text, 'null') from public.finish_outbox(test_h.ob(1), false, 'boom', 10)),
+select is(public.finish_outbox(test_h.ob(1), 5, false, 'boom', 10), true, 'finish errore al 5° tentativo: true');
+reset role;
+select is((select (failed_at = now()) || '|' || coalesce(last_error, 'null') || '|' || coalesce(locked_until::text, 'null') from public.notifications_outbox where id = test_h.ob(1)),
   'true|boom|null', 'finish errore al 5° tentativo: failed_at = now() (abbandonata)');
-select is((select count(*) from public.finish_outbox(test_h.ob(1), false, 'ancora', 10)), 0::bigint, 'finish su riga fallita: nessuna riga restituita');
-select is((select count(*) from public.finish_outbox('00000000-0000-0000-0012-0000000000ff', true, null, null)), 0::bigint, 'finish con id sconosciuto: nessuna riga');
-select is((select count(*) from public.finish_outbox(null, true, null, null)), 0::bigint, 'finish con id null: nessuna riga');
-select throws_ok($$select * from public.finish_outbox('00000000-0000-0000-0012-000000000002', null, null, null)$$, 'P0001', 'invalid_request', 'finish con p_ok null -> invalid_request');
+set local role service_role;
+select is(public.finish_outbox(test_h.ob(1), 5, false, 'ancora', 10), false, 'finish su riga fallita: false');
+select is(public.finish_outbox('00000000-0000-0000-0012-0000000000ff', 1, true, null, null), false, 'finish con id sconosciuto: false');
+select is(public.finish_outbox(null, 1, true, null, null), false, 'finish con id null: false');
+select is(public.finish_outbox(test_h.ob(3), null, true, null, null), false, 'finish con gettone null: false');
+select throws_ok($$select public.finish_outbox('00000000-0000-0000-0012-000000000002', 2, null, null, null)$$, 'P0001', 'invalid_request', 'finish con p_ok null -> invalid_request');
 reset role;
 select is((select last_error from public.notifications_outbox where id = test_h.ob(1)), 'boom', 'la riga fallita è rimasta invariata');
 -- ritento scaduto: la riga torna disponibile; quelle fallite e inviate no
 update public.notifications_outbox set next_attempt_at = now() - interval '1 second' where id = test_h.ob(2);
 set local role service_role;
-select is((select string_agg(right(id::text, 1) || ':' || attempts, ',') from public.claim_outbox_batch(100)), '2:2,8:3',
+select is((select string_agg(right(id::text, 1) || ':' || attempts, ',') from public.claim_outbox_batch(100)), '2:3,8:3',
   'claim: le righe in errore tornano al loro next_attempt_at (2 scaduto, 8 con ritento 0 s); non 3 (ritento tra 60 s), non la fallita, non l''inviata');
+
+-- tentativi esauriti senza esito (mittente morto/timeout, finish mai chiamato): il claim abbandona
+reset role;
+delete from public.notifications_outbox;
+insert into public.notifications_outbox (id, user_id, kind, created_at, next_attempt_at, locked_until, attempts, last_error, sent_at) values
+  (test_h.ob(1), test_h.u('c1'), 'm', now() - interval '5 minutes', now() - interval '5 minutes', now() - interval '1 second', 5, null, null),  -- presa scaduta
+  (test_h.ob(2), test_h.u('c1'), 'm', now() - interval '4 minutes', now() - interval '4 minutes', null, 5, 'prev', null),                      -- non bloccata, errore precedente
+  (test_h.ob(3), test_h.u('c1'), 'm', now() - interval '3 minutes', now() - interval '3 minutes', now() + interval '1 minute', 5, null, null),  -- presa ancora valida
+  (test_h.ob(4), test_h.u('c1'), 'm', now() - interval '2 minutes', now() - interval '2 minutes', now() - interval '1 second', 4, null, null),  -- ultimo tentativo
+  (test_h.ob(5), test_h.u('c1'), 'm', now() - interval '1 minutes', now() - interval '1 minutes', null, 5, null, now());                       -- inviata
+set local role service_role;
+select is((select string_agg(right(id::text, 1) || ':' || attempts, ',') from public.claim_outbox_batch(100)), '4:5', 'claim: prende solo l''ultimo tentativo di ob4 (5); ob1/ob2 esauriti, ob3 in presa, ob5 inviata');
+reset role;
+select is((select string_agg(right(id::text, 1) || ':' || coalesce((failed_at = now())::text, 'null') || ':' || coalesce(last_error, 'null'), ',' order by id) from public.notifications_outbox),
+  '1:true:max attempts reached without result,2:true:prev,3:null:null,4:null:null,5:null:null',
+  'claim: abbandonati i messaggi con 5 tentativi e presa scaduta (errore conservato se c''era); non quello ancora in presa, non l''inviato');
+select is((select locked_until from public.notifications_outbox where id = test_h.ob(1)), null, 'abbandonato: blocco azzerato');
+-- il mittente di ob4 muore: scaduta la presa, il claim successivo la abbandona
+update public.notifications_outbox set locked_until = now() - interval '1 second' where id in (test_h.ob(3), test_h.ob(4));
+set local role service_role;
+select is((select count(*) from public.claim_outbox_batch(100)), 0::bigint, 'claim dopo la morte del mittente: nessuna riga presa');
+reset role;
+select is((select string_agg(right(id::text, 1), ',' order by id) from public.notifications_outbox where failed_at = now()), '1,2,3,4', 'ob3 e ob4 abbandonati (attempts non cresce oltre 5)');
+select is((select max(attempts) from public.notifications_outbox), 5, 'nessun messaggio supera 5 tentativi');
+update public.notifications_outbox set failed_at = now() - interval '31 days' where id = test_h.ob(4);
+select is(public.cleanup_notifications_outbox(), 1, 'un messaggio abbandonato dal claim rientra nella pulizia dei 30 giorni');
+select is((select count(*) from public.notifications_outbox where id = test_h.ob(4)), 0::bigint, 'ob4 cancellato dalla pulizia');
 
 -- limite: 1..100, null -> 50
 reset role;
@@ -366,13 +427,13 @@ select ok((select prosrc ~* 'for\s+update\s+skip\s+locked' from pg_proc where oi
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select throws_ok($$select * from public.claim_outbox_batch(10)$$, '42501', 'permission denied for function claim_outbox_batch', 'admin (authenticated): claim -> 42501');
-select throws_ok($$select * from public.finish_outbox(gen_random_uuid(), true, null, null)$$, '42501', 'permission denied for function finish_outbox', 'admin (authenticated): finish -> 42501');
+select throws_ok($$select public.finish_outbox(gen_random_uuid(), 1, true, null, null)$$, '42501', 'permission denied for function finish_outbox', 'admin (authenticated): finish -> 42501');
 select throws_ok($$select * from public.notifications_outbox$$, '42501', 'permission denied for table notifications_outbox', 'admin (authenticated): SELECT outbox -> 42501');
 select throws_ok($$update public.notifications_outbox set sent_at = now()$$, '42501', 'permission denied for table notifications_outbox', 'admin (authenticated): UPDATE outbox -> 42501');
 set local role anon;
 set local request.jwt.claim.sub = '';
 select throws_ok($$select * from public.claim_outbox_batch(10)$$, '42501', 'permission denied for function claim_outbox_batch', 'anon: claim -> 42501');
-select throws_ok($$select * from public.finish_outbox(gen_random_uuid(), true, null, null)$$, '42501', 'permission denied for function finish_outbox', 'anon: finish -> 42501');
+select throws_ok($$select public.finish_outbox(gen_random_uuid(), 1, true, null, null)$$, '42501', 'permission denied for function finish_outbox', 'anon: finish -> 42501');
 select throws_ok($$select * from public.notifications_outbox$$, '42501', 'permission denied for table notifications_outbox', 'anon: SELECT outbox -> 42501');
 -- service_role: niente insert/delete diretti sulla coda, update solo sulle colonne di stato
 set local role service_role;
@@ -388,6 +449,17 @@ reset role;
 -- ===========================================================================
 -- Cablaggio: request_push_drain, trigger notify_push_sender, pulizia, schedule_push_jobs
 -- ===========================================================================
+-- soglia dei rinvii dall'impostazione: mai errori
+select is(public.unseen_reminder_minutes(), 5, 'unseen_reminder_minutes: impostazione assente (NULL) -> 5');
+select is(test_h.urm(v), e, 'unseen_reminder_minutes(' || quote_literal(v) || ') -> ' || e)
+  from (values ('', 5), ('abc', 5), ('0', 5), ('-3', 5), (' 7 ', 7), ('99999', 5), ('1440', 1440), ('1441', 5), ('12', 12), ('1.5', 5), ('7 7', 5)) x(v, e);
+set local role service_role;
+select is(public.unseen_reminder_minutes(), 5, 'unseen_reminder_minutes eseguibile da service_role');
+reset role;
+set local role authenticated;
+select throws_ok($$select public.unseen_reminder_minutes()$$, '42501', 'permission denied for function unseen_reminder_minutes', 'authenticated: unseen_reminder_minutes -> 42501');
+reset role;
+
 select is((select count(*) from pg_extension where extname in ('pg_cron', 'pg_net')), 0::bigint, 'in locale pg_cron e pg_net non ci sono (la migrazione si è applicata senza)');
 select is(public.schedule_push_jobs(), 'pg_cron non disponibile: nessun job', 'schedule_push_jobs senza pg_cron: nessun job, nessun errore (rieseguibile)');
 select is(public.request_push_drain('test'), false, 'request_push_drain senza impostazioni né pg_net: false, nessun errore');
@@ -415,6 +487,25 @@ set local app.settings.functions_url = '';
 select is(public.request_push_drain('x'), false, 'URL vuoto: nessuna chiamata');
 select is((select count(*) from test_h.calls), 1::bigint, 'nessuna chiamata con impostazioni vuote');
 set local app.settings.functions_url = 'https://progetto.supabase.co/functions/v1';
+set local app.settings.webhook_secret = '  s3greto  ';
+select is(public.request_push_drain('x'), true, 'segreto con spazi attorno: chiamata eseguita');
+select is((select headers ->> 'x-webhook-secret' from test_h.calls order by n desc limit 1), 's3greto', 'segreto ripulito dagli spazi (btrim)');
+set local app.settings.webhook_secret = '   ';
+select is(public.request_push_drain('x'), false, 'segreto di soli spazi: nessuna chiamata');
+set local app.settings.webhook_secret = 's3greto';
+-- job push-outbox-drain: chiama send-push solo se c'è qualcosa da prendere
+delete from test_h.calls;
+update public.notifications_outbox set sent_at = now() where sent_at is null;
+select is(public.cron_push_drain(), false, 'cron_push_drain con coda vuota (tutto inviato): nessuna chiamata');
+insert into public.notifications_outbox (kind, next_attempt_at) values ('futuro', now() + interval '1 minute');
+insert into public.notifications_outbox (kind, locked_until) values ('in presa', now() + interval '1 minute');
+insert into public.notifications_outbox (kind, failed_at) values ('fallito', now());
+delete from test_h.calls;
+select is(public.cron_push_drain(), false, 'cron_push_drain con soli messaggi futuri, in presa o falliti: nessuna chiamata');
+insert into public.notifications_outbox (kind) values ('pronto');
+delete from test_h.calls;
+select is(public.cron_push_drain(), true, 'cron_push_drain con un messaggio pronto: chiamata');
+select is((select count(*) || '|' || min(body ->> 'reason') from test_h.calls), '1|cron', 'cron_push_drain: una chiamata con reason cron');
 -- una chiamata HTTP che fallisce non blocca l'insert
 create or replace function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
 returns bigint language plpgsql as $$ begin raise exception 'rete giù'; end $$;
@@ -430,6 +521,33 @@ set constraints public.orders_new_order_push deferred;
 select is(test_h.rcp(test_h.oid(5), 'new_order'), 'a1,e1', 'nuovo ordine con pg_net in errore: righe new_order accodate (le prenderà il cron)');
 drop schema net cascade;
 
+-- corpo della pianificazione con un finto schema cron (stesse funzioni usate di pg_cron)
+create schema cron;
+create table cron.job (jobid bigserial primary key, jobname text unique, schedule text, command text);
+create function cron.schedule(job_name text, schedule text, command text) returns bigint language sql as
+$$ insert into cron.job (jobname, schedule, command) values (job_name, schedule, command) returning jobid $$;
+create function cron.unschedule(job_id bigint) returns boolean language sql as
+$$ delete from cron.job where jobid = job_id returning true $$;
+insert into cron.job (jobname, schedule, command) values ('enqueue-unseen-order-reminders', '0 0 * * *', 'vecchio'), ('altro-job', '* * * * *', 'select 1');
+select is(public.schedule_push_jobs_cron(true), 4, 'schedule_push_jobs_cron(con pg_net): 4 job');
+select is(public.schedule_push_jobs_cron(true), 4, 'schedule_push_jobs_cron rieseguita: ancora 4 job (idempotente)');
+select is((select string_agg(jobname || '|' || schedule || '|' || command, E'\n' order by jobname) from cron.job),
+  'altro-job|* * * * *|select 1' || E'\n' ||
+  'cron-run-details-cleanup|17 3 * * *|delete from cron.job_run_details where end_time < now() - interval ''7 days''' || E'\n' ||
+  'enqueue-unseen-order-reminders|* * * * *|select public.enqueue_unseen_order_reminders(public.unseen_reminder_minutes())' || E'\n' ||
+  'push-outbox-cleanup|27 3 * * *|select public.cleanup_notifications_outbox()' || E'\n' ||
+  'push-outbox-drain|* * * * *|select public.cron_push_drain()',
+  'job pianificati con nomi, orari e comandi attesi; il job omonimo vecchio è sostituito, gli altri job non toccati');
+select is(public.schedule_push_jobs_cron(false), 3, 'schedule_push_jobs_cron(senza pg_net): 3 job');
+select is((select string_agg(jobname, ',' order by jobname) from cron.job), 'altro-job,cron-run-details-cleanup,enqueue-unseen-order-reminders,push-outbox-cleanup',
+  'senza pg_net push-outbox-drain viene tolto e non ricreato');
+-- i comandi dei job girano davvero (con la coda e gli ordini del test)
+select lives_ok((select command from cron.job where jobname = 'enqueue-unseen-order-reminders'), 'il comando del job dei rinvii si esegue senza errori');
+set local app.settings.unseen_reminder_minutes = 'abc';
+select lives_ok((select command from cron.job where jobname = 'enqueue-unseen-order-reminders'), 'il comando del job dei rinvii non solleva con un''impostazione non valida');
+select lives_ok((select command from cron.job where jobname = 'push-outbox-cleanup'), 'il comando del job di pulizia della coda si esegue');
+drop schema cron cascade;
+
 -- pulizia giornaliera: inviate o fallite da più di 30 giorni
 delete from public.notifications_outbox;
 insert into public.notifications_outbox (id, kind, created_at, sent_at, failed_at) values
@@ -441,5 +559,18 @@ insert into public.notifications_outbox (id, kind, created_at, sent_at, failed_a
   (test_h.ob(6), 'c', now() - interval '40 days', now() - interval '30 days' + interval '1 second', null);
 select is(public.cleanup_notifications_outbox(), 2, 'pulizia: cancella 2 righe (inviata e fallita da 31 giorni)');
 select is((select string_agg(right(id::text, 1), ',' order by id) from public.notifications_outbox), '3,4,5,6', 'pulizia: restano le recenti e quelle ancora da inviare (anche se vecchie)');
+
+-- tablet condiviso: e2 (staff Lequile, finora senza token) prende i token del tablet di e1
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e2';
+select lives_ok($$select public.register_push_token('tok-e1', 'android', 'staff')$$, 'e2 registra il token del tablet già di e1');
+select lives_ok($$select public.register_push_token('tok-e1-bis', 'android', 'staff')$$, 'e2 registra anche il secondo token di e1');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c3';
+select isnt(test_h.po(6, jsonb_build_array(test_h.line(1, 1))), null, 'c3: nuovo ordine a Lequile dopo il cambio di turno');
+reset role;
+set constraints public.orders_new_order_push immediate;
+set constraints public.orders_new_order_push deferred;
+select is(test_h.rcp(test_h.oid(6), 'new_order'), 'a1,e2', 'i destinatari seguono il tablet: e2 riceve, e1 non più');
+
 select * from finish();
 rollback;
