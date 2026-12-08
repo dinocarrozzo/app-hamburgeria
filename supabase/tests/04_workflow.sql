@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare il blocco FOR UPDATE della riga dell'ordine
-select plan(235);
+select plan(279);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti,
@@ -26,6 +26,8 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-0000-0001-0000000000c3', 'c3@x.it', '{}'),
   ('00000000-0000-0000-0001-0000000000c4', 'c4@x.it', '{}'),
   ('00000000-0000-0000-0001-0000000000c5', 'c5@x.it', '{}'),
+  ('00000000-0000-0000-0001-0000000000c6', 'c6@x.it', '{}'),
+  ('00000000-0000-0000-0001-0000000000c7', 'c7@x.it', '{}'),
   ('00000000-0000-0000-0001-0000000000e1', 'e1@x.it', '{}'),
   ('00000000-0000-0000-0001-0000000000e2', 'e2@x.it', '{}'),
   ('00000000-0000-0000-0001-0000000000ad', 'ad@x.it', '{}');
@@ -112,10 +114,13 @@ select ok(has_function_privilege('authenticated', f, 'execute'), 'authenticated 
 select ok(not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('service_role', f, 'execute'),
   'authenticated/service_role senza EXECUTE su ' || f)
   from unnest(array['public.apply_order_cancel(uuid)', 'public.queue_order_notification(uuid,text)', 'public.add_orders_to_realtime_publication()']) f;
-select ok((select prosrc ~* 'from\s+public\.orders\s+o\s+where\s+o\.id\s*=\s*p_order_id\s+for\s+update' from pg_proc where oid = f::regprocedure),
-  f || ': select ... for update della riga dell''ordine (sorgente)')
-  from unnest(array['public.accept_order(uuid,timestamptz)', 'public.set_order_status(uuid,public.order_status)',
-    'public.cancel_order(uuid)', 'public.set_promised_time(uuid,timestamptz)', 'public.apply_order_cancel(uuid)']) f;
+-- Solo per cancel_order e apply_order_cancel (non verificabili col comportamento: cancel_order
+-- chiama apply_order_cancel che riblocca la stessa riga, quindi il modo For Update compare comunque).
+-- Commenti (-- e /* */) tolti prima del confronto. Le altre funzioni: test con pgrowlocks più sotto.
+select ok((select regexp_replace(regexp_replace(prosrc, '/\*.*?\*/', '', 'g'), '--[^\n]*', '', 'g')
+    ~* 'from\s+public\.orders\s+o\s+where\s+o\.id\s*=\s*p_order_id\s+for\s+update\s*;' from pg_proc where oid = f::regprocedure),
+  f || ': select ... for update della riga dell''ordine (sorgente senza commenti)')
+  from unnest(array['public.cancel_order(uuid)', 'public.apply_order_cancel(uuid)']) f;
 
 -- ===========================================================================
 -- Pubblicazione realtime (blocco della migrazione rieseguito)
@@ -161,6 +166,14 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c5';
 select lives_ok($$select test_h.po(12)$$, 'ordine 12: c5');
 select lives_ok($$select test_h.po(13)$$, 'ordine 13: c5');
 select lives_ok($$select test_h.po(14)$$, 'ordine 14: c5');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c6';
+select lives_ok($$select test_h.po(15, 'delivery')$$, 'ordine 15: c6 delivery asap');
+select lives_ok($$select test_h.po(16)$$, 'ordine 16: c6 pickup asap');
+select lives_ok($$select test_h.po(17, p_mode => 'scheduled', p_req => now() + interval '2 hours')$$, 'ordine 17: c6 pickup scheduled');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c7';
+select lives_ok($$select test_h.po(18, 'delivery', 'scheduled', now() + interval '2 hours')$$, 'ordine 18: c7 delivery scheduled');
+select lives_ok($$select test_h.po(19)$$, 'ordine 19: c7 (blocco set_order_status)');
+select lives_ok($$select test_h.po(22)$$, 'ordine 22: c7 (blocco set_promised_time)');
 select is(test_h.ob_total(), 0::bigint, 'nessuna riga outbox dopo la creazione');
 
 -- ===========================================================================
@@ -309,6 +322,8 @@ select throws_ok(format('select public.set_promised_time(%L, null)', test_h.oid(
 select is(test_h.obn(3) || '/' || (test_h.pt(3) = now() + interval '2 hours'), '1/true', 'orari rifiutati: nessuna notifica, orario invariato');
 select lives_ok(format('select public.set_promised_time(%L, now() + interval ''150 minutes'')', test_h.oid(3)), 'set_promised_time in accettato');
 select is(test_h.ob(3), array['order_accepted:accettato', 'order_time_changed:accettato'], 'set_promised_time: riga order_time_changed');
+select lives_ok(format('select public.set_promised_time(%L, now() + interval ''150 minutes'')', test_h.oid(3)), 'set_promised_time con lo stesso orario: nessun errore');
+select is(test_h.obn(3) || '/' || (test_h.pt(3) = now() + interval '150 minutes'), '2/true', 'stesso orario: no-op, nessuna riga outbox');
 select lives_ok(format('select public.accept_order(%L, now() + interval ''2 hours'')', test_h.oid(4)), 'scheduled con orario esplicito uguale al richiesto');
 select is(test_h.ob(4), array['order_accepted:accettato'], 'scheduled con orario uguale: order_accepted');
 select lives_ok(format('select public.accept_order(%L, now() + interval ''3 hours'')', test_h.oid(5)), 'scheduled con orario diverso');
@@ -320,6 +335,36 @@ select throws_ok(format('select public.accept_order(%L, now() - interval ''1 min
 select throws_ok(format('select public.accept_order(%L, now())', test_h.oid(6)), 'P0001', 'invalid_time', 'scheduled con orario = adesso -> invalid_time');
 select throws_ok(format('select public.set_promised_time(%L, now() + interval ''1 hour'')', test_h.oid(6)), 'P0001', 'invalid_transition', 'set_promised_time su nuovo -> invalid_transition');
 select is(test_h.st(6) || '/' || test_h.obn(6), 'nuovo/0', 'ordine 6 ancora nuovo, nessuna notifica');
+
+-- set_order_status da 'nuovo' (salto dell'accettazione): sempre invalid_transition, per
+-- asap/scheduled e delivery/pickup, staff della sede e admin
+select throws_ok(format('select public.set_order_status(%L, %L)', test_h.oid(n), t), 'P0001', 'invalid_transition',
+  format('staff: ordine %s (%s) nuovo -> %s -> invalid_transition', n, d, t))
+  from (values (15, 'asap delivery'), (16, 'asap pickup'), (17, 'scheduled pickup'), (18, 'scheduled delivery')) o(n, d)
+  cross join unnest(array['in_preparazione', 'pronto', 'in_consegna', 'completato']) t;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select throws_ok(format('select public.set_order_status(%L, %L)', test_h.oid(n), t), 'P0001', 'invalid_transition',
+  format('admin: ordine %s nuovo -> %s -> invalid_transition', n, t))
+  from (values (15), (18)) o(n)
+  cross join unnest(array['in_preparazione', 'pronto', 'in_consegna', 'completato']) t;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+reset role;
+select is((select status::text || '/' || coalesce(promised_time::text, 'null') from public.orders where id = test_h.oid(n))
+          || '/' || (select count(*) from public.notifications_outbox where payload ->> 'order_id' = test_h.oid(n)::text),
+  'nuovo/null/0', format('ordine %s: ancora nuovo, nessun orario, nessuna notifica (letto da superutente)', n))
+  from unnest(array[15, 16, 17, 18]) n;
+
+-- scheduled: requested_time non più futuro -> serve un orario esplicito futuro
+update public.orders set requested_time = now() where id = test_h.oid(17);
+set local role authenticated;
+select throws_ok(format('select public.accept_order(%L)', test_h.oid(17)), 'P0001', 'invalid_time', 'scheduled senza orario con requested_time = adesso -> invalid_time');
+reset role;
+update public.orders set requested_time = now() - interval '1 minute' where id = test_h.oid(17);
+set local role authenticated;
+select throws_ok(format('select public.accept_order(%L)', test_h.oid(17)), 'P0001', 'invalid_time', 'scheduled senza orario con requested_time passato -> invalid_time');
+select is(test_h.st(17) || '/' || test_h.obn(17), 'nuovo/0', 'ordine 17 non accettato, nessuna notifica');
+select lives_ok(format('select public.accept_order(%L, now() + interval ''1 hour'')', test_h.oid(17)), 'scheduled con requested_time passato: orario esplicito futuro -> ok');
+select is(test_h.ob(17), array['order_time_changed:accettato'], 'ordine 17: accettato con orario cambiato');
 
 -- cliente annulla il proprio ordine nuovo; poi non più
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c3';
@@ -386,6 +431,19 @@ select is((select 'For Update' = any(r.modes) from pgrowlocks('public.orders') r
   'controllo: un UPDATE semplice non lascia il modo For Update');
 select is((select 'For Update' = any(r.modes) from pgrowlocks('public.orders') r join public.orders o on o.ctid = r.locked_row where o.id = test_h.oid(12)), true,
   'accept_order ha bloccato la riga dell''ordine con SELECT ... FOR UPDATE');
+-- set_order_status e set_promised_time: ordini portati in accettato con un UPDATE semplice
+-- (nessun For Update), poi la funzione sotto test
+update public.orders set status = 'accettato', promised_time = now() + interval '20 minutes' where id in (test_h.oid(19), test_h.oid(22));
+select is((select count(*) from pgrowlocks('public.orders') r join public.orders o on o.ctid = r.locked_row
+  where o.id in (test_h.oid(19), test_h.oid(22)) and 'For Update' = any(r.modes)), 0::bigint, 'ordini 19 e 22: nessun For Update prima delle chiamate');
+set local role authenticated;
+select lives_ok(format('select public.set_order_status(%L, ''in_preparazione'')', test_h.oid(19)), 'staff: ordine 19 in_preparazione');
+select lives_ok(format('select public.set_promised_time(%L, now() + interval ''30 minutes'')', test_h.oid(22)), 'staff: ordine 22 nuovo orario');
+reset role;
+select is((select 'For Update' = any(r.modes) from pgrowlocks('public.orders') r join public.orders o on o.ctid = r.locked_row where o.id = test_h.oid(19)), true,
+  'set_order_status ha bloccato la riga dell''ordine con SELECT ... FOR UPDATE');
+select is((select 'For Update' = any(r.modes) from pgrowlocks('public.orders') r join public.orders o on o.ctid = r.locked_row where o.id = test_h.oid(22)), true,
+  'set_promised_time ha bloccato la riga dell''ordine con SELECT ... FOR UPDATE');
 
 -- cliente cancellato: user_id null -> nessuna riga outbox (nessun destinatario)
 delete from auth.users where id = '00000000-0000-0000-0001-0000000000c5';
@@ -431,6 +489,11 @@ select is(test_h.enabled('00000000-0000-0000-0002-000000000003'), true, 'Terza: 
 select throws_ok($$select public.set_orders_enabled('00000000-0000-0000-0002-000000000002', true)$$, 'P0001', 'orders_not_supported', 'admin su sede non supportata -> orders_not_supported');
 select is(test_h.enabled('00000000-0000-0000-0002-000000000002'), false, 'Lecce resta sospesa');
 reset role;
+-- blocco della sede: FOR NO KEY UPDATE, mai FOR UPDATE (la riga di Terza porta anche il
+-- FOR KEY SHARE delle FK degli ordini creati in questa transazione)
+select is((select ('For No Key Update' = any(r.modes))::text || '/' || ('For Update' = any(r.modes))::text
+  from pgrowlocks('public.locations') r join public.locations l on l.ctid = r.locked_row where l.id = '00000000-0000-0000-0002-000000000003'),
+  'true/false', 'set_orders_enabled blocca la sede con FOR NO KEY UPDATE, non FOR UPDATE');
 
 select * from finish();
 rollback;

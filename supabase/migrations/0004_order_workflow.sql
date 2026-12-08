@@ -51,7 +51,8 @@ revoke all on function public.apply_order_cancel(uuid) from public, anon, authen
 
 -- nuovo -> accettato (solo staff della sede o admin).
 -- asap: p_promised_time obbligatorio (promised_time_required) e strettamente futuro (invalid_time).
--- scheduled: senza orario vale requested_time; con orario esplicito deve essere futuro.
+-- scheduled: senza orario vale requested_time; l'orario risultante (esplicito o requested_time)
+-- deve essere strettamente futuro, altrimenti invalid_time (lo staff indica un orario futuro).
 -- Outbox: UNA riga, order_accepted (asap, o scheduled con orario invariato) oppure
 -- order_time_changed (scheduled con orario diverso da requested_time).
 create function public.accept_order(p_order_id uuid, p_promised_time timestamptz default null) returns void
@@ -82,7 +83,7 @@ begin
   if v_time is null then
     raise exception using errcode = 'P0001', message = 'promised_time_required';
   end if;
-  if p_promised_time is not null and p_promised_time <= now() then
+  if v_time <= now() then
     raise exception using errcode = 'P0001', message = 'invalid_time';
   end if;
 
@@ -161,6 +162,7 @@ end $$;
 
 -- Cambia l'orario promesso (staff della sede o admin) in accettato/in_preparazione/pronto;
 -- orario strettamente futuro (NULL -> invalid_time). Outbox: order_time_changed.
+-- Stesso orario già promesso -> nessuna modifica e nessuna notifica (no-op).
 create function public.set_promised_time(p_order_id uuid, p_promised_time timestamptz) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -182,6 +184,9 @@ begin
   if p_promised_time is null or p_promised_time <= now() then
     raise exception using errcode = 'P0001', message = 'invalid_time';
   end if;
+  if p_promised_time = v_order.promised_time then
+    return;
+  end if;
   update public.orders set promised_time = p_promised_time where id = p_order_id;
   perform public.queue_order_notification(p_order_id, 'order_time_changed');
 end $$;
@@ -190,6 +195,8 @@ end $$;
 -- Ordine dei controlli: not_authenticated -> location_not_found -> forbidden ->
 -- orders_not_supported (anche per l'admin) -> invalid_request (p_enabled NULL).
 -- location_not_found prima di forbidden non rivela nulla: le sedi sono leggibili da tutti.
+-- Blocco FOR NO KEY UPDATE (non FOR UPDATE): non blocca i FOR KEY SHARE delle FK degli
+-- insert concorrenti in orders/location_products.
 create function public.set_orders_enabled(p_location_id uuid, p_enabled boolean) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -198,7 +205,7 @@ begin
   if auth.uid() is null then
     raise exception using errcode = 'P0001', message = 'not_authenticated';
   end if;
-  select l.orders_supported into v_supported from public.locations l where l.id = p_location_id for update;
+  select l.orders_supported into v_supported from public.locations l where l.id = p_location_id for no key update;
   if not found then
     raise exception using errcode = 'P0001', message = 'location_not_found';
   end if;
