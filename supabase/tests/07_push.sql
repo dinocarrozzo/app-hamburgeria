@@ -1,0 +1,445 @@
+begin;
+create extension if not exists pgtap;
+select plan(207);
+
+-- ===========================================================================
+-- 07 notifiche push (decisions §9.1): trigger del nuovo ordine (constraint trigger DIFFERITO:
+-- gira al commit, quando le righe dell'ordine esistono), rinvii degli ordini non visti,
+-- funzioni del mittente (claim_outbox_batch / finish_outbox), grant a service_role,
+-- cablaggio pg_cron/pg_net protetto.
+--
+-- pgTAP gira in UNA transazione che finisce con rollback: il trigger differito non arriverebbe
+-- mai al commit. Lo si fa scattare con "set constraints public.orders_new_order_push immediate",
+-- che esegue subito gli eventi in sospeso (come farebbe il commit), e poi lo si rimette deferred.
+-- now() è fisso per tutta la transazione.
+--
+-- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti, 0007 categorie,
+-- 0009 chiavi di idempotenza, 0012 righe outbox, 0013 ordini inseriti direttamente.
+-- Utenti: c1..c7 clienti (c4 ha un token 'staff' inserito da superutente: ex staff retrocesso),
+-- e1 staff Lequile con token staff, e2 staff Lequile senza token, e3 staff Lequile con solo token
+-- customer, e4 staff Lecce con token staff, a1 admin con token staff, a2 admin con solo token customer.
+-- ===========================================================================
+insert into public.locations (id, name, opening_hours, orders_enabled, orders_supported, delivery_fee, min_lead_minutes) values
+  ('00000000-0000-0000-0002-000000000001', 'Lequile', '{"mon":[["00:00","24:00"]],"tue":[["00:00","24:00"]],"wed":[["00:00","24:00"]],"thu":[["00:00","24:00"]],"fri":[["00:00","24:00"]],"sat":[["00:00","24:00"]],"sun":[["00:00","24:00"]]}', true, true, 2.00, 30),
+  ('00000000-0000-0000-0002-000000000002', 'Lecce',   '{"mon":[["00:00","24:00"]],"tue":[["00:00","24:00"]],"wed":[["00:00","24:00"]],"thu":[["00:00","24:00"]],"fri":[["00:00","24:00"]],"sat":[["00:00","24:00"]],"sun":[["00:00","24:00"]]}', true, true, 1.00, 30),
+  ('00000000-0000-0000-0002-000000000003', 'Chiusa',  '{}', true, true, 2.00, 30),
+  ('00000000-0000-0000-0002-000000000004', 'Vuota',   '{"mon":[["00:00","24:00"]],"tue":[["00:00","24:00"]],"wed":[["00:00","24:00"]],"thu":[["00:00","24:00"]],"fri":[["00:00","24:00"]],"sat":[["00:00","24:00"]],"sun":[["00:00","24:00"]]}', true, true, 0.00, 30);
+insert into public.categories (id, name) values ('00000000-0000-0000-0007-000000000001', 'Panini');
+insert into public.products (id, category_id, name, base_price, available) values
+  ('00000000-0000-0000-0003-000000000001', '00000000-0000-0000-0007-000000000001', 'Burger', 8.00, true),
+  ('00000000-0000-0000-0003-000000000002', '00000000-0000-0000-0007-000000000001', 'Patatine', 3.00, true),
+  ('00000000-0000-0000-0003-000000000003', '00000000-0000-0000-0007-000000000001', 'Bibita', 2.00, true);
+insert into public.location_products (location_id, product_id)
+  select l, p from unnest(array['00000000-0000-0000-0002-000000000001','00000000-0000-0000-0002-000000000002','00000000-0000-0000-0002-000000000004']::uuid[]) l,
+                   unnest(array['00000000-0000-0000-0003-000000000001','00000000-0000-0000-0003-000000000002','00000000-0000-0000-0003-000000000003']::uuid[]) p;
+
+insert into auth.users (id, email, raw_user_meta_data)
+  select ('00000000-0000-0000-0001-0000000000' || u)::uuid, u || '@x.it', '{}'
+    from unnest(array['c1','c2','c3','c4','c5','c6','c7','e1','e2','e3','e4','a1','a2']) u;
+update public.profiles set role = 'staff', location_id = '00000000-0000-0000-0002-000000000001'
+ where id in ('00000000-0000-0000-0001-0000000000e1', '00000000-0000-0000-0001-0000000000e2', '00000000-0000-0000-0001-0000000000e3');
+update public.profiles set role = 'staff', location_id = '00000000-0000-0000-0002-000000000002' where id = '00000000-0000-0000-0001-0000000000e4';
+update public.profiles set role = 'admin' where id in ('00000000-0000-0000-0001-0000000000a1', '00000000-0000-0000-0001-0000000000a2');
+insert into public.push_tokens (user_id, token, platform, app) values
+  ('00000000-0000-0000-0001-0000000000c1', 'tok-c1', 'android', 'customer'),
+  ('00000000-0000-0000-0001-0000000000c4', 'tok-c4-staff', 'android', 'staff'),
+  ('00000000-0000-0000-0001-0000000000e1', 'tok-e1', 'android', 'staff'),
+  ('00000000-0000-0000-0001-0000000000e1', 'tok-e1-bis', 'android', 'staff'),
+  ('00000000-0000-0000-0001-0000000000e3', 'tok-e3', 'android', 'customer'),
+  ('00000000-0000-0000-0001-0000000000e4', 'tok-e4', 'android', 'staff'),
+  ('00000000-0000-0000-0001-0000000000a1', 'tok-a1', 'android', 'staff'),
+  ('00000000-0000-0000-0001-0000000000a2', 'tok-a2', 'android', 'customer');
+
+-- ---------------------------------------------------------------------------
+-- Helper (schema della transazione, annullato col rollback)
+-- ---------------------------------------------------------------------------
+create schema test_h;
+grant usage on schema test_h to authenticated, anon, service_role;
+create function test_h.k(n int) returns uuid language sql immutable as
+$$ select ('00000000-0000-0000-0009-' || lpad(n::text, 12, '0'))::uuid $$;
+create function test_h.u(p text) returns uuid language sql immutable as
+$$ select ('00000000-0000-0000-0001-0000000000' || p)::uuid $$;
+create function test_h.loc(n int) returns uuid language sql immutable as
+$$ select ('00000000-0000-0000-0002-' || lpad(n::text, 12, '0'))::uuid $$;
+create function test_h.ob(n int) returns uuid language sql immutable as
+$$ select ('00000000-0000-0000-0012-' || lpad(n::text, 12, '0'))::uuid $$;
+create function test_h.ro(n int) returns uuid language sql immutable as
+$$ select ('00000000-0000-0000-0013-' || lpad(n::text, 12, '0'))::uuid $$;
+create function test_h.line(p int, q int) returns jsonb language sql immutable as
+$$ select jsonb_build_object('product_id', ('00000000-0000-0000-0003-' || lpad(p::text, 12, '0'))::uuid, 'quantity', q) $$;
+create function test_h.po(p_key int, p_items jsonb, p_loc int default 1, p_type text default 'delivery', p_mode text default 'asap', p_req timestamptz default null)
+returns uuid language sql as $$
+  select public.place_order(test_h.k(p_key), test_h.loc(p_loc), p_type::public.order_type, p_mode::public.time_mode,
+    p_req, '333 1234567', null, 'Via Roma 1', null, p_items, null)
+$$;
+-- id dell'ordine con chiave n (letto da superutente)
+create function test_h.oid(n int) returns uuid language sql stable security definer as
+$$ select id from public.orders where idempotency_key = test_h.k(n) $$;
+-- destinatari (ultime 2 cifre dell'id utente, ordinati) delle righe outbox di un ordine e di un kind
+create function test_h.rcp(p_order uuid, p_kind text) returns text language sql stable security definer as
+$$ select coalesce(string_agg(right(user_id::text, 2), ',' order by right(user_id::text, 2)), '')
+     from public.notifications_outbox where payload ->> 'order_id' = p_order::text and kind = p_kind $$;
+-- payload distinti delle righe outbox di un ordine e di un kind (deve essere uno solo)
+create function test_h.pl(p_order uuid, p_kind text) returns jsonb language sql stable security definer as
+$$ select case when count(distinct payload) = 1 then min(payload::text)::jsonb end
+     from public.notifications_outbox where payload ->> 'order_id' = p_order::text and kind = p_kind $$;
+-- righe outbox di un kind
+create function test_h.nk(p_kind text) returns bigint language sql stable security definer as
+$$ select count(*) from public.notifications_outbox where kind = p_kind $$;
+create function test_h.alert(p_order uuid) returns timestamptz language sql stable security definer as
+$$ select last_alert_at from public.orders where id = p_order $$;
+-- beneficiari di EXECUTE (escluso il proprietario; 'PUBLIC' per il grantee 0), ordinati
+create function test_h.fn_grantees(p regprocedure) returns text language sql stable as
+$$ select coalesce(string_agg(case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end, ',' order by 1), '')
+     from pg_proc f, aclexplode(f.proacl) a
+    where f.oid = p and a.privilege_type = 'EXECUTE' and a.grantee <> f.proowner $$;
+-- esegue un'istruzione di scrittura come ruolo corrente e restituisce le righe toccate
+create function test_h.nrows(p_sql text) returns bigint language plpgsql as
+$$ declare r bigint; begin execute p_sql; get diagnostics r = row_count; return r; end $$;
+-- chiamate registrate dal finto net.http_post (sezione cablaggio)
+create table test_h.calls (n serial, url text, body jsonb, headers jsonb, timeout_ms int);
+grant execute on all functions in schema test_h to authenticated, anon, service_role;
+
+
+-- ===========================================================================
+-- Catalogo: funzioni (security definer, search_path vuoto, ACL esatte), trigger, grant
+-- ===========================================================================
+select is((select prosecdef from pg_proc where oid = f::regprocedure), true, f || ': security definer')
+  from unnest(array['public.enqueue_new_order_push()','public.push_staff_recipients(uuid)','public.enqueue_unseen_order_reminders(integer)',
+                    'public.claim_outbox_batch(integer)','public.finish_outbox(uuid,boolean,text,integer)','public.request_push_drain(text)',
+                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()']) f;
+select ok((select 'search_path=""' = any(proconfig) from pg_proc where oid = f::regprocedure), f || ': search_path vuoto')
+  from unnest(array['public.enqueue_new_order_push()','public.push_staff_recipients(uuid)','public.enqueue_unseen_order_reminders(integer)',
+                    'public.claim_outbox_batch(integer)','public.finish_outbox(uuid,boolean,text,integer)','public.request_push_drain(text)',
+                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()']) f;
+select is(test_h.fn_grantees(f::regprocedure), g, f || ': EXECUTE a [' || g || '] (oltre al proprietario)')
+  from (values ('public.enqueue_unseen_order_reminders(integer)', 'service_role'),
+               ('public.claim_outbox_batch(integer)', 'service_role'),
+               ('public.finish_outbox(uuid,boolean,text,integer)', 'service_role'),
+               ('public.enqueue_new_order_push()', ''),
+               ('public.push_staff_recipients(uuid)', ''),
+               ('public.request_push_drain(text)', ''),
+               ('public.notify_push_sender()', ''),
+               ('public.cleanup_notifications_outbox()', ''),
+               ('public.schedule_push_jobs()', '')) v(f, g);
+select is(has_function_privilege(r, f, 'execute'), r = 'service_role', r || ' EXECUTE su ' || f || ': ' || (r = 'service_role')::text)
+  from unnest(array['public.enqueue_unseen_order_reminders(integer)','public.claim_outbox_batch(integer)','public.finish_outbox(uuid,boolean,text,integer)']) f,
+       unnest(array['anon','authenticated','service_role']) r;
+select is(has_function_privilege(r, f, 'execute'), false, r || ' senza EXECUTE su ' || f)
+  from unnest(array['public.enqueue_new_order_push()','public.push_staff_recipients(uuid)','public.request_push_drain(text)',
+                    'public.notify_push_sender()','public.cleanup_notifications_outbox()','public.schedule_push_jobs()']) f,
+       unnest(array['anon','authenticated','service_role']) r;
+
+select is((select t.tgconstraint <> 0 and t.tgdeferrable and t.tginitdeferred and t.tgenabled = 'O'
+                  and t.tgfoid = 'public.enqueue_new_order_push()'::regprocedure
+                  and (t.tgtype & 1) = 1 /* row */ and (t.tgtype & 4) = 4 /* insert */ and (t.tgtype & 2) = 0 /* after */
+             from pg_trigger t where t.tgrelid = 'public.orders'::regclass and t.tgname = 'orders_new_order_push'), true,
+  'orders_new_order_push: constraint trigger AFTER INSERT FOR EACH ROW, deferrable initially deferred, su enqueue_new_order_push');
+select is((select (t.tgtype & 1) = 0 /* statement */ and (t.tgtype & 4) = 4 and t.tgtype & 2 = 0 and t.tgenabled = 'O'
+                  and t.tgfoid = 'public.notify_push_sender()'::regprocedure and t.tgnewtable is not null
+             from pg_trigger t where t.tgrelid = 'public.notifications_outbox'::regclass and t.tgname = 'notifications_outbox_notify_sender'), true,
+  'notifications_outbox_notify_sender: AFTER INSERT FOR EACH STATEMENT con tabella di transizione, su notify_push_sender');
+
+-- grant a service_role: un privilegio alla volta
+select is(has_table_privilege('service_role', t, p), e, 'service_role ' || p || ' su ' || t || ': ' || e::text)
+  from (values
+    ('public.push_tokens','select',true),('public.push_tokens','delete',true),('public.push_tokens','insert',false),('public.push_tokens','update',false),
+    ('public.push_tokens','truncate',false),('public.push_tokens','references',false),('public.push_tokens','trigger',false),
+    ('public.notifications_outbox','select',true),('public.notifications_outbox','insert',false),('public.notifications_outbox','update',false),
+    ('public.notifications_outbox','delete',false),('public.notifications_outbox','truncate',false),('public.notifications_outbox','references',false),
+    ('public.notifications_outbox','trigger',false),
+    ('public.profiles','select',true),('public.orders','select',true),('public.order_items','select',true),('public.locations','select',true)
+  ) v(t, p, e);
+select is(has_column_privilege('service_role', 'public.notifications_outbox', c, 'update'),
+          c in ('sent_at','failed_at','attempts','last_error','next_attempt_at','locked_until'),
+          'service_role update di colonna ' || c || ' su notifications_outbox: ' || (c in ('sent_at','failed_at','attempts','last_error','next_attempt_at','locked_until'))::text)
+  from unnest(array['id','user_id','app','kind','payload','created_at','sent_at','failed_at','attempts','last_error','next_attempt_at','locked_until']) c;
+-- client: nessun accesso alla coda
+select is(has_table_privilege(r, 'public.notifications_outbox', p), false, r || ' senza ' || p || ' su notifications_outbox')
+  from unnest(array['anon','authenticated']) r, unnest(array['select','insert','update','delete','truncate','references','trigger']) p;
+select is(has_any_column_privilege(r, 'public.notifications_outbox', p), false, r || ' senza privilegi di colonna ' || p || ' su notifications_outbox')
+  from unnest(array['anon','authenticated']) r, unnest(array['select','insert','update','references']) p;
+select is((select count(*) from pg_policies where schemaname = 'public' and tablename = 'notifications_outbox'), 0::bigint, 'notifications_outbox: nessuna policy (RLS senza righe per i client)');
+
+-- ===========================================================================
+-- Trigger del nuovo ordine
+-- ===========================================================================
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+-- ordine di 3 righe (quantità 2+1+1: items_count conta le righe, non le quantità) in consegna a Lequile
+select isnt(test_h.po(1, jsonb_build_array(test_h.line(1, 2), test_h.line(2, 1), test_h.line(3, 1))), null, 'c1: ordine di 3 righe creato con place_order');
+reset role;
+select is(test_h.nk('new_order'), 0::bigint, 'trigger differito: prima del commit nessuna riga new_order');
+select is(test_h.alert(test_h.oid(1)), null, 'trigger differito: prima del commit last_alert_at è nullo');
+set constraints public.orders_new_order_push immediate;  -- come al commit
+set constraints public.orders_new_order_push deferred;
+select is(test_h.rcp(test_h.oid(1), 'new_order'), 'a1,e1',
+  'new_order: solo admin con token staff (a1) e staff della sede con token staff (e1); non e2 (senza token), e3 (solo token customer), e4 (altra sede), a2 (admin senza token staff), c1 (cliente), c4 (cliente con token staff)');
+select is((select count(*) from public.notifications_outbox where kind = 'new_order' and user_id = test_h.u('e1')), 1::bigint, 'new_order: una sola riga per utente anche con più token staff');
+select is(test_h.pl(test_h.oid(1), 'new_order'),
+  jsonb_build_object('order_id', test_h.oid(1), 'location_id', test_h.loc(1), 'location_name', 'Lequile', 'type', 'delivery',
+                     'items_count', 3, 'time_mode', 'asap', 'requested_time', null, 'total', 23.00),
+  'new_order: payload completo (items_count = 3 righe viste al commit, total 8×2+3+2+2 = 23,00)');
+select is((select string_agg(distinct app || '|' || attempts || '|' || (sent_at is null) || '|' || (failed_at is null) || '|' || (next_attempt_at = now()), ',')
+             from public.notifications_outbox where kind = 'new_order'), 'staff|0|true|true|true', 'new_order: app=staff, pronte all''invio');
+select is(test_h.alert(test_h.oid(1)), now(), 'new_order: last_alert_at = now() sull''ordine');
+-- gli emettitori esistenti (workflow ordini) restano messaggi per il cliente: app='customer' di default
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select lives_ok(format('select public.accept_order(%L, now() + interval ''20 minutes'')', test_h.oid(1)), 'admin accetta l''ordine 1');
+reset role;
+select is((select string_agg(right(user_id::text, 2) || ':' || app, ',') from public.notifications_outbox where kind = 'order_accepted' and payload ->> 'order_id' = test_h.oid(1)::text),
+  'c1:customer', 'order_accepted (queue_order_notification invariata): una riga per il cliente con app=customer');
+
+-- ordine programmato con ritiro a Lecce: destinatari a1 ed e4
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
+select isnt(test_h.po(2, jsonb_build_array(test_h.line(1, 1)), 2, 'pickup', 'scheduled', now() + interval '2 hours'), null, 'c2: ordine programmato a Lecce');
+reset role;
+set constraints public.orders_new_order_push immediate;
+set constraints public.orders_new_order_push deferred;
+select is(test_h.rcp(test_h.oid(2), 'new_order'), 'a1,e4', 'new_order Lecce: a1 ed e4 (non e1, staff di Lequile)');
+select is(test_h.pl(test_h.oid(2), 'new_order'),
+  jsonb_build_object('order_id', test_h.oid(2), 'location_id', test_h.loc(2), 'location_name', 'Lecce', 'type', 'pickup',
+                     'items_count', 1, 'time_mode', 'scheduled', 'requested_time', now() + interval '2 hours', 'total', 8.00),
+  'new_order Lecce: payload con requested_time e total');
+
+-- un errore dentro il trigger non fa fallire l'ordine: un CHECK (solo in questa transazione) fa
+-- fallire l'insert in outbox; il blocco d'eccezione lo trasforma in WARNING
+alter table public.notifications_outbox add constraint test_reject_new_order check (kind <> 'new_order') not valid;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c3';
+select isnt(test_h.po(3, jsonb_build_array(test_h.line(2, 1))), null, 'c3: ordine creato mentre la coda rifiuta new_order');
+reset role;
+select lives_ok($$set constraints public.orders_new_order_push immediate$$, 'trigger in errore: l''esecuzione al commit non solleva (WARNING), l''ordine resta');
+set constraints public.orders_new_order_push deferred;
+alter table public.notifications_outbox drop constraint test_reject_new_order;
+select is((select status::text from public.orders where id = test_h.oid(3)), 'nuovo', 'trigger in errore: l''ordine esiste');
+select is(test_h.rcp(test_h.oid(3), 'new_order') || '/' || coalesce(test_h.alert(test_h.oid(3))::text, 'null'), '/null',
+  'trigger in errore: nessuna riga e last_alert_at nullo (corpo annullato; il rinvio lo recupererà)');
+
+-- nessun destinatario registrato: nessuna riga, last_alert_at comunque impostato
+delete from public.push_tokens where token = 'tok-a1';
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c3';
+select isnt(test_h.po(4, jsonb_build_array(test_h.line(1, 1)), 4), null, 'c3: ordine nella sede Vuota (nessuno staff) senza admin registrati');
+reset role;
+set constraints public.orders_new_order_push immediate;
+set constraints public.orders_new_order_push deferred;
+select is(test_h.rcp(test_h.oid(4), 'new_order'), '', 'nessun destinatario registrato: nessuna riga new_order');
+select is(test_h.alert(test_h.oid(4)), now(), 'nessun destinatario: last_alert_at impostato comunque');
+insert into public.push_tokens (user_id, token, platform, app) values (test_h.u('a1'), 'tok-a1', 'android', 'staff');
+select is(test_h.nk('new_order'), 4::bigint, 'in totale 4 righe new_order (2 + 2 + 0 + 0)');
+
+-- ===========================================================================
+-- Rinvii degli ordini non visti (enqueue_unseen_order_reminders)
+-- Ordini inseriti da superutente con il trigger disattivato (created_at/last_alert_at controllati).
+-- ===========================================================================
+alter table public.orders disable trigger orders_new_order_push;
+insert into public.orders (id, idempotency_key, user_id, location_id, type, time_mode, status, subtotal, delivery_fee, total, phone, created_at, last_alert_at) values
+  (test_h.ro(1), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'delivery', 'asap', 'nuovo',     10, 2, 12, '1', now() - interval '5 minutes', null),
+  (test_h.ro(2), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup',   'asap', 'nuovo',     10, 0, 10, '1', now() - interval '5 minutes' + interval '1 second', null),
+  (test_h.ro(3), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup',   'asap', 'nuovo',     10, 0, 10, '1', now() - interval '1 hour', now() - interval '4 minutes 59 seconds'),
+  (test_h.ro(4), gen_random_uuid(), test_h.u('c6'), test_h.loc(2), 'pickup',   'asap', 'nuovo',     10, 0, 10, '1', now() - interval '1 hour', now() - interval '5 minutes'),
+  (test_h.ro(5), gen_random_uuid(), test_h.u('c6'), test_h.loc(1), 'pickup',   'asap', 'accettato', 10, 0, 10, '1', now() - interval '1 hour', null),
+  (test_h.ro(6), gen_random_uuid(), test_h.u('c6'), test_h.loc(3), 'pickup',   'asap', 'nuovo',     10, 0, 10, '1', now() - interval '1 hour', null),
+  (test_h.ro(7), gen_random_uuid(), test_h.u('c7'), test_h.loc(1), 'pickup',   'asap', 'annullato', 10, 0, 10, '1', now() - interval '1 hour', null);
+alter table public.orders enable trigger orders_new_order_push;
+
+set local role service_role;
+select throws_ok($$select public.enqueue_unseen_order_reminders(0)$$, 'P0001', 'invalid_request', 'rinvii: p_minutes = 0 -> invalid_request');
+select throws_ok($$select public.enqueue_unseen_order_reminders(-1)$$, 'P0001', 'invalid_request', 'rinvii: p_minutes negativo -> invalid_request');
+select throws_ok($$select public.enqueue_unseen_order_reminders(null)$$, 'P0001', 'invalid_request', 'rinvii: p_minutes null -> invalid_request');
+select is(public.enqueue_unseen_order_reminders(5), 2,
+  'rinvii(5): 2 ordini (R1 creato da 5 minuti esatti, R4 avvisato da 5 minuti); esclusi R2 (5 min - 1 s), R3 (avvisato da 4:59), R5 accettato, R6 sede chiusa, R7 annullato, ordini appena creati');
+select is(public.enqueue_unseen_order_reminders(5), 0, 'rinvii: una seconda chiamata subito dopo restituisce 0 (idempotente nella finestra)');
+reset role;
+select is(test_h.rcp(test_h.ro(1), 'order_unseen'), 'a1,e1', 'order_unseen R1 (Lequile): a1 ed e1 (stessi destinatari del nuovo ordine)');
+select is(test_h.rcp(test_h.ro(4), 'order_unseen'), 'a1,e4', 'order_unseen R4 (Lecce): a1 ed e4');
+select is(test_h.pl(test_h.ro(1), 'order_unseen'),
+  jsonb_build_object('order_id', test_h.ro(1), 'location_id', test_h.loc(1), 'location_name', 'Lequile', 'type', 'delivery', 'minutes_waiting', 5),
+  'order_unseen R1: payload completo (minutes_waiting dalla creazione)');
+select is(test_h.pl(test_h.ro(4), 'order_unseen') ->> 'minutes_waiting', '60', 'order_unseen R4: minutes_waiting = 60 (dalla creazione, non dall''ultimo avviso)');
+select is(test_h.nk('order_unseen'), 4::bigint, 'order_unseen: 4 righe in tutto (nessuna per gli ordini esclusi, nessun doppione)');
+select is((select string_agg(distinct app, ',') from public.notifications_outbox where kind = 'order_unseen'), 'staff', 'order_unseen: app=staff');
+select is((select string_agg(right(id::text, 1) || ':' || coalesce((last_alert_at = now())::text, 'null'), ',' order by id) from public.orders where id::text like '00000000-0000-0000-0013-%'),
+  '1:true,2:null,3:false,4:true,5:null,6:null,7:null', 'rinvii: last_alert_at aggiornato solo per R1 e R4');
+set local role service_role;
+select is(public.enqueue_unseen_order_reminders(1), 2, 'rinvii(1): R2 (creato da 4:59) e R3 (avvisato da 4:59) superano la soglia di 1 minuto; R1/R4 appena avvisati, ordini del trigger avvisati o creati adesso');
+reset role;
+select is(test_h.rcp(test_h.ro(2), 'order_unseen') || '/' || test_h.rcp(test_h.ro(3), 'order_unseen'), 'a1,e1/a1,e1', 'rinvii(1): R2 e R3 avvisati');
+-- ordine il cui trigger è fallito (last_alert_at nullo, creato adesso): recuperato quando supera la soglia
+update public.orders set created_at = now() - interval '10 minutes' where id = test_h.oid(3);
+set local role service_role;
+select is(public.enqueue_unseen_order_reminders(5), 1, 'rinvii: recupera l''ordine il cui trigger new_order era fallito');
+reset role;
+select is(test_h.rcp(test_h.oid(3), 'order_unseen'), 'a1,e1', 'rinvii: l''ordine recuperato avvisa a1 ed e1');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select throws_ok($$select public.enqueue_unseen_order_reminders(5)$$, '42501', 'permission denied for function enqueue_unseen_order_reminders', 'admin (authenticated): rinvii -> 42501');
+set local role anon;
+set local request.jwt.claim.sub = '';
+select throws_ok($$select public.enqueue_unseen_order_reminders(5)$$, '42501', 'permission denied for function enqueue_unseen_order_reminders', 'anon: rinvii -> 42501');
+reset role;
+
+-- ===========================================================================
+-- claim_outbox_batch / finish_outbox
+-- ===========================================================================
+delete from public.notifications_outbox;
+insert into public.notifications_outbox (id, user_id, kind, created_at, sent_at, failed_at, next_attempt_at, locked_until, attempts) values
+  (test_h.ob(1), test_h.u('c1'), 't', now() - interval '3 minutes',  null, null, now() - interval '3 minutes', null, 0),
+  (test_h.ob(2), test_h.u('c1'), 't', now() - interval '2 minutes',  null, null, now() - interval '2 minutes', null, 0),
+  (test_h.ob(3), test_h.u('c1'), 't', now() - interval '1 minute',   null, null, now(), null, 0),                          -- next_attempt_at = now(): pronto
+  (test_h.ob(4), test_h.u('c1'), 't', now() - interval '9 minutes',  now(), null, now(), null, 1),                         -- già inviato
+  (test_h.ob(5), test_h.u('c1'), 't', now() - interval '8 minutes',  null, now(), now(), null, 5),                         -- fallito
+  (test_h.ob(6), test_h.u('c1'), 't', now() - interval '7 minutes',  null, null, now() + interval '1 second', null, 1),     -- ritento futuro
+  (test_h.ob(7), test_h.u('c1'), 't', now() - interval '6 minutes',  null, null, now(), now() + interval '1 minute', 1),    -- bloccato
+  (test_h.ob(8), test_h.u('c1'), 't', now() - interval '10 seconds', null, null, now(), now() - interval '1 second', 1),    -- blocco scaduto
+  (test_h.ob(9), test_h.u('c1'), 't', now() - interval '5 minutes',  null, null, now(), now(), 1);                         -- blocco che scade adesso: ancora bloccato
+
+set local role service_role;
+select is((select string_agg(right(id::text, 1) || ':' || attempts || ':' || (locked_until = now() + interval '2 minutes'), ',' order by created_at) from public.claim_outbox_batch(2)),
+  '1:1:true,2:1:true', 'claim(2): i 2 più vecchi da inviare, attempts+1, locked_until = now()+2 minuti');
+select is((select string_agg(right(id::text, 1) || ':' || attempts, ',') from public.claim_outbox_batch(100)),
+  '3:1,8:2', 'claim(100): restano 3 (next_attempt_at = now()) e 8 (blocco scaduto), in ordine di created_at; esclusi inviati, falliti, ritenti futuri, bloccati');
+select is((select count(*) from public.claim_outbox_batch(100)), 0::bigint, 'claim: le righe appena prese (bloccate) non vengono riprese');
+reset role;
+update public.notifications_outbox set locked_until = now() - interval '1 second' where id = test_h.ob(1);
+set local role service_role;
+select is((select string_agg(right(id::text, 1) || ':' || attempts, ',') from public.claim_outbox_batch(100)), '1:2', 'claim: scaduto il blocco la riga torna disponibile (attempts 2)');
+
+-- finish: ok
+select is((select (sent_at = now())::text || '|' || coalesce(locked_until::text, 'null') || '|' || coalesce(last_error, 'null') from public.finish_outbox(test_h.ob(1), true, null, null)),
+  'true|null|null', 'finish ok: sent_at = now(), blocco ed errore azzerati');
+select is((select count(*) from public.finish_outbox(test_h.ob(1), false, 'tardi', 10)), 0::bigint, 'finish su riga già inviata: nessuna riga restituita');
+select is((select count(*) from public.finish_outbox(test_h.ob(1), true, null, null)), 0::bigint, 'finish ok ripetuto su riga già inviata: nessuna riga restituita');
+reset role;
+select is((select (sent_at = now())::text || '|' || coalesce(last_error, 'null') || '|' || (failed_at is null) || '|' || attempts from public.notifications_outbox where id = test_h.ob(1)),
+  'true|null|true|2', 'la riga inviata è rimasta invariata');
+set local role service_role;
+-- finish: errore con ritento
+select is((select char_length(last_error) || '|' || (next_attempt_at = now() + interval '30 seconds') || '|' || coalesce(locked_until::text, 'null') || '|' || (failed_at is null) || '|' || attempts
+             from public.finish_outbox(test_h.ob(2), false, repeat('é', 600), 30)),
+  '500|true|null|true|1', 'finish errore: last_error troncato a 500 caratteri, ritento tra 30 s, sbloccata, non fallita, attempts invariato');
+select is((select next_attempt_at = now() + interval '60 seconds' from public.finish_outbox(test_h.ob(3), false, 'x', null)), true, 'finish errore: ritento di default 60 s');
+select is((select next_attempt_at = now() from public.finish_outbox(test_h.ob(8), false, 'x', -5)), true, 'finish errore: ritento negativo -> subito (0 s)');
+reset role;
+update public.notifications_outbox set sent_at = null where id = test_h.ob(1);
+update public.notifications_outbox set attempts = 4 where id = test_h.ob(1);
+set local role service_role;
+select is((select (failed_at is null) || '|' || (next_attempt_at = now() + interval '86400 seconds') from public.finish_outbox(test_h.ob(1), false, null, 1000000)),
+  'true|true', 'finish errore con 4 tentativi: ancora da ritentare (ritento limitato a 1 giorno)');
+reset role;
+update public.notifications_outbox set attempts = 5, failed_at = null where id = test_h.ob(1);
+set local role service_role;
+select is((select (failed_at = now()) || '|' || coalesce(last_error, 'null') || '|' || coalesce(locked_until::text, 'null') from public.finish_outbox(test_h.ob(1), false, 'boom', 10)),
+  'true|boom|null', 'finish errore al 5° tentativo: failed_at = now() (abbandonata)');
+select is((select count(*) from public.finish_outbox(test_h.ob(1), false, 'ancora', 10)), 0::bigint, 'finish su riga fallita: nessuna riga restituita');
+select is((select count(*) from public.finish_outbox('00000000-0000-0000-0012-0000000000ff', true, null, null)), 0::bigint, 'finish con id sconosciuto: nessuna riga');
+select is((select count(*) from public.finish_outbox(null, true, null, null)), 0::bigint, 'finish con id null: nessuna riga');
+select throws_ok($$select * from public.finish_outbox('00000000-0000-0000-0012-000000000002', null, null, null)$$, 'P0001', 'invalid_request', 'finish con p_ok null -> invalid_request');
+reset role;
+select is((select last_error from public.notifications_outbox where id = test_h.ob(1)), 'boom', 'la riga fallita è rimasta invariata');
+-- ritento scaduto: la riga torna disponibile; quelle fallite e inviate no
+update public.notifications_outbox set next_attempt_at = now() - interval '1 second' where id = test_h.ob(2);
+set local role service_role;
+select is((select string_agg(right(id::text, 1) || ':' || attempts, ',') from public.claim_outbox_batch(100)), '2:2,8:3',
+  'claim: le righe in errore tornano al loro next_attempt_at (2 scaduto, 8 con ritento 0 s); non 3 (ritento tra 60 s), non la fallita, non l''inviata');
+
+-- limite: 1..100, null -> 50
+reset role;
+delete from public.notifications_outbox;
+insert into public.notifications_outbox (user_id, kind, created_at) select test_h.u('c1'), 'bulk', now() - make_interval(secs => g) from generate_series(1, 200) g;
+set local role service_role;
+select is((select count(*) from public.claim_outbox_batch(0)), 1::bigint, 'claim(0) -> 1 riga (limite minimo)');
+select is((select count(*) from public.claim_outbox_batch(-5)), 1::bigint, 'claim(-5) -> 1 riga');
+select is((select count(*) from public.claim_outbox_batch(null)), 50::bigint, 'claim(null) -> 50 righe (default)');
+select is((select count(*) from public.claim_outbox_batch(1000)), 100::bigint, 'claim(1000) -> 100 righe (limite massimo)');
+select is((select count(*) from public.claim_outbox_batch(1000)), 48::bigint, 'claim: restano 48 righe');
+reset role;
+select is((select count(*) from public.notifications_outbox where attempts = 1 and locked_until = now() + interval '2 minutes'), 200::bigint, 'claim: ogni riga presa una sola volta');
+select ok((select prosrc ~* 'for\s+update\s+skip\s+locked' from pg_proc where oid = 'public.claim_outbox_batch(integer)'::regprocedure),
+  'claim_outbox_batch usa FOR UPDATE SKIP LOCKED (sorgente; il comportamento fra due sessioni è verificato a parte)');
+
+-- solo service_role
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select throws_ok($$select * from public.claim_outbox_batch(10)$$, '42501', 'permission denied for function claim_outbox_batch', 'admin (authenticated): claim -> 42501');
+select throws_ok($$select * from public.finish_outbox(gen_random_uuid(), true, null, null)$$, '42501', 'permission denied for function finish_outbox', 'admin (authenticated): finish -> 42501');
+select throws_ok($$select * from public.notifications_outbox$$, '42501', 'permission denied for table notifications_outbox', 'admin (authenticated): SELECT outbox -> 42501');
+select throws_ok($$update public.notifications_outbox set sent_at = now()$$, '42501', 'permission denied for table notifications_outbox', 'admin (authenticated): UPDATE outbox -> 42501');
+set local role anon;
+set local request.jwt.claim.sub = '';
+select throws_ok($$select * from public.claim_outbox_batch(10)$$, '42501', 'permission denied for function claim_outbox_batch', 'anon: claim -> 42501');
+select throws_ok($$select * from public.finish_outbox(gen_random_uuid(), true, null, null)$$, '42501', 'permission denied for function finish_outbox', 'anon: finish -> 42501');
+select throws_ok($$select * from public.notifications_outbox$$, '42501', 'permission denied for table notifications_outbox', 'anon: SELECT outbox -> 42501');
+-- service_role: niente insert/delete diretti sulla coda, update solo sulle colonne di stato
+set local role service_role;
+select throws_ok($$insert into public.notifications_outbox (kind) values ('x')$$, '42501', 'permission denied for table notifications_outbox', 'service_role: INSERT outbox -> 42501');
+select throws_ok($$delete from public.notifications_outbox$$, '42501', 'permission denied for table notifications_outbox', 'service_role: DELETE outbox -> 42501');
+select throws_ok($$update public.notifications_outbox set payload = '{}'$$, '42501', 'permission denied for table notifications_outbox', 'service_role: UPDATE payload -> 42501');
+select lives_ok($$update public.notifications_outbox set last_error = 'manuale' where kind = 'nessuna'$$, 'service_role: UPDATE di una colonna di stato ammesso');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-sr', 'android', 'customer')$$, '42501', 'permission denied for table push_tokens', 'service_role: INSERT push_tokens -> 42501');
+select is((select count(*) from public.push_tokens where token = 'tok-e1'), 1::bigint, 'service_role: legge push_tokens');
+select is(test_h.nrows($q$delete from public.push_tokens where token = 'tok-c1'$q$), 1::bigint, 'service_role: cancella un token (UNREGISTERED)');
+reset role;
+
+-- ===========================================================================
+-- Cablaggio: request_push_drain, trigger notify_push_sender, pulizia, schedule_push_jobs
+-- ===========================================================================
+select is((select count(*) from pg_extension where extname in ('pg_cron', 'pg_net')), 0::bigint, 'in locale pg_cron e pg_net non ci sono (la migrazione si è applicata senza)');
+select is(public.schedule_push_jobs(), 'pg_cron non disponibile: nessun job', 'schedule_push_jobs senza pg_cron: nessun job, nessun errore (rieseguibile)');
+select is(public.request_push_drain('test'), false, 'request_push_drain senza impostazioni né pg_net: false, nessun errore');
+set local app.settings.functions_url = 'https://progetto.supabase.co/functions/v1/';
+set local app.settings.webhook_secret = 's3greto';
+select is(public.request_push_drain('test'), false, 'request_push_drain con impostazioni ma senza pg_net: false, nessun errore');
+select lives_ok($$insert into public.notifications_outbox (kind) values ('w1')$$, 'insert in outbox senza pg_net: nessun errore');
+
+-- finto pg_net (stessa firma di net.http_post) che registra le chiamate
+create schema net;
+create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
+returns bigint language sql as $$ insert into test_h.calls (url, body, headers, timeout_ms) values (url, body, headers, timeout_milliseconds) returning n::bigint $$;
+select is(public.request_push_drain('cron'), true, 'request_push_drain con impostazioni e pg_net: true');
+select is((select url || '|' || (headers ->> 'x-webhook-secret') || '|' || (headers ->> 'Content-Type') || '|' || (body ->> 'reason') from test_h.calls order by n desc limit 1),
+  'https://progetto.supabase.co/functions/v1/send-push|s3greto|application/json|cron', 'request_push_drain: POST a <functions_url>/send-push con x-webhook-secret');
+delete from test_h.calls;
+insert into public.notifications_outbox (kind) values ('w2'), ('w3'), ('w4');
+select is((select count(*) || '|' || min(body ->> 'reason') from test_h.calls), '1|outbox_insert', 'insert di 3 righe in outbox in un''istruzione: una sola chiamata a send-push');
+insert into public.notifications_outbox (kind) select 'w5' where false;
+select is((select count(*) from test_h.calls), 1::bigint, 'insert di 0 righe in outbox: nessuna chiamata');
+set local app.settings.webhook_secret = '';
+select is(public.request_push_drain('x'), false, 'segreto vuoto: nessuna chiamata');
+set local app.settings.webhook_secret = 's3greto';
+set local app.settings.functions_url = '';
+select is(public.request_push_drain('x'), false, 'URL vuoto: nessuna chiamata');
+select is((select count(*) from test_h.calls), 1::bigint, 'nessuna chiamata con impostazioni vuote');
+set local app.settings.functions_url = 'https://progetto.supabase.co/functions/v1';
+-- una chiamata HTTP che fallisce non blocca l'insert
+create or replace function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
+returns bigint language plpgsql as $$ begin raise exception 'rete giù'; end $$;
+select lives_ok($$insert into public.notifications_outbox (kind) values ('w6')$$, 'net.http_post che fallisce: l''insert in outbox riesce (WARNING)');
+select is(test_h.nk('w6'), 1::bigint, 'la riga w6 è in coda');
+-- anche il trigger del nuovo ordine con pg_net che fallisce: l'ordine resta e la coda si riempie
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c4';
+select isnt(test_h.po(5, jsonb_build_array(test_h.line(1, 1))), null, 'c4: ordine con pg_net in errore');
+reset role;
+select lives_ok($$set constraints public.orders_new_order_push immediate$$, 'nuovo ordine con pg_net in errore: il commit non fallisce');
+set constraints public.orders_new_order_push deferred;
+select is(test_h.rcp(test_h.oid(5), 'new_order'), 'a1,e1', 'nuovo ordine con pg_net in errore: righe new_order accodate (le prenderà il cron)');
+drop schema net cascade;
+
+-- pulizia giornaliera: inviate o fallite da più di 30 giorni
+delete from public.notifications_outbox;
+insert into public.notifications_outbox (id, kind, created_at, sent_at, failed_at) values
+  (test_h.ob(1), 'c', now() - interval '40 days', now() - interval '31 days', null),
+  (test_h.ob(2), 'c', now() - interval '40 days', null, now() - interval '31 days'),
+  (test_h.ob(3), 'c', now() - interval '40 days', now() - interval '29 days', null),
+  (test_h.ob(4), 'c', now() - interval '40 days', null, now() - interval '29 days'),
+  (test_h.ob(5), 'c', now() - interval '40 days', null, null),
+  (test_h.ob(6), 'c', now() - interval '40 days', now() - interval '30 days' + interval '1 second', null);
+select is(public.cleanup_notifications_outbox(), 2, 'pulizia: cancella 2 righe (inviata e fallita da 31 giorni)');
+select is((select string_agg(right(id::text, 1), ',' order by id) from public.notifications_outbox), '3,4,5,6', 'pulizia: restano le recenti e quelle ancora da inviare (anche se vecchie)');
+select * from finish();
+rollback;

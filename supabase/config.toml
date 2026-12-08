@@ -373,6 +373,12 @@ authorization_url_path = "/oauth/consent"
 # Allow dynamic client registration
 allow_dynamic_registration = false
 
+# Edge Function send-push (Task 8b): chiamata dal database (trigger su notifications_outbox e job
+# pg_cron push-outbox-drain via pg_net), non dai client. Si autentica con l'header
+# x-webhook-secret (secret WEBHOOK_SECRET), non con un JWT.
+[functions.send-push]
+verify_jwt = false
+
 [edge_runtime]
 enabled = true
 # Supported request policies: `oneshot`, `per_worker`.
