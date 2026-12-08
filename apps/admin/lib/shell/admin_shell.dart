@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/role_provider.dart';
 import '../auth/sign_out.dart';
+import '../push/notification_router.dart';
 
 enum AdminSection {
   orders('Ordini', Icons.receipt_long),
@@ -31,6 +34,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
   final Set<AdminSection> _visited = {};
   int _index = 0;
   bool _loggingOut = false;
+  StreamSubscription<String>? _openOrderSub;
 
   List<AdminSection> _sectionsFor(AppRole role) => role == AppRole.admin
       ? AdminSection.values
@@ -41,6 +45,25 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     super.initState();
     _sections = _sectionsFor(widget.profile.role);
     _visited.add(_sections[_index]);
+    // Tap su una notifica "nuovo ordine": torna alla sezione Ordini (la pagina
+    // ordini ascolta la stessa richiesta e apre l'ordine).
+    _openOrderSub =
+        ref.read(notificationRouterProvider).openOrderRequests.listen((_) => _showOrders());
+  }
+
+  void _showOrders() {
+    final i = _sections.indexOf(AdminSection.orders);
+    if (!mounted || i < 0 || i == _index) return;
+    setState(() {
+      _index = i;
+      _visited.add(AdminSection.orders);
+    });
+  }
+
+  @override
+  void dispose() {
+    _openOrderSub?.cancel();
+    super.dispose();
   }
 
   @override

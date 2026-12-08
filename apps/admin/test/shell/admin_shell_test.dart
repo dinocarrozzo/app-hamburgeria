@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:admin/auth/role_provider.dart';
+import 'package:admin/push/notification_router.dart';
 import 'package:admin/push/push_registrar.dart';
 import 'package:admin/push/push_token_source.dart';
 import 'package:admin/shell/admin_shell.dart';
@@ -94,6 +95,21 @@ void main() {
     await tester.pump();
     expect(_CounterState.inits, {'ordini': 1, 'menu': 1});
     expect(find.text('pagina-ordini'), findsOneWidget);
+  });
+
+  testWidgets('richiesta "apri ordine" da notifica: torna alla sezione Ordini', (tester) async {
+    await pumpShell(tester, pages: {
+      AdminSection.orders: (_) => const _Counter('ordini'),
+      AdminSection.menu: (_) => const _Counter('menu'),
+    });
+    await tester.tap(find.text('Menu'));
+    await tester.pump();
+    expect(find.text('pagina-ordini'), findsNothing);
+    final container = ProviderScope.containerOf(tester.element(find.byType(AdminShell)));
+    container.read(notificationRouterProvider).openOrder('o-1');
+    await tester.pump();
+    expect(find.text('pagina-ordini'), findsOneWidget);
+    expect(_CounterState.inits, {'ordini': 1, 'menu': 1});
   });
 
   Future<PushRegistrar> startedRegistrar(WidgetTester tester) async {

@@ -6,13 +6,17 @@ import 'auth/auth_gate.dart';
 import 'auth/role_provider.dart';
 import 'config_error_page.dart';
 import 'core/supabase_client.dart';
+import 'orders/orders_page.dart';
+import 'orders/orders_repository.dart';
 import 'push/push_registrar.dart';
 import 'shell/admin_shell.dart';
 
 const appTitle = 'Hamburgeria — Pannello';
 
 /// Unico punto in cui i task successivi registrano le pagine delle sezioni.
-final Map<AdminSection, WidgetBuilder> adminPages = {};
+final Map<AdminSection, WidgetBuilder> adminPages = {
+  AdminSection.orders: (_) => const OrdersPage(),
+};
 
 ThemeData buildAppTheme() => ThemeData(
       useMaterial3: true,
@@ -42,6 +46,8 @@ Future<void> main() async {
     overrides: [
       authRepositoryProvider.overrideWithValue(SupabaseAuthRepository(client)),
       pushBackendProvider.overrideWithValue(SupabasePushBackend(client)),
+      ordersRepositoryProvider.overrideWithValue(SupabaseOrdersRepository(client)),
+      // alertPlayerProvider: predefinito AudioplayersAlertPlayer (assets/alert.wav).
     ],
     child: MaterialApp(
       title: appTitle,
