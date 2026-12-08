@@ -1,4 +1,4 @@
--- 0006 novità e token push: news, push_tokens.
+-- 0006 novità e token push: news, push_tokens (con app), can_register_push_app.
 -- Novità: lettura pubblica (anon e authenticated) delle sole righe già pubblicate
 -- (published_at <= now()); l'admin vede anche bozze e programmate e scrive; lo staff non scrive.
 -- Token push: ogni utente lavora solo sulle proprie righe; l'admin non ha accessi speciali (i push
@@ -25,7 +25,9 @@ create table public.push_tokens (
   token text not null unique check (char_length(token) between 1 and 4096),
   platform text not null check (platform in ('ios', 'android', 'web')),
   marketing_consent boolean not null default false,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- app che ha registrato il token: i messaggi vanno solo ai token dell'app giusta (§9.1)
+  app text not null check (app in ('customer', 'staff', 'rider'))
 );
 create index push_tokens_user_id_idx on public.push_tokens(user_id);
 
@@ -38,7 +40,7 @@ revoke all on public.news, public.push_tokens from public, anon, authenticated;
 grant select on public.news to anon;
 grant select, insert, update, delete on public.news to authenticated;
 -- push_tokens: anon nessun privilegio; update solo su token e marketing_consent
--- (user_id e platform immutabili: per cambiare piattaforma si registra un nuovo token).
+-- (user_id, platform e app immutabili: per cambiarli si registra un nuovo token).
 grant select, insert, delete on public.push_tokens to authenticated;
 grant update (token, marketing_consent) on public.push_tokens to authenticated;
 
@@ -46,5 +48,21 @@ create policy news_select_published on public.news for select to anon, authentic
   using (published_at <= now());
 create policy news_admin on public.news for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
+-- Chi può avere un token di quale app (decisions §9.1): customer -> ogni utente autenticato;
+-- staff -> admin o staff con sede (NULL-safe: staff_location() è NULL per clienti e admin);
+-- rider -> nessuno finché non esiste il ruolo (la Fase 1b ridefinisce la funzione). Un cliente
+-- con un token 'staff' riceverebbe i dati dei nuovi ordini. Usata nel with check della policy.
+create function public.can_register_push_app(p_app text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select case p_app
+    when 'customer' then auth.uid() is not null
+    when 'staff' then coalesce(public.is_admin() or public.staff_location() is not null, false)
+    else false
+  end
+$$;
+revoke all on function public.can_register_push_app(text) from public, anon, authenticated, service_role;
+grant execute on function public.can_register_push_app(text) to authenticated;
+
 create policy push_tokens_own on public.push_tokens for all to authenticated
-  using (user_id = auth.uid()) with check (user_id = auth.uid());
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid() and public.can_register_push_app(app));

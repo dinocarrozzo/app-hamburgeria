@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare il blocco della riga del profilo
-select plan(207);
+select plan(214);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti,
@@ -138,6 +138,22 @@ select ok((select prosrc ~* 'from\s+public\.profiles\s.*for\s+update' from pg_pr
   'place_order contiene il blocco FOR UPDATE della riga del profilo (sorgente)');
 select is((select count(*) from pg_policies where schemaname = 'public' and tablename in ('orders','order_items') and cmd <> 'SELECT'), 0::bigint,
   'nessuna policy di scrittura su orders/order_items');
+-- notifications_outbox: colonne della coda di invio (decisions §9.1) e indice dei messaggi da inviare (superutente)
+select is((select string_agg(column_name || ':' || data_type || ':' || is_nullable || ':' || coalesce(column_default, '-'), ', ' order by column_name)
+             from information_schema.columns where table_schema = 'public' and table_name = 'notifications_outbox'
+              and column_name in ('app','attempts','last_error','next_attempt_at','locked_until','failed_at')),
+  'app:text:NO:''customer''::text, attempts:integer:NO:0, failed_at:timestamp with time zone:YES:-, last_error:text:YES:-, locked_until:timestamp with time zone:YES:-, next_attempt_at:timestamp with time zone:NO:now()',
+  'notifications_outbox: colonne app, attempts, last_error, next_attempt_at, locked_until, failed_at con tipi e default');
+select throws_ok($$insert into public.notifications_outbox (kind, app) values ('x', 'pos')$$, '23514', null, 'notifications_outbox: app non valida -> 23514');
+select throws_ok($$insert into public.notifications_outbox (kind, attempts) values ('x', -1)$$, '23514', null, 'notifications_outbox: attempts negativo -> 23514');
+select throws_ok($$insert into public.notifications_outbox (kind, last_error) values ('x', repeat('e', 501))$$, '23514', null, 'notifications_outbox: last_error oltre 500 caratteri -> 23514');
+select lives_ok($$insert into public.notifications_outbox (kind, app) select 'x', a from unnest(array['customer','staff','rider']) a$$, 'notifications_outbox: customer, staff, rider accettati');
+select is((select count(*) from public.notifications_outbox where kind = 'x' and attempts = 0 and next_attempt_at = now() and last_error is null and locked_until is null and failed_at is null and sent_at is null),
+  3::bigint, 'notifications_outbox: una riga nuova è pronta all''invio (attempts 0, next_attempt_at = now(), nessun blocco/errore)');
+delete from public.notifications_outbox where kind = 'x';
+select ok((select indexdef ~* '\(next_attempt_at.*WHERE \(\(sent_at IS NULL\) AND \(failed_at IS NULL\)\)' from pg_indexes
+             where schemaname = 'public' and indexname = 'notifications_outbox_pending_idx'),
+  'notifications_outbox: indice parziale sui messaggi da inviare (sent_at e failed_at nulli)');
 
 -- ===========================================================================
 -- opening_hours_contains (superutente)

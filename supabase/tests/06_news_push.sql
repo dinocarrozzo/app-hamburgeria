@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(123);
+select plan(159);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0010 novità, 0011 token.
@@ -28,12 +28,12 @@ insert into public.news (id, title, body, location_id, published_at) values
   ('00000000-0000-0000-0010-000000000006', 'N6 pubblicata Lecce', 'corpo', '00000000-0000-0000-0002-000000000002', now() - interval '2 days'),
   ('00000000-0000-0000-0010-000000000008', 'N8 bozza tra un secondo', 'corpo', null, now() + interval '1 second'),
   ('00000000-0000-0000-0010-000000000009', 'N9 bozza tra 29 minuti', 'corpo', null, now() + interval '29 minutes');
-insert into public.push_tokens (id, user_id, token, platform, marketing_consent) values
-  ('00000000-0000-0000-0011-000000000001', '00000000-0000-0000-0001-0000000000c1', 'tok-c1', 'ios', false),
-  ('00000000-0000-0000-0011-000000000002', '00000000-0000-0000-0001-0000000000c2', 'tok-c2', 'android', true),
-  ('00000000-0000-0000-0011-000000000003', '00000000-0000-0000-0001-0000000000e1', 'tok-e1', 'web', false),
-  ('00000000-0000-0000-0011-000000000004', '00000000-0000-0000-0001-0000000000ad', 'tok-ad', 'web', false),
-  ('00000000-0000-0000-0011-000000000005', '00000000-0000-0000-0001-0000000000c3', 'tok-c3', 'ios', false);
+insert into public.push_tokens (id, user_id, token, platform, marketing_consent, app) values
+  ('00000000-0000-0000-0011-000000000001', '00000000-0000-0000-0001-0000000000c1', 'tok-c1', 'ios', false, 'customer'),
+  ('00000000-0000-0000-0011-000000000002', '00000000-0000-0000-0001-0000000000c2', 'tok-c2', 'android', true, 'customer'),
+  ('00000000-0000-0000-0011-000000000003', '00000000-0000-0000-0001-0000000000e1', 'tok-e1', 'web', false, 'staff'),
+  ('00000000-0000-0000-0011-000000000004', '00000000-0000-0000-0001-0000000000ad', 'tok-ad', 'web', false, 'staff'),
+  ('00000000-0000-0000-0011-000000000005', '00000000-0000-0000-0001-0000000000c3', 'tok-c3', 'ios', false, 'customer');
 
 -- ---------------------------------------------------------------------------
 -- Helper (schema della transazione, annullato col rollback). Letture da superutente.
@@ -50,6 +50,11 @@ $$ declare r bigint; begin execute 'select count(*) from public.push_tokens wher
 -- esegue un'istruzione di scrittura come ruolo corrente (RLS applicata) e restituisce le righe toccate
 create function test_h.nrows(p_sql text) returns bigint language plpgsql as
 $$ declare r bigint; begin execute p_sql; get diagnostics r = row_count; return r; end $$;
+-- beneficiari di EXECUTE di una funzione, escluso il proprietario ('PUBLIC' per il grantee 0), ordinati
+create function test_h.fn_grantees(p regprocedure) returns text language sql stable as
+$$ select coalesce(string_agg(case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end, ',' order by 1), '')
+     from pg_proc f, aclexplode(f.proacl) a
+    where f.oid = p and a.privilege_type = 'EXECUTE' and a.grantee <> f.proowner $$;
 grant execute on all functions in schema test_h to authenticated, anon;
 
 -- ===========================================================================
@@ -70,10 +75,17 @@ select is(has_table_privilege(r, t, p), e, r || ' ' || p || ' su ' || t || ': ' 
   ) v(r, t, p, e);
 select is(has_any_column_privilege('anon', 'public.push_tokens', p), false, 'anon: nessun privilegio di colonna ' || p || ' su push_tokens')
   from unnest(array['select','insert','update','references']) p;
-select is((select string_agg(c, ',' order by c) from unnest(array['id','user_id','token','platform','marketing_consent','created_at']) c
+select is((select string_agg(c, ',' order by c) from unnest(array['id','user_id','token','platform','marketing_consent','created_at','app']) c
             where has_column_privilege('authenticated', 'public.push_tokens', c, 'update')), 'marketing_consent,token', 'update di colonna limitato a token e marketing_consent');
 select is((select count(*) from pg_policies where schemaname = 'public' and tablename = 'push_tokens'), 1::bigint, 'push_tokens: una sola policy');
 select is((select roles::text || '|' || cmd from pg_policies where schemaname = 'public' and tablename = 'push_tokens'), '{authenticated}|ALL', 'push_tokens: policy for all to authenticated');
+select ok((select with_check like '%can_register_push_app(app)%' and with_check like '%auth.uid()%' from pg_policies where schemaname = 'public' and tablename = 'push_tokens'),
+  'push_tokens: il with check della policy usa can_register_push_app(app) oltre a user_id = auth.uid()');
+select is((select prosecdef from pg_proc where oid = 'public.can_register_push_app(text)'::regprocedure), true, 'can_register_push_app security definer');
+select ok((select 'search_path=""' = any(proconfig) from pg_proc where oid = 'public.can_register_push_app(text)'::regprocedure), 'can_register_push_app search_path vuoto');
+select is(test_h.fn_grantees('public.can_register_push_app(text)'), 'authenticated', 'can_register_push_app: EXECUTE solo ad authenticated (oltre al proprietario)');
+select is(has_function_privilege(r, 'public.can_register_push_app(text)', 'execute'), e, r || ' EXECUTE su can_register_push_app: ' || e::text)
+  from (values ('anon', false), ('authenticated', true), ('service_role', false)) v(r, e);
 select is((select string_agg(cmd || ':' || roles::text, ',' order by cmd) from pg_policies where schemaname = 'public' and tablename = 'news'),
   'ALL:{authenticated},SELECT:{anon,authenticated}', 'news: policy admin (all, authenticated) e lettura pubblica (select, anon+authenticated)');
 
@@ -95,17 +107,21 @@ select throws_ok($$insert into public.news (title, body, location_id) values ('t
 select is((select (location_id is null) and (image_url is null) and published_at = now() and created_at = now() from public.news where title = repeat('t', 200)), true,
   'news: location_id e image_url nulli, published_at e created_at = now() di default');
 
-select lives_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', repeat('k', 4096), 'ios')$$, 'push_tokens: token di 4096 caratteri: ok');
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', repeat('k', 4096), 'ios', 'customer')$$, 'push_tokens: token di 4096 caratteri: ok');
 select is((select marketing_consent from public.push_tokens where token = repeat('k', 4096)), false, 'push_tokens: marketing_consent di default false');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', repeat('k', 4097), 'ios')$$, '23514', null, 'push_tokens: token di 4097 caratteri -> 23514');
-select lives_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', repeat('è', 4096), 'ios')$$, 'push_tokens: token di 4096 caratteri multibyte: ok');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', repeat('è', 4097), 'ios')$$, '23514', null, 'push_tokens: token di 4097 caratteri multibyte -> 23514');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', '', 'ios')$$, '23514', null, 'push_tokens: token vuoto -> 23514');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', 'x1', 'windows')$$, '23514', null, 'push_tokens: platform non valida -> 23514');
-select lives_ok($$insert into public.push_tokens (user_id, token, platform) select '00000000-0000-0000-0001-0000000000c3', 'plat-' || p, p from unnest(array['ios','android','web']) p$$, 'push_tokens: ios, android, web accettati');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', 'tok-c1', 'ios')$$, '23505', null, 'push_tokens: token duplicato -> 23505');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values (null, 'x2', 'ios')$$, '23502', null, 'push_tokens: user_id obbligatorio');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000ff', 'x3', 'ios')$$, '23503', null, 'push_tokens: utente inesistente -> 23503');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', repeat('k', 4097), 'ios', 'customer')$$, '23514', null, 'push_tokens: token di 4097 caratteri -> 23514');
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', repeat('è', 4096), 'ios', 'customer')$$, 'push_tokens: token di 4096 caratteri multibyte: ok');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', repeat('è', 4097), 'ios', 'customer')$$, '23514', null, 'push_tokens: token di 4097 caratteri multibyte -> 23514');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', '', 'ios', 'customer')$$, '23514', null, 'push_tokens: token vuoto -> 23514');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', 'x1', 'windows', 'customer')$$, '23514', null, 'push_tokens: platform non valida -> 23514');
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, app) select '00000000-0000-0000-0001-0000000000c3', 'plat-' || p, p, 'customer' from unnest(array['ios','android','web']) p$$, 'push_tokens: ios, android, web accettati');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', 'tok-c1', 'ios', 'customer')$$, '23505', null, 'push_tokens: token duplicato -> 23505');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values (null, 'x2', 'ios', 'customer')$$, '23502', null, 'push_tokens: user_id obbligatorio');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000ff', 'x3', 'ios', 'customer')$$, '23503', null, 'push_tokens: utente inesistente -> 23503');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', 'x4', 'ios', 'pos')$$, '23514', null, 'push_tokens: app non valida -> 23514');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c3', 'x5', 'ios', 'Staff')$$, '23514', null, 'push_tokens: app con maiuscola -> 23514');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c3', 'x6', 'ios')$$, '23502', null, 'push_tokens: app obbligatoria (nessun default)');
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, app) select '00000000-0000-0000-0001-0000000000c3', 'app-' || a, 'android', a from unnest(array['customer','staff','rider']) a$$, 'push_tokens: customer, staff, rider accettati dal CHECK');
 
 -- ===========================================================================
 -- news: lettura
@@ -171,12 +187,12 @@ select ok(test_h.n_tok('user_id = ''00000000-0000-0000-0001-0000000000c2''') = 1
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
 
-select lives_ok($$insert into public.push_tokens (user_id, token, platform, marketing_consent) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c1-b', 'web', true)$$, 'cliente: inserisce un proprio token');
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, marketing_consent, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c1-b', 'web', true, 'customer')$$, 'cliente: inserisce un proprio token');
 select is((select count(*) from public.push_tokens), 2::bigint, 'cliente: ora vede 2 token (i propri)');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c2', 'tok-forged', 'ios')$$, '42501',
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c2', 'tok-forged', 'ios', 'customer')$$, '42501',
   'new row violates row-level security policy for table "push_tokens"', 'cliente: INSERT con user_id altrui -> violazione RLS');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c2', 'ios')$$, '23505', null, 'cliente: token già registrato -> 23505');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-bad', 'symbian')$$, '23514', null, 'cliente: platform non valida -> 23514');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c2', 'ios', 'customer')$$, '23505', null, 'cliente: token già registrato -> 23505');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-bad', 'symbian', 'customer')$$, '23514', null, 'cliente: platform non valida -> 23514');
 
 select is(test_h.nrows($q$update public.push_tokens set token = 'tok-c1-new', marketing_consent = true where id = '00000000-0000-0000-0011-000000000001'$q$), 1::bigint, 'cliente: aggiorna token e marketing_consent della propria riga');
 select is((select token || '|' || marketing_consent from public.push_tokens where id = '00000000-0000-0000-0011-000000000001'), 'tok-c1-new|true', 'cliente: token e marketing_consent davvero cambiati');
@@ -196,9 +212,9 @@ select is(test_h.nrows($q$delete from public.push_tokens where token = 'tok-c1-b
 select is((select count(*) from public.push_tokens), 1::bigint, 'cliente: resta 1 token');
 
 -- upsert su token altrui: né aggiornamento né cambio di user_id
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c2', 'ios') on conflict (token) do update set marketing_consent = false$$, '42501',
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c2', 'ios', 'customer') on conflict (token) do update set marketing_consent = false$$, '42501',
   'new row violates row-level security policy (USING expression) for table "push_tokens"', 'cliente: upsert su token altrui (do update) -> violazione RLS');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c2', 'ios') on conflict (token) do update set user_id = '00000000-0000-0000-0001-0000000000c1'$$, '42501',
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c2', 'ios', 'customer') on conflict (token) do update set user_id = '00000000-0000-0000-0001-0000000000c1'$$, '42501',
   'permission denied for table push_tokens', 'cliente: upsert che riassegna user_id -> permission denied');
 reset role;
 select is((select token || '|' || marketing_consent || '|' || user_id from public.push_tokens where id = '00000000-0000-0000-0011-000000000002'),
@@ -216,14 +232,49 @@ select is((select string_agg(token, ',') from public.push_tokens), 'tok-ad', 'ad
 select is((select count(*) from public.push_tokens where user_id <> '00000000-0000-0000-0001-0000000000ad'), 0::bigint, 'admin: i token altrui non sono leggibili (count 0)');
 select is(test_h.nrows($q$update public.push_tokens set marketing_consent = true where id = '00000000-0000-0000-0011-000000000001'$q$), 0::bigint, 'admin: UPDATE del token altrui tocca 0 righe');
 select is(test_h.nrows($q$delete from public.push_tokens where id = '00000000-0000-0000-0011-000000000001'$q$), 0::bigint, 'admin: DELETE del token altrui tocca 0 righe');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-admin-forged', 'ios')$$, '42501',
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-admin-forged', 'ios', 'customer')$$, '42501',
   'new row violates row-level security policy for table "push_tokens"', 'admin: INSERT per un altro utente -> violazione RLS');
+
+-- tipo di app: chi può registrare quale token (can_register_push_app nel with check)
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select is(public.can_register_push_app(a), e, 'cliente: can_register_push_app(' || coalesce(a, 'null') || ') = ' || e::text)
+  from (values ('customer', true), ('staff', false), ('rider', false), ('pos', false), (null, false)) v(a, e);
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c1-staff', 'android', 'staff')$$, '42501',
+  'new row violates row-level security policy for table "push_tokens"', 'cliente: token app=staff -> violazione RLS (riceverebbe i nuovi ordini)');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c1-rider', 'android', 'rider')$$, '42501',
+  'new row violates row-level security policy for table "push_tokens"', 'cliente: token app=rider -> violazione RLS');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-c1-up', 'ios', 'staff') on conflict (token) do nothing$$, '42501',
+  'new row violates row-level security policy for table "push_tokens"', 'cliente: token app=staff anche con on conflict do nothing -> violazione RLS');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select is(public.can_register_push_app(a), e, 'staff: can_register_push_app(' || a || ') = ' || e::text)
+  from (values ('customer', true), ('staff', true), ('rider', false)) v(a, e);
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000e1', 'tok-e1-staff', 'android', 'staff')$$, 'staff: registra un token app=staff');
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000e1', 'tok-e1-cust', 'android', 'customer')$$, 'staff: registra anche un token app=customer (usa l''app cliente)');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000e1', 'tok-e1-rider', 'android', 'rider')$$, '42501',
+  'new row violates row-level security policy for table "push_tokens"', 'staff: token app=rider -> violazione RLS');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select is(public.can_register_push_app(a), e, 'admin: can_register_push_app(' || a || ') = ' || e::text)
+  from (values ('customer', true), ('staff', true), ('rider', false)) v(a, e);
+select lives_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000ad', 'tok-ad-staff', 'android', 'staff')$$, 'admin: registra un token app=staff');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000ad', 'tok-ad-rider', 'android', 'rider')$$, '42501',
+  'new row violates row-level security policy for table "push_tokens"', 'admin: token app=rider -> violazione RLS');
+-- app immutabile: per l'admin 'customer' e 'staff' sono entrambi ammessi dal with check, quindi solo il grant di colonna può negare
+select throws_ok($$update public.push_tokens set app = 'customer' where id = '00000000-0000-0000-0011-000000000004'$$, '42501', 'permission denied for table push_tokens', 'admin: UPDATE di app verso un altro tipo ammesso -> 42501 dal grant di colonna');
+select throws_ok($$update public.push_tokens set app = 'staff' where id = '00000000-0000-0000-0011-000000000004'$$, '42501', 'permission denied for table push_tokens', 'admin: UPDATE di app allo stesso valore -> 42501 dal grant di colonna');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select throws_ok($$update public.push_tokens set app = 'staff' where id = '00000000-0000-0000-0011-000000000001'$$, '42501', 'permission denied for table push_tokens', 'cliente: UPDATE di app verso staff -> 42501');
+reset role;
+select is((select app from public.push_tokens where id = '00000000-0000-0000-0011-000000000004'), 'staff', 'il token dell''admin conserva app=staff');
+select is((select string_agg(token || ':' || app, ',' order by token) from public.push_tokens where token like 'tok-%-%' and token not like 'tok-c1-new'),
+  'tok-ad-staff:staff,tok-e1-cust:customer,tok-e1-staff:staff', 'solo i token ammessi sono stati registrati (con il loro app)');
+set local role authenticated;
 
 -- anon
 set local role anon;
 set local request.jwt.claim.sub = '';
+select throws_ok($$select public.can_register_push_app('customer')$$, '42501', 'permission denied for function can_register_push_app', 'anon: EXECUTE su can_register_push_app -> 42501');
 select throws_ok($$select count(*) from public.push_tokens$$, '42501', 'permission denied for table push_tokens', 'anon: SELECT su push_tokens -> 42501');
-select throws_ok($$insert into public.push_tokens (user_id, token, platform) values ('00000000-0000-0000-0001-0000000000c1', 'tok-anon', 'ios')$$, '42501', 'permission denied for table push_tokens', 'anon: INSERT su push_tokens -> 42501');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000c1', 'tok-anon', 'ios', 'customer')$$, '42501', 'permission denied for table push_tokens', 'anon: INSERT su push_tokens -> 42501');
 reset role;
 select is(test_h.n_tok('token in (''tok-forged'', ''tok-admin-forged'', ''tok-anon'', ''tok-bad'')'), 0::bigint, 'nessun token non autorizzato inserito');
 

@@ -45,15 +45,29 @@ create table public.order_items (
 );
 create index order_items_product_id_idx on public.order_items(product_id);
 
+-- Coda delle notifiche push (decisions §9, §9.1). Ogni riga è un messaggio per un utente e per
+-- un'app (i token push_tokens.app corrispondenti). Il mittente (Edge Function send-push, con
+-- service_role) prende i messaggi con claim_outbox_batch e li chiude con finish_outbox (0007):
+--   da inviare = sent_at e failed_at nulli, next_attempt_at <= now(), non bloccato (locked_until);
+--   attempts = tentativi presi in carico; last_error = ultimo errore (troncato a 500 caratteri);
+--   failed_at = abbandonato dopo 5 tentativi.
 create table public.notifications_outbox (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references auth.users(id) on delete cascade,
+  app text not null default 'customer' check (app in ('customer', 'staff', 'rider')),
   kind text not null,
   payload jsonb not null default '{}',
   created_at timestamptz not null default now(),
-  sent_at timestamptz
+  sent_at timestamptz,
+  attempts int not null default 0 check (attempts >= 0),
+  last_error text check (char_length(last_error) <= 500),
+  next_attempt_at timestamptz not null default now(),
+  locked_until timestamptz,
+  failed_at timestamptz
 );
 create index notifications_outbox_user_id_idx on public.notifications_outbox(user_id);
+create index notifications_outbox_pending_idx on public.notifications_outbox(next_attempt_at, created_at)
+  where sent_at is null and failed_at is null;
 
 -- RLS: i client leggono soltanto (cliente i propri, staff la propria sede, admin tutto).
 -- Nessuna scrittura diretta: gli ordini nascono solo da place_order.
