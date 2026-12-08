@@ -12,8 +12,8 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 6 Fedeltà | completato e revisionato (05_loyalty 163 asserzioni; ritocchi in decisions §8 da fare nel Task 7) |
 | 7 Novità e token push (+ ritocchi Task 6) | completato e revisionato (06_news_push 123 asserzioni, 05_loyalty 177) |
 | 8a Notifiche push: parte SQL (decisions §9.1) | completato e revisionato (2 round di correzioni; 1290 asserzioni totali) |
-| 8b Notifiche push: Edge Function `send-push` (FCM) | in corso |
-| 9 Pannello: login e ruoli | da fare |
+| 8b Notifiche push: Edge Function `send-push` (FCM) | completato e revisionato (136 test Deno) |
+| 9 Pannello: login, ruoli, registrazione token push | in corso |
 | 10 Pannello: ordini | da fare |
 | 11 Pannello: menu (+ save_product, set_product_availability) | da fare |
 | 12 Pannello: fedeltà e novità | da fare |
