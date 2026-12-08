@@ -158,8 +158,11 @@ Requisiti espressi dal committente (parole sue, riassunte):
 - **Gestione backend:** pannello per accettare gli ordini, **assegnare il rider** all'ordine, inviare le promozioni.
 - **App per il fattorino (rider):** riceve l'assegnazione, **accetta l'ordine**, aggiorna lo stato della consegna e **condivide la posizione** con il negozio (rider/pannello) e con il cliente.
 
+Decisioni prese dal committente:
+- **App rider SEPARATA** dall'app cliente (stesso progetto Flutter, due applicazioni negli store): i clienti non vedono mai la parte da fattorino e la richiesta di posizione "sempre attiva" compare solo nell'app dei rider.
+
 Questioni aperte da decidere prima di progettare (non ancora risolte):
-1. App rider separata dall'app cliente (stesso codice Flutter, due app negli store) oppure modalità riservata dentro l'app cliente.
+1. ~~App rider separata o dentro l'app cliente~~ → decisa: separata.
 2. Chi assegna: lo staff dal pannello (ipotesi di partenza), il rider da un elenco, o assegnazione automatica.
 3. Posizione in tempo reale: solo durante la consegna; il cliente vede una mappa o solo "il rider è in arrivo"; fornitore delle mappe (costi) e informativa privacy/consenso del rider.
 4. Promozioni: chi le invia e come (testo libero dal pannello, segmentazione per sede, limiti di frequenza), consenso già modellato in `push_tokens.marketing_consent`.
