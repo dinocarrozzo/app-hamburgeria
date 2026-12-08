@@ -106,3 +106,8 @@ Rinvii degli avvisi non raggruppati; ordinamento dei rinvii non garantito; debou
 - Modificare direttamente `0003_orders.sql` e `03_place_order.sql` è lecito (nulla è ancora in produzione); lasciare traccia nel registro.
 - Le policy che servono sia ad anon sia all'admin vanno separate (policy pubblica `active` per anon/authenticated + policy admin solo per authenticated), perché `is_admin()` non è eseguibile da anon (es. `rewards`).
 - La cancellazione di una sede con staff assegnato fallisce (CHECK `staff` richiede `location_id`): comportamento voluto, da coprire con un test.
+
+## 8. Ritocchi dopo la revisione del Task 6 (ricostruzione)
+
+- Da fare nel Task 7 (sulla `0005`/`05_loyalty.sql`, nulla è in produzione): (1) test per_euro con aggiunta e quantità ≥ 2 (atteso `(8+1,5)×2 = 19` punti); (2) asserire che il DELETE diretto sul registro da admin è negato; (3) annullare un ordine senza premio non crea righe `reward_refund`; (4) `rewards.name` con `check (char_length(btrim(name)) between 1 and 100)`; (5) commento obsoleto da correggere; (6) il test `05` deve disattivare le regole attive esistenti prima di inserirne una, così non dipende dall'assenza del seed (il seed non è nel percorso pgTAP).
+- README, limiti noti: i punti usano la categoria **attuale** del prodotto; `loyalty_balance` restituisce `int`; cancellando un utente si perde il suo storico punti (ledger `on delete cascade`, la cancellazione account con anonimizzazione è della Fase 2); un `p_reward_id` malformato fallisce nel client prima della funzione (22P02).
