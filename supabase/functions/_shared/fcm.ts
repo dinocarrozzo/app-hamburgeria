@@ -197,8 +197,9 @@ export function createFcmClient(opts: FcmClientOptions): FcmClient {
     const detail = `HTTP ${s}${info.status ? ' ' + info.status : ''}${info.codes.length ? ' ' + info.codes.join(',') : ''}`;
     const has = (c: string) => info.status === c || info.codes.includes(c);
     if (has('UNREGISTERED')) return { kind: 'invalid_token', detail };
-    // Token di un altro progetto Firebase: specifico del token, da controllare prima del ramo 403/auth.
-    if (has('SENDER_ID_MISMATCH')) return { kind: 'invalid_token', detail };
+    // Token di un altro progetto Firebase: NON si cancella (decisions §13). Un progetto/chiave sbagliati
+    // darebbero questo errore per TUTTI i token e svuoterebbero la tabella. Va controllato prima del ramo 403/auth.
+    if (has('SENDER_ID_MISMATCH')) return { kind: 'fail', detail };
     // Un 404 senza corpo FCM riconoscibile (proxy, HTML, vuoto) non prova che il token sia morto.
     if (s === 404) return info.status === 'NOT_FOUND' ? { kind: 'invalid_token', detail } : { kind: 'retry', detail };
     if (s === 401 || s === 403 || has('UNAUTHENTICATED') || has('PERMISSION_DENIED')) return { kind: 'auth', detail };

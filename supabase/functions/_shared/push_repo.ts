@@ -9,6 +9,8 @@ export interface OutboxRow {
   payload: Record<string, unknown>;
   /** Già incrementato dal claim: è il gettone da restituire a finish(). */
   attempts: number;
+  /** Istante di accodamento (ISO), come restituito dal claim. */
+  created_at?: string;
 }
 
 export interface PushRepo {
@@ -16,6 +18,8 @@ export interface PushRepo {
   finish(id: string, attempts: number, ok: boolean, error: string | null, retryInSeconds: number): Promise<boolean>;
   tokensFor(userId: string, app: string): Promise<string[]>;
   deleteTokens(tokens: string[]): Promise<void>;
+  /** Stato dell'ordine, o null se l'ordine non esiste. Lancia se la lettura fallisce. */
+  orderStatus(orderId: string): Promise<string | null>;
 }
 
 /** Il client si crea alla prima chiamata: variabili mancanti -> errore esplicito (mai il valore). */
@@ -54,6 +58,11 @@ export function createSupabasePushRepo(env: (k: string) => string | undefined): 
       const { data, error } = await db().from('push_tokens').select('token').eq('user_id', userId).eq('app', app);
       if (error) throw new Error(`push_tokens: ${error.code ?? 'errore'}`);
       return ((data ?? []) as Array<{ token: string }>).map((r) => r.token);
+    },
+    async orderStatus(orderId) {
+      const { data, error } = await db().from('orders').select('status').eq('id', orderId).maybeSingle();
+      if (error) throw new Error(`orders: ${error.code ?? 'errore'}`);
+      return data ? String((data as { status: unknown }).status) : null;
     },
     async deleteTokens(tokens) {
       if (tokens.length === 0) return;

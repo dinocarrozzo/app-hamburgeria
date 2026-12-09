@@ -31,45 +31,61 @@ export function backoffSeconds(attempts: number): number {
   return Math.min(MAX_RETRY_S, 30 * 2 ** Math.max(0, attempts - 1));
 }
 
+// 'ok' con onlyInvalid: tutti i token erano non validi (niente da consegnare): la chiusura aspetta la fine
+// del lotto, perché se l'interruttore scatta la riga va ritentata invece di chiudersi ok.
 type RowResult =
-  | { kind: 'ok'; invalid: number; deleteFailed?: boolean }
-  | { kind: 'retry'; invalid: number; error: string; retryIn: number; deleteFailed?: boolean }
-  | { kind: 'fail'; invalid: number; error: string; deleteFailed?: boolean };
+  | { kind: 'ok'; invalidTokens: string[]; attempted: number; onlyInvalid?: boolean }
+  | { kind: 'skipped' }
+  | { kind: 'retry'; invalidTokens: string[]; attempted: number; error: string; retryIn: number }
+  | { kind: 'fail'; invalidTokens: string[]; attempted: number; error: string };
 
 const cap = (s: string) => s.slice(0, 200);
+
+/** Avvisi per lo staff: perdono senso se l'ordine non è più 'nuovo' o se sono vecchi. */
+const STAFF_ALERT_KINDS = new Set(['new_order', 'order_unseen']);
+const STALE_AFTER_MS = 10 * 60_000;
+/** Interruttore: almeno 4 token tentati nel lotto e più della metà non validi -> non si cancella nulla. */
+const BREAKER_MIN_ATTEMPTS = 4;
+const BREAKER_RATIO = 0.5;
+const BREAKER_RETRY_S = 300;
 
 export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
   const budgetMs = deps.budgetMs ?? 20_000;
   const batchSize = deps.batchSize ?? 25;
 
   async function deliver(row: OutboxRow, fcm: FcmClient): Promise<RowResult> {
-    if (!row.user_id) return { kind: 'ok', invalid: 0 };
+    const nothing: RowResult = { kind: 'ok', invalidTokens: [], attempted: 0 };
+    if (!row.user_id) return nothing;
+
+    if (STAFF_ALERT_KINDS.has(row.kind)) {
+      const created = row.created_at ? Date.parse(row.created_at) : NaN;
+      if (Number.isFinite(created) && deps.now() - created > STALE_AFTER_MS) return { kind: 'skipped' };
+      const orderId = row.payload?.order_id;
+      if (typeof orderId === 'string') {
+        // Se la lettura fallisce l'eccezione porta al ritento: un ordine forse nuovo non si scarta.
+        const status = await deps.repo.orderStatus(orderId);
+        if (status !== 'nuovo') return { kind: 'skipped' };
+      }
+    }
+
     const tokens = [...new Set(await deps.repo.tokensFor(row.user_id, row.app))];
-    if (tokens.length === 0) return { kind: 'ok', invalid: 0 };
+    if (tokens.length === 0) return nothing;
 
     const jobs: Array<{ token: string; message: FcmMessage }> = [];
     for (const token of tokens) {
       const message = buildMessage(row, token);
-      if (!message) return { kind: 'ok', invalid: 0 }; // niente da inviare per questo tipo/stato
+      if (!message) return nothing; // niente da inviare per questo tipo/stato
       jobs.push({ token, message });
     }
     const outcomes: Array<{ token: string; out: SendOutcome }> = await Promise.all(
       jobs.map(async (j) => ({ token: j.token, out: await fcm.send(j.message) })),
     );
 
+    // La cancellazione dei token non si fa qui: la decide il lotto (interruttore) dopo l'elaborazione.
     const invalidTokens = outcomes.filter((o) => o.out.kind === 'invalid_token').map((o) => o.token);
-    // La cancellazione non decide l'esito della riga: se fallisce, i token non validi verranno ritrovati al prossimo invio.
-    let deleteFailed = false;
-    if (invalidTokens.length > 0) {
-      try {
-        await deps.repo.deleteTokens(invalidTokens);
-      } catch {
-        deleteFailed = true;
-      }
-    }
-    const invalid = invalidTokens.length;
+    const attempted = outcomes.length;
 
-    if (outcomes.some((o) => o.out.kind === 'ok')) return { kind: 'ok', invalid, deleteFailed };
+    if (outcomes.some((o) => o.out.kind === 'ok')) return { kind: 'ok', invalidTokens, attempted };
     const transient = outcomes.filter((o) => o.out.kind === 'retry' || o.out.kind === 'auth');
     if (transient.length > 0) {
       let retryIn = backoffSeconds(row.attempts);
@@ -77,14 +93,14 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         if (o.out.kind === 'retry' && o.out.afterSeconds !== undefined) retryIn = Math.max(retryIn, Math.ceil(o.out.afterSeconds));
       }
       const details = [...new Set(transient.map((o) => (o.out as { detail?: string }).detail ?? o.out.kind))].join('; ');
-      return { kind: 'retry', invalid, deleteFailed, retryIn: Math.min(MAX_DB_RETRY_S, retryIn), error: cap(`transient: ${details}`) };
+      return { kind: 'retry', invalidTokens, attempted, retryIn: Math.min(MAX_DB_RETRY_S, retryIn), error: cap(`transient: ${details}`) };
     }
     const fails = outcomes.filter((o) => o.out.kind === 'fail');
     if (fails.length > 0) {
       const details = [...new Set(fails.map((o) => (o.out as { detail?: string }).detail ?? 'fail'))].join('; ');
-      return { kind: 'fail', invalid, deleteFailed, error: cap(`permanent: ${details}`) };
+      return { kind: 'fail', invalidTokens, attempted, error: cap(`permanent: ${details}`) };
     }
-    return { kind: 'ok', invalid, deleteFailed }; // solo token non validi: nulla da consegnare
+    return { kind: 'ok', invalidTokens, attempted, onlyInvalid: true }; // solo token non validi: nulla da consegnare
   }
 
   return async (req) => {
@@ -99,10 +115,39 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     }
 
     const counts = { claimed: 0, sent: 0, retried: 0, failed: 0, leaseLost: 0, invalidTokens: 0 };
+    let skipped = 0;
     let deleteFailures = 0;
+    let circuitOpen = false;
+    let tokensAttempted = 0;
     let outOfBudget = false;
     const start = deps.now();
     let first = true;
+
+    // Chiude una riga: lo stesso finish una sola volta in più se il primo lancia; mai convertito in ritento.
+    async function finishRow(row: OutboxRow, result: RowResult): Promise<void> {
+      const finishOnce = () =>
+        result.kind === 'ok' || result.kind === 'skipped'
+          ? deps.repo.finish(row.id, row.attempts, true, null, 0)
+          : result.kind === 'retry'
+          ? deps.repo.finish(row.id, row.attempts, false, result.error, result.retryIn)
+          : deps.repo.finish(row.id, row.attempts, false, result.error, FAIL_RETRY_S);
+      let closed: boolean;
+      try {
+        closed = await finishOnce();
+      } catch {
+        try {
+          closed = await finishOnce();
+        } catch {
+          return; // la presa scade e la riga viene ripresa
+        }
+      }
+      if (!closed) counts.leaseLost++;
+      else if (result.kind === 'skipped') skipped++;
+      else if (result.kind === 'ok') counts.sent++;
+      else if (result.kind === 'retry') counts.retried++;
+      else counts.failed++;
+    }
+
     while (!outOfBudget && deps.now() - start < budgetMs) {
       let rows: OutboxRow[];
       try {
@@ -115,6 +160,11 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       if (rows.length === 0) break;
       counts.claimed += rows.length;
 
+      const batchInvalid: string[] = [];
+      let batchAttempted = 0;
+      const deferred: OutboxRow[] = [];
+      const deferredResults = new Map<string, RowResult>();
+
       for (const row of rows) {
         if (deps.now() - start >= budgetMs) {
           outOfBudget = true; // le righe restanti non si chiudono: la presa scade e vengono riprese
@@ -125,35 +175,48 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
           result = await deliver(row, fcm);
         } catch (e) {
           result = {
-            kind: 'retry', invalid: 0, retryIn: backoffSeconds(row.attempts),
+            kind: 'retry', invalidTokens: [], attempted: 0, retryIn: backoffSeconds(row.attempts),
             error: cap(`transient: exception ${e instanceof Error ? e.name : 'unknown'}`),
           };
         }
-        counts.invalidTokens += result.invalid;
-        if (result.deleteFailed) deleteFailures++;
-        const finishOnce = () =>
-          result.kind === 'ok'
-            ? deps.repo.finish(row.id, row.attempts, true, null, 0)
-            : result.kind === 'retry'
-            ? deps.repo.finish(row.id, row.attempts, false, result.error, result.retryIn)
-            : deps.repo.finish(row.id, row.attempts, false, result.error, FAIL_RETRY_S);
-        let closed: boolean;
-        try {
-          closed = await finishOnce();
-        } catch {
-          try {
-            closed = await finishOnce(); // stesso finish, una sola volta; mai convertito in ritento
-          } catch {
-            continue; // la presa scade e la riga viene ripresa
-          }
+        if (result.kind !== 'skipped') {
+          batchInvalid.push(...result.invalidTokens);
+          batchAttempted += result.attempted;
         }
-        if (!closed) counts.leaseLost++;
-        else if (result.kind === 'ok') counts.sent++;
-        else if (result.kind === 'retry') counts.retried++;
-        else counts.failed++;
+        if (result.kind === 'ok' && result.onlyInvalid) {
+          deferred.push(row);
+          deferredResults.set(row.id, result);
+          continue;
+        }
+        await finishRow(row, result);
+      }
+
+      // Interruttore: un token non valido è normale, la maggioranza dei token non validi in un lotto no
+      // (progetto/credenziali sbagliati): in quel caso non si cancella nulla e si ritenta.
+      const tripped = batchAttempted >= BREAKER_MIN_ATTEMPTS && batchInvalid.length / batchAttempted > BREAKER_RATIO;
+      counts.invalidTokens += batchInvalid.length;
+      tokensAttempted += batchAttempted;
+      if (tripped) {
+        circuitOpen = true;
+      } else if (batchInvalid.length > 0) {
+        // La cancellazione non decide l'esito delle righe: se fallisce, i token si ritrovano al prossimo invio.
+        try {
+          await deps.repo.deleteTokens([...new Set(batchInvalid)]);
+        } catch {
+          deleteFailures++;
+        }
+      }
+      for (const row of deferred) {
+        const r = deferredResults.get(row.id)!;
+        await finishRow(row, tripped ? { kind: 'retry', invalidTokens: [], attempted: 0, error: 'circuit open', retryIn: BREAKER_RETRY_S } : r);
       }
     }
-    return json(200, deleteFailures > 0 ? { ...counts, tokenDeleteFailures: deleteFailures } : counts);
+    const extra = {
+      ...(skipped > 0 ? { skipped } : {}),
+      ...(deleteFailures > 0 ? { tokenDeleteFailures: deleteFailures } : {}),
+      ...(circuitOpen ? { circuitOpen: true, tokensAttempted } : {}),
+    };
+    return json(200, { ...counts, ...extra });
   };
 }
 
