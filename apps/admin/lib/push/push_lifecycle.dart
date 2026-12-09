@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/role_provider.dart';
+import 'notification_permission.dart';
 import 'push_registrar.dart';
 
 /// Tiene la registrazione push allineata alla sessione. Quando l'utente diventa
@@ -26,6 +27,7 @@ class _PushLifecycleState extends ConsumerState<PushLifecycle> {
   Future<void> _chain = Future<void>.value();
   bool _seenUser = false;
   String? _lastUserId;
+  String? _permissionAskedFor;
 
   void _enqueue(Future<void> Function() job) {
     _chain = _chain.then((_) => job()).catchError((Object e) {
@@ -51,6 +53,12 @@ class _PushLifecycleState extends ConsumerState<PushLifecycle> {
       if (profile.role == AppRole.staff && profile.locationId == null) return;
       final registrar = ref.read(pushRegistrarProvider);
       _enqueue(() => registrar.start(profile));
+      // Permesso di notifica: solo dopo l'accesso di staff/admin, fuori dalla coda (il dialogo
+      // di sistema aspetta l'utente e non deve ritardare un'eventuale uscita).
+      if (_permissionAskedFor != profile.id) {
+        _permissionAskedFor = profile.id;
+        unawaited(ref.read(notificationPermissionProvider.notifier).requestAfterLogin());
+      }
     }, fireImmediately: true);
   }
 

@@ -64,6 +64,36 @@ void main() {
     expect(env.backend.rows, {'tok-1': 'u-staff'});
   });
 
+  group('permesso di notifica (Android 13+)', () {
+    testWidgets('chiesto DOPO l\'accesso dello staff, una volta', (tester) async {
+      final env = Env('u-staff');
+      await env.pump(tester);
+      expect(env.source.permissionRequests, 1);
+    });
+
+    testWidgets('mai prima dell\'accesso (avvio a freddo senza sessione)', (tester) async {
+      final env = Env(null);
+      await env.pump(tester);
+      expect(env.source.permissionRequests, 0);
+      env.repo.emitRaw('u-admin');
+      await env.settle(tester);
+      expect(env.source.permissionRequests, 1);
+    });
+
+    testWidgets('cliente: mai chiesto', (tester) async {
+      final env = Env('u-cust');
+      await env.pump(tester);
+      expect(env.source.permissionRequests, 0);
+    });
+
+    testWidgets('negato: banner nella shell', (tester) async {
+      final env = Env('u-staff');
+      env.source.permission = PushPermission.denied;
+      await env.pump(tester);
+      expect(find.textContaining('Le notifiche sono disattivate'), findsOneWidget);
+    });
+  });
+
   testWidgets('customer: nessuna registrazione', (tester) async {
     final env = Env('u-cust');
     await env.pump(tester);

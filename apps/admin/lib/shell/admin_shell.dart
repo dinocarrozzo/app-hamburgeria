@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/role_provider.dart';
 import '../auth/sign_out.dart';
+import '../push/notification_permission.dart';
 import '../push/notification_router.dart';
 
 enum AdminSection {
@@ -121,6 +122,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
               ),
             ),
             const Divider(height: 1),
+            const NotificationsDisabledBanner(),
             Expanded(
               child: Row(
                 children: [

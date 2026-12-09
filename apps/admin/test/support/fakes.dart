@@ -144,6 +144,22 @@ class FakePushTokenSource implements PushTokenSource {
 
   @override
   Stream<String> onTokenRefresh() => refresh.stream;
+
+  PushPermission permission = PushPermission.granted;
+  int permissionRequests = 0;
+  int permissionReads = 0;
+
+  @override
+  Future<PushPermission> requestPermission() async {
+    permissionRequests++;
+    return permission;
+  }
+
+  @override
+  Future<PushPermission> permissionStatus() async {
+    permissionReads++;
+    return permission;
+  }
 }
 
 const staffProfile = Profile(id: 'u-staff', role: AppRole.staff, locationId: 'loc-1');

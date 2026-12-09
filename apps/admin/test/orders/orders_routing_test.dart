@@ -94,6 +94,17 @@ void main() {
     expect(find.text('Accetta ordine'), findsOneWidget);
   });
 
+  testWidgets('tap ad app chiusa (prima che la pagina esista): aperto dopo l\'accesso',
+      (tester) async {
+    final h = PageHarness();
+    h.router.openOrder('n'); // nessuno ascolta ancora: resta in attesa nel router
+    await h.pump(tester, profile: staffProfile);
+    await h.emit(tester, [buildOrder(id: 'n')]);
+    await tester.pumpAndSettle();
+    expect(find.text('Accetta ordine'), findsOneWidget);
+    expect(highlighted(tester, 'n'), isTrue);
+  });
+
   testWidgets('id sconosciuto: "Ordine non trovato" dopo un\'attesa limitata, poi nulla',
       (tester) async {
     final h = PageHarness();

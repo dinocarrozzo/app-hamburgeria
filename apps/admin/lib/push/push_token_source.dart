@@ -1,13 +1,33 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Origine del token push del dispositivo. L'implementazione FCM arriva nel Task 14.
+/// Stato del permesso di mostrare notifiche (Android 13+: POST_NOTIFICATIONS).
+enum PushPermission {
+  granted,
+  denied,
+
+  /// Non ancora deciso o non leggibile.
+  unknown,
+
+  /// Nessun push su questa piattaforma (web, test, Firebase non configurato).
+  notApplicable,
+}
+
+/// Origine del token push del dispositivo: FCM su Android ([FcmPushTokenSource]),
+/// "nessuna" altrove.
 abstract class PushTokenSource {
   String get platform;
   Future<String?> currentToken();
   Stream<String> onTokenRefresh();
+
+  /// Chiede il permesso di notifica (può mostrare il dialogo di sistema). Da chiamare
+  /// dopo l'accesso dello staff, mai all'avvio a freddo. Non lancia mai.
+  Future<PushPermission> requestPermission();
+
+  /// Legge il permesso senza chiedere nulla all'utente. Non lancia mai.
+  Future<PushPermission> permissionStatus();
 }
 
-/// Nessun push (web e test).
+/// Nessun push (web, test, Firebase non configurato).
 class NoPushTokenSource implements PushTokenSource {
   const NoPushTokenSource();
 
@@ -19,6 +39,12 @@ class NoPushTokenSource implements PushTokenSource {
 
   @override
   Stream<String> onTokenRefresh() => const Stream<String>.empty();
+
+  @override
+  Future<PushPermission> requestPermission() async => PushPermission.notApplicable;
+
+  @override
+  Future<PushPermission> permissionStatus() async => PushPermission.notApplicable;
 }
 
 final pushTokenSourceProvider = Provider<PushTokenSource>((ref) => const NoPushTokenSource());

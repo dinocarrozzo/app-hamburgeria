@@ -1,4 +1,7 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -6,6 +9,7 @@ import 'auth/auth_gate.dart';
 import 'auth/role_provider.dart';
 import 'config_error_page.dart';
 import 'core/supabase_client.dart';
+import 'device/device_controls.dart';
 import 'loyalty/loyalty_page.dart';
 import 'loyalty/loyalty_repository.dart';
 import 'menu/menu_page.dart';
@@ -14,7 +18,12 @@ import 'news/news_page.dart';
 import 'news/news_repository.dart';
 import 'orders/orders_page.dart';
 import 'orders/orders_repository.dart';
+import 'push/firebase_messaging_facade.dart';
+import 'push/messaging_facade.dart';
+import 'push/push_open.dart';
 import 'push/push_registrar.dart';
+import 'push/push_setup.dart';
+import 'push/push_token_source.dart';
 import 'shell/admin_shell.dart';
 
 const appTitle = 'Hamburgeria — Pannello';
@@ -43,6 +52,27 @@ class ConfigErrorApp extends StatelessWidget {
       );
 }
 
+/// Push e funzioni del tablet: FCM solo su Android con Firebase configurato, altrimenti
+/// "nessun push" (web, test, build senza google-services.json).
+List<Override> platformOverrides(PushSetup push, {required bool isAndroid}) => [
+      pushTokenSourceProvider.overrideWithValue(push.source),
+      messagingFacadeProvider.overrideWithValue(push.messaging),
+      if (isAndroid) deviceControlsProvider.overrideWithValue(MethodChannelDeviceControls()),
+    ];
+
+class AdminApp extends StatelessWidget {
+  const AdminApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: appTitle,
+        theme: buildAppTheme(),
+        // PushOpenBinding sopra l'AuthGate: un tap su una notifica ad app chiusa è raccolto
+        // subito e consegnato alla pagina Ordini dopo l'accesso.
+        home: PushOpenBinding(child: AuthGate(pages: adminPages)),
+      );
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!isSupabaseConfigured) {
@@ -51,6 +81,12 @@ Future<void> main() async {
   }
   await initializeSupabase();
   final client = Supabase.instance.client;
+  final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  final push = await initPushSetup(
+    isAndroid: isAndroid,
+    initializeFirebase: () => Firebase.initializeApp(),
+    createMessaging: FirebaseMessagingFacade.new,
+  );
   runApp(ProviderScope(
     overrides: [
       authRepositoryProvider.overrideWithValue(SupabaseAuthRepository(client)),
@@ -59,12 +95,9 @@ Future<void> main() async {
       menuRepositoryProvider.overrideWithValue(SupabaseMenuRepository(client)),
       loyaltyRepositoryProvider.overrideWithValue(SupabaseLoyaltyRepository(client)),
       newsRepositoryProvider.overrideWithValue(SupabaseNewsRepository(client)),
+      ...platformOverrides(push, isAndroid: isAndroid),
       // alertPlayerProvider: predefinito AudioplayersAlertPlayer (assets/alert.wav).
     ],
-    child: MaterialApp(
-      title: appTitle,
-      theme: buildAppTheme(),
-      home: AuthGate(pages: adminPages),
-    ),
+    child: const AdminApp(),
   ));
 }

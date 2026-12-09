@@ -49,20 +49,38 @@ class SupabasePushBackend implements PushBackend {
 /// token di chi perde il ruolo staff. Lo stato locale viene comunque azzerato.
 /// Anche `start` è limitato dal timeout, così un collegamento bloccato non
 /// ferma la coda del ciclo di vita.
+///
+/// **Ritenti:** se la lettura del token o `register_push_token` falliscono (tablet
+/// appena acceso senza rete, Supabase irraggiungibile) si ritenta dopo [retryDelays]
+/// (30 s, 2 min, 10 min, 10 min: [maxAttempts] tentativi in tutto) finché resta attivo
+/// lo stesso profilo. `unregister`, il cambio utente e `dispose` annullano il ritento;
+/// un rinnovo del token riparte da capo; un successo azzera lo stato.
 class PushRegistrar {
   PushRegistrar({
     required this.backend,
     required this.source,
     void Function(String message)? log,
     this.timeout = const Duration(seconds: 5),
-  }) : _log = log ?? ((m) => debugPrint(m));
+    Timer Function(Duration delay, void Function() callback)? timer,
+  })  : _log = log ?? ((m) => debugPrint(m)),
+        _timer = timer ?? Timer.new;
 
   static const app = 'staff';
+
+  /// Attese prima del 2°, 3°, 4° e 5° tentativo.
+  static const retryDelays = [
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+    Duration(minutes: 10),
+  ];
+  static const maxAttempts = 5;
 
   final PushBackend backend;
   final PushTokenSource source;
   final Duration timeout;
   final void Function(String message) _log;
+  final Timer Function(Duration delay, void Function() callback) _timer;
 
   String? _startedFor;
   String? _lastToken;
@@ -72,6 +90,10 @@ class PushRegistrar {
   String? _inFlightToken;
   StreamSubscription<String>? _refreshSub;
   int _generation = 0;
+  // Ritento: ogni nuovo lavoro (avvio, rinnovo) incrementa [_retrySeq], così un
+  // tentativo vecchio ancora in volo non ripianifica nulla.
+  Timer? _retryTimer;
+  int _retrySeq = 0;
 
   Future<void> start(Profile profile) async {
     if (profile.role == AppRole.customer) return;
@@ -79,16 +101,58 @@ class PushRegistrar {
     _startedFor = profile.id;
     final generation = ++_generation;
     _cancelRefresh();
+    _cancelRetry();
     try {
       _refreshSub = source.onTokenRefresh().listen(
-        (token) => _register(token, generation),
+        (token) => unawaited(_withRetry(generation, () => _register(token, generation))),
         onError: (Object e) => _log('Token push: errore sul rinnovo (${e.runtimeType})'),
       );
-      final token = await source.currentToken().timeout(timeout);
-      if (token != null && token.isNotEmpty) await _register(token, generation);
+    } catch (e) {
+      _log('Token push: rinnovo non disponibile (${e.runtimeType})');
+    }
+    await _withRetry(generation, () => _readAndRegister(generation));
+  }
+
+  /// true = fatto (anche "nessun token": niente da ritentare); false = da ritentare.
+  Future<bool> _readAndRegister(int generation) async {
+    String? token;
+    try {
+      token = await source.currentToken().timeout(timeout);
     } catch (e) {
       _log('Token push: lettura non riuscita (${e.runtimeType})');
+      return false;
     }
+    if (token == null || token.isEmpty) return true;
+    return _register(token, generation);
+  }
+
+  Future<void> _withRetry(int generation, Future<bool> Function() job) {
+    if (generation != _generation) return Future.value();
+    _cancelRetry();
+    final seq = ++_retrySeq;
+    return _attempt(generation, seq, 1, job);
+  }
+
+  Future<void> _attempt(int generation, int seq, int attempt, Future<bool> Function() job) async {
+    final ok = await job();
+    if (ok || generation != _generation || seq != _retrySeq) return;
+    if (attempt >= maxAttempts) {
+      _log('Token push: registrazione abbandonata dopo $maxAttempts tentativi');
+      return;
+    }
+    final delay = retryDelays[attempt - 1];
+    _log('Token push: nuovo tentativo tra ${delay.inSeconds} s');
+    _retryTimer = _timer(delay, () {
+      _retryTimer = null;
+      if (generation != _generation || seq != _retrySeq) return;
+      unawaited(_attempt(generation, seq, attempt + 1, job));
+    });
+  }
+
+  void _cancelRetry() {
+    _retrySeq++;
+    _retryTimer?.cancel();
+    _retryTimer = null;
   }
 
   Future<bool> _register(String token, int generation) {
@@ -122,6 +186,7 @@ class PushRegistrar {
     _generation++;
     _startedFor = null;
     _cancelRefresh();
+    _cancelRetry();
     final lastToken = _lastToken;
     _lastToken = null;
     _inFlight = null;
@@ -156,6 +221,7 @@ class PushRegistrar {
   void dispose() {
     _generation++;
     _cancelRefresh();
+    _cancelRetry();
   }
 
   // Non si attende la cancellazione: non può fallire in modo utile e non deve

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/role_provider.dart';
+import '../device/device_controls.dart';
 import '../push/notification_router.dart';
 import 'accept_order_dialog.dart';
 import 'new_order_alert.dart';
@@ -26,8 +27,12 @@ class OrdersPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(currentProfileProvider).value;
-    if (profile == null) return const Center(child: CircularProgressIndicator());
-    return OrdersView(key: ValueKey(profile.id), profile: profile);
+    // Schermo del tablet sempre acceso finché la sezione Ordini è montata (dopo l'accesso).
+    return KeepScreenOn(
+      child: profile == null
+          ? const Center(child: CircularProgressIndicator())
+          : OrdersView(key: ValueKey(profile.id), profile: profile),
+    );
   }
 }
 
