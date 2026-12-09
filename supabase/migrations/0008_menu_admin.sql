@@ -14,7 +14,7 @@
 -- Errori: not_authenticated, forbidden, invalid_payload (forma/tipi, id duplicati, id altrui o
 -- inesistenti, limiti: 20 gruppi, 50 opzioni per gruppo, 100 ingredienti), invalid_price
 -- (negativo, più di 2 decimali, >= 1000000), invalid_group (min/max non interi, min < 0,
--- min > max), category_not_found. Tutto o niente: un errore non lascia modifiche.
+-- min > max, min > numero di opzioni del gruppo), category_not_found. Tutto o niente: un errore non lascia modifiche.
 
 -- uuid da una stringa jsonb canonica; assente/null -> null; altro -> invalid_payload.
 create function public.menu_uuid(p jsonb, p_what text) returns uuid
@@ -28,6 +28,13 @@ begin
   return (p #>> '{}')::uuid;
 end $$;
 
+-- ripulisce i bordi da spazi Unicode (btrim toglie solo U+0020): tab, a capo, NBSP, spazi larghi,
+-- separatori di riga/paragrafo, BOM.
+create function public.menu_trim(p text) returns text
+language sql immutable set search_path = '' as $$
+  select regexp_replace(p, '^[[:space:]\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+|[[:space:]\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+$', '', 'g')
+$$;
+
 -- testo obbligatorio: stringa, ripulita dagli spazi, 1..p_max caratteri; altrimenti invalid_payload.
 create function public.menu_name(p jsonb, p_max int, p_what text) returns text
 language plpgsql immutable set search_path = '' as $$
@@ -36,7 +43,7 @@ begin
   if p is null or jsonb_typeof(p) <> 'string' then
     raise exception using errcode = 'P0001', message = 'invalid_payload', hint = p_what || ': testo obbligatorio';
   end if;
-  v := btrim(p #>> '{}');
+  v := public.menu_trim(p #>> '{}');
   if v = '' or char_length(v) > p_max then
     raise exception using errcode = 'P0001', message = 'invalid_payload', hint = p_what || ': da 1 a ' || p_max || ' caratteri';
   end if;
@@ -52,7 +59,7 @@ begin
   if jsonb_typeof(p) <> 'string' then
     raise exception using errcode = 'P0001', message = 'invalid_payload', hint = p_what || ': deve essere testo';
   end if;
-  v := nullif(btrim(p #>> '{}'), '');
+  v := nullif(public.menu_trim(p #>> '{}'), '');
   if char_length(v) > p_max then
     raise exception using errcode = 'P0001', message = 'invalid_payload', hint = p_what || ': oltre ' || p_max || ' caratteri';
   end if;
@@ -117,6 +124,7 @@ begin
   return p;
 end $$;
 
+revoke all on function public.menu_trim(text) from public, anon, authenticated, service_role;
 revoke all on function public.menu_uuid(jsonb, text) from public, anon, authenticated, service_role;
 revoke all on function public.menu_name(jsonb, int, text) from public, anon, authenticated, service_role;
 revoke all on function public.menu_text(jsonb, int, text) from public, anon, authenticated, service_role;
@@ -188,7 +196,10 @@ begin
       raise exception using errcode = 'P0001', message = 'invalid_payload', hint = 'prodotto inesistente';
     end if;
   end if;
-  if not exists (select 1 from public.categories c where c.id = v_category) then
+  -- key share: una cancellazione concorrente della categoria attende questa transazione (altrimenti
+  -- l'insert/update del prodotto fallirebbe con un 23503 grezzo invece di category_not_found).
+  perform 1 from public.categories c where c.id = v_category for key share;
+  if not found then
     raise exception using errcode = 'P0001', message = 'category_not_found';
   end if;
 
@@ -210,6 +221,11 @@ begin
       raise exception using errcode = 'P0001', message = 'invalid_group', hint = 'min_select oltre max_select';
     end if;
     v_opts := public.menu_array(v_g -> 'options', 50, 'options');
+    -- min_select oltre il numero di opzioni (tutte, anche non disponibili) non è mai soddisfacibile;
+    -- max_select oltre il numero di opzioni resta ammesso (limite superiore innocuo).
+    if v_min > jsonb_array_length(v_opts) then
+      raise exception using errcode = 'P0001', message = 'invalid_group', hint = 'min_select oltre il numero di opzioni';
+    end if;
     v_norm_opts := '[]';
     for v_o in select value from jsonb_array_elements(v_opts) loop
       v_oid := public.menu_uuid(v_o -> 'id', 'options.id');
@@ -323,8 +339,8 @@ begin
   if not (public.is_admin() or coalesce(public.staff_location() = p_location_id, false)) then
     raise exception using errcode = 'P0001', message = 'forbidden';
   end if;
-  if p_available is null then
-    raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'p_available obbligatorio';
+  if p_location_id is null or p_product_id is null or p_available is null then
+    raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'sede, prodotto e disponibilità obbligatori';
   end if;
   update public.location_products lp
      set available = p_available

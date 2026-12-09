@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(153);
+select plan(178);
 
 -- ===========================================================================
 -- Fixture (superutente), indipendenti dal seed. Prefisso UUID 0008:
@@ -307,6 +307,12 @@ select throws_ok(format('select public.save_product(%L::jsonb)', v), 'P0001', 'i
     (test_h.base('{"ingredients":[{"id":12,"name":"x","removable":true}]}')::text, 'id ingrediente numerico'),
     (test_h.base('{"name":""}')::text, 'nome vuoto'),
     (test_h.base('{"name":"   "}')::text, 'nome di soli spazi'),
+    (test_h.base('{"name":"\u00a0\u00a0"}')::text, 'nome di soli NBSP'),
+    (test_h.base('{"name":"\t"}')::text, 'nome di soli tab'),
+    (test_h.base('{"name":"\n \r\n"}')::text, 'nome di soli a capo'),
+    (test_h.base('{"name":"\u2003\u3000"}')::text, 'nome di soli spazi Unicode larghi'),
+    (test_h.base('{"groups":[{"name":"\u00a0","min_select":0,"max_select":1,"options":[]}]}')::text, 'nome gruppo di soli NBSP'),
+    (test_h.base('{"ingredients":[{"name":"\t","removable":true}]}')::text, 'nome ingrediente di soli tab'),
     ((test_h.base() - 'name')::text, 'nome assente'),
     (test_h.base('{"name":5}')::text, 'nome numerico'),
     (test_h.base(jsonb_build_object('name', repeat('n', 201)))::text, 'nome di 201 caratteri'),
@@ -366,10 +372,33 @@ select throws_ok(format('select public.save_product(%L::jsonb)', v), 'P0001', 'i
     (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'G', '[]', '-2', '-1'))))::text, 'min e max negativi'),
     (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'G', '[]', '0.5', '1'))))::text, 'min non intero'),
     (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'G', '[]', '0', '1.5'))))::text, 'max non intero'),
-    (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'G', '[]', '0', '3000000000'))))::text, 'max oltre int')
+    (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'G', '[]', '0', '3000000000'))))::text, 'max oltre int'),
+    (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'G', jsonb_build_array(test_h.o(null, 'a')), '2', '3'))))::text, 'min 2 con 1 sola opzione'),
+    (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'G', '[]', '1', '1'))))::text, 'min 1 senza opzioni'),
+    (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'G', jsonb_build_array(test_h.o(null, 'a'), test_h.o(null, 'b')), '3', '3'))))::text, 'min 3 con 2 opzioni'),
+    (test_h.base(jsonb_build_object('groups', jsonb_build_array(test_h.g(null, 'Ok', jsonb_build_array(test_h.o(null, 'a')), '1', '1'), test_h.g(null, 'Ko', '[]', '1', '1'))))::text, 'secondo gruppo con min 1 senza opzioni')
   ) t(v, d);
-select lives_ok(format('select public.save_product(%L)', test_h.base(jsonb_build_object('name', 'MinMax', 'groups', jsonb_build_array(test_h.g(null, 'G', '[]', '1', '1')))))
-  , 'min = max: ok');
+select lives_ok(format('select public.save_product(%L)', test_h.base(jsonb_build_object('name', 'MinMax', 'groups', jsonb_build_array(test_h.g(null, 'G', jsonb_build_array(test_h.o(null, 'a')), '1', '1')))))
+  , 'min = max = numero di opzioni: ok');
+select lives_ok(format('select public.save_product(%L)', test_h.base(jsonb_build_object('name', 'MinOpz', 'groups', jsonb_build_array(test_h.g(null, 'G', jsonb_build_array(test_h.o(null, 'a'), test_h.o(null, 'b')), '2', '2')))))
+  , 'min = numero di opzioni (2): ok');
+select lives_ok(format('select public.save_product(%L)', test_h.base(jsonb_build_object('name', 'MaxGrande', 'groups', jsonb_build_array(test_h.g(null, 'G', jsonb_build_array(test_h.o(null, 'a')), '0', '5')))))
+  , 'max maggiore del numero di opzioni: ok (non respinto)');
+select lives_ok(format('select public.save_product(%L)', test_h.base(jsonb_build_object('name', 'MinSenzaOpz', 'groups', jsonb_build_array(test_h.g(null, 'G', '[]', '0', '3')))))
+  , 'min 0 senza opzioni: ok');
+select lives_ok(format('select public.save_product(%L)', test_h.base(jsonb_build_object('name', 'OpzNonDisp', 'groups', jsonb_build_array(test_h.g(null, 'G',
+    jsonb_build_array(test_h.o(null, 'a') || '{"available":false}', test_h.o(null, 'b') || '{"available":false}'), '2', '2')))))
+  , 'le opzioni non disponibili contano nel numero: ok');
+
+-- spazi Unicode ai bordi: ripuliti (nome, descrizione), descrizione di soli spazi larghi -> null
+select lives_ok(format('select public.save_product(%L)', test_h.base('{"name":"Rifilato\n","description":"\u00a0\t"}')), 'nome con a capo finale: ok');
+select lives_ok(format('select public.save_product(%L)', test_h.base('{"name":"\u00a0\tNbsp\u3000"}')), 'nome con NBSP/tab/spazio largo ai bordi: ok');
+reset role;
+select is((select count(*) from public.products where name = 'Rifilato'), 1::bigint, 'nome salvato senza a capo finale');
+select is((select description is null from public.products where name = 'Rifilato'), true, 'descrizione di soli NBSP/tab -> null');
+select is((select count(*) from public.products where name = 'Nbsp'), 1::bigint, 'nome salvato senza NBSP/tab/spazi larghi ai bordi');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0008-0000000001ad';
 
 select throws_ok(format('select public.save_product(%L)', test_h.base(jsonb_build_object('category_id', gen_random_uuid()))),
   'P0001', 'category_not_found', 'categoria inesistente -> category_not_found');
@@ -428,6 +457,14 @@ select throws_ok($$select public.set_product_availability('00000000-0000-0000-00
 set local request.jwt.claim.sub = '00000000-0000-0000-0008-0000000001e1';
 select throws_ok($$select public.set_product_availability(null, '00000000-0000-0000-0008-0000000000b1', false)$$,
   'P0001', 'forbidden', 'staff con sede NULL: forbidden');
+set local request.jwt.claim.sub = '00000000-0000-0000-0008-0000000001e2';
+select throws_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a1', null, false)$$,
+  'P0001', 'forbidden', 'staff di un''altra sede, prodotto NULL: forbidden (autorizzazione prima)');
+select throws_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a1', '00000000-0000-0000-0008-0000000000b1', null)$$,
+  'P0001', 'forbidden', 'staff di un''altra sede, disponibilità NULL: forbidden (autorizzazione prima)');
+select throws_ok($$select public.set_product_availability(null, null, null)$$,
+  'P0001', 'forbidden', 'staff, tutti NULL: forbidden');
+set local request.jwt.claim.sub = '00000000-0000-0000-0008-0000000001e1';
 reset role;
 select is(test_h.lp_available('00000000-0000-0000-0008-0000000000a1', '00000000-0000-0000-0008-0000000000b1'), true, 'rifiuti: riga invariata');
 
@@ -435,6 +472,8 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0008-0000000001e1';
 select throws_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a1', '00000000-0000-0000-0008-0000000000b1', null)$$,
   'P0001', 'invalid_request', 'p_available NULL: invalid_request');
+select throws_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a1', null, false)$$,
+  'P0001', 'invalid_request', 'staff della sede, prodotto NULL: invalid_request');
 select throws_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a1', '00000000-0000-0000-0008-0000000000b2', false)$$,
   'P0001', 'product_not_in_location', 'staff della sede, prodotto non in sede: product_not_in_location');
 select lives_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a1', '00000000-0000-0000-0008-0000000000b1', false)$$,
@@ -457,6 +496,10 @@ select lives_ok($$select public.set_product_availability('00000000-0000-0000-000
   'admin: qualunque sede');
 select throws_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a1', '00000000-0000-0000-0008-0000000000b2', false)$$,
   'P0001', 'product_not_in_location', 'admin, prodotto non in sede: product_not_in_location');
+select throws_ok($$select public.set_product_availability(null, '00000000-0000-0000-0008-0000000000b1', false)$$,
+  'P0001', 'invalid_request', 'admin, sede NULL: invalid_request');
+select throws_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a2', null, false)$$,
+  'P0001', 'invalid_request', 'admin, prodotto NULL: invalid_request');
 set local request.jwt.claim.sub = '00000000-0000-0000-0008-0000000001a2';
 select lives_ok($$select public.set_product_availability('00000000-0000-0000-0008-0000000000a2', '00000000-0000-0000-0008-0000000000b1', false)$$,
   'admin con sede assegnata: anche un''altra sede');
