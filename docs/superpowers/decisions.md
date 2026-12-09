@@ -156,3 +156,10 @@ Nuovo impianto (vale per staff, clienti e, più avanti, rider):
 
 - `place_order` (0003): `requested_time` viene troncato al minuto (`date_trunc('minute', …)`) PRIMA di tutti i controlli e salvato troncato, così "Cambia orario" lasciato invariato non produce uno scarto di secondi né una notifica `order_time_changed` spuria. Da fare nel Task 11 (Parte A) con test.
 - La finestra dell'orario per ordini programmati usa il giorno dell'ordine (`resolvePromisedTime(now, picked, {day})`) con controllo "Giorno"; la regola di rollover entro 6 ore vale solo per gli ordini ASAP.
+
+## 12. Rifiniture note dopo la revisione del Task 12 (da fare nella passata finale)
+
+1. `saveRule` deve restituire l'id della riga inserita (oppure ricaricare con `_load()` se il reload fallisce) per evitare un secondo insert dopo un reload fallito; `activeRule()` con ordinamento deterministico (`order('active', desc) + order('id')`).
+2. "Pubblica subito" per le novità: omettere `published_at` all'insert così vale il default `now()` del database (l'orologio del tablet può essere sbagliato); la modifica di una novità già pubblicata non lo invia.
+3. Test `news_models_test` "estate/inverno": asserire la stringa UTC esatta; aggiungere un test con client HTTP finto per `SupabaseNewsRepository` (expectRow su update/delete).
+4. Il badge "Bozza/Programmata" si aggiorna solo al rebuild; reload fuori ordine dopo azioni rapide (cosmetico); nomi composti da soli U+200B passano il form Flutter ma sono rifiutati dal DB (trim Unicode lato Dart).
