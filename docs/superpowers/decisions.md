@@ -163,3 +163,12 @@ Nuovo impianto (vale per staff, clienti e, più avanti, rider):
 2. "Pubblica subito" per le novità: omettere `published_at` all'insert così vale il default `now()` del database (l'orologio del tablet può essere sbagliato); la modifica di una novità già pubblicata non lo invia.
 3. Test `news_models_test` "estate/inverno": asserire la stringa UTC esatta; aggiungere un test con client HTTP finto per `SupabaseNewsRepository` (expectRow su update/delete).
 4. Il badge "Bozza/Programmata" si aggiorna solo al rebuild; reload fuori ordine dopo azioni rapide (cosmetico); nomi composti da soli U+200B passano il form Flutter ma sono rifiutati dal DB (trim Unicode lato Dart).
+
+## 13. Passata finale dopo la revisione di tutta la Fase 1 (decisioni)
+
+- **Avvisi staff obsoleti:** `send-push`, per i tipi `new_order` e `order_unseen`, controlla che l'ordine sia ancora `nuovo` (lettura dello stato prima dell'invio); altrimenti chiude la riga come inviata senza spedire nulla ("saltato"). Inoltre le righe staff più vecchie di 10 minuti non si ritentano (si chiudono come saltate).
+- **Cancellazione di massa dei token:** `SENDER_ID_MISMATCH` NON cancella più i token (classe `fail`; un progetto Firebase sbagliato non deve poter svuotare la tabella). Interruttore di sicurezza: se in un lotto almeno 4 token sono stati tentati e più della metà dà `invalid_token`, il lotto NON cancella nulla, le righe vanno in ritentare tra 300 s e la risposta riporta `circuitOpen: true`.
+- **Rinvii `order_unseen`:** al massimo 6 per ordine (conteggio delle righe già accodate per quell'ordine); poi si ferma. Gli ordini programmati con sede chiusa continuano a notificare `new_order` all'arrivo (lo staff li vede al mattino); gli admin con un token staff ricevono gli avvisi di tutte le sedi: documentato.
+- `request_push_drain`: timeout pg_net 30 s (la chiamata è asincrona).
+- Rifiniture §12 (saveRule/activeRule deterministico, "Pubblica subito" senza `published_at`, test repository news) e pulizie (commento "Pushover" in 0003, template "Cupertino Icons" nel pubspec, `mocktail` inutilizzato → rimosso se davvero non usato, README: zona di consegna e verifica in due passaggi come limiti noti).
+- **Task 14 (Android):** canale `new_orders`, suono `new_order`, registrazione con ritentativo, buffering del tap di avvio a freddo (`getInitialMessage`), `google-services.json`.
