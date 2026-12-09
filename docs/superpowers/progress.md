@@ -18,7 +18,7 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 11 Pannello: menu (+ save_product, set_product_availability, troncamento requested_time) | completato e revisionato (08_menu_admin 153 asserzioni; 256 test Flutter); ritocchi in carico al Task 12 |
 | 12 Pannello: fedeltà e novità (+ ritocchi Task 11) | implementato, in attesa di revisione (08_menu_admin 178 asserzioni; 448 test Flutter, anche con TZ=Europe/Rome) |
 | 13 Seed, e2e SQL, guida alla pubblicazione (FCM) | implementato, in attesa di revisione (seed idempotente; e2e-sql 127 asserzioni, provato che fallisce con attesi sbagliati; README con guida al deploy e checklist di staging; nulla verificato su Supabase/Firebase/Android reali) |
-| Revisione finale Fase 1 | completata: pronto per l'unione, nessun Critical; passata finale in corso (decisions §13) |
+| Revisione finale Fase 1 | completata e passata finale approvata (nessun Critical/Important); Fase 1 unita in `main` |
 | 14 App Android (FCM, canale, tap) | da fare |
 
 

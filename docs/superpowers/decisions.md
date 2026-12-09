@@ -172,3 +172,10 @@ Nuovo impianto (vale per staff, clienti e, più avanti, rider):
 - `request_push_drain`: timeout pg_net 30 s (la chiamata è asincrona).
 - Rifiniture §12 (saveRule/activeRule deterministico, "Pubblica subito" senza `published_at`, test repository news) e pulizie (commento "Pushover" in 0003, template "Cupertino Icons" nel pubspec, `mocktail` inutilizzato → rimosso se davvero non usato, README: zona di consegna e verifica in due passaggi come limiti noti).
 - **Task 14 (Android):** canale `new_orders`, suono `new_order`, registrazione con ritentativo, buffering del tap di avvio a freddo (`getInitialMessage`), `google-services.json`.
+
+## 14. Note minori dopo la passata finale (da fare con il Task 14)
+
+1. Test della query di ordinamento per `orders_repository` (`created_at` desc, `name` asc) con client HTTP finto, come per menu/fedeltà/novità.
+2. `console.warn` (senza token) quando l'interruttore di sicurezza scatta in `send-push` (la risposta pg_net non la legge nessuno); README: i lotti piccoli (< 4 token) non sono protetti dall'interruttore.
+3. Indice parziale su `(payload->>'order_id') where kind='order_unseen'` se il volume cresce; il tetto dei rinvii conta anche le righe saltate/fallite (durante un'interruzione può esaurirsi): accettato.
+4. Il percorso "keep" delle novità rispedisce `published_at` identico: innocuo.
