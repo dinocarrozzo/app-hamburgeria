@@ -3,3 +3,4 @@
 supabase/.temp
 build/
 .dart_tool/
+service-account*.json
