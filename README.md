@@ -92,7 +92,11 @@ Supabase e come impostazioni del database. Nel pannello web va **solo** la chiav
    né se la riga ha più di 10 minuti (chiusa come "saltata"). **Interruttore di sicurezza:** i token
    non validi si cancellano a fine lotto, ma se in un lotto almeno 4 token sono stati tentati e più
    della metà risulta non valida, non si cancella nulla, i messaggi si ritentano dopo 300 s e la
-   risposta riporta `circuitOpen: true` (tipico di un progetto Firebase sbagliato). `SENDER_ID_MISMATCH`
+   risposta riporta `circuitOpen: true` (tipico di un progetto Firebase sbagliato); siccome la risposta
+   chiamata da `pg_net` non la legge nessuno, la funzione scrive anche un `console.warn` (solo
+   conteggi, mai token) visibile nei log della funzione (*Edge Functions → send-push → Logs*).
+   **I lotti con meno di 4 token tentati non sono protetti dall'interruttore**: lì i token non validi si
+   cancellano sempre (si ri-registrano al successivo avvio dell'app). `SENDER_ID_MISMATCH`
    non cancella mai i token.
 4. **Autenticazione della funzione:** non usa JWT (`verify_jwt = false` è fissato in
    `supabase/config.toml`, sezione `[functions.send-push]`, perché il database non ha un JWT da

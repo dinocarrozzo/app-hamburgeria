@@ -494,3 +494,37 @@ Deno.test('SENDER_ID_MISMATCH (classe fail) non cancella mai, nemmeno in massa',
   assertEquals(s.log.deleted, []);
   assertEquals([body.failed, body.circuitOpen], [1, undefined]);
 });
+
+// ---- §14.2: avviso nei log quando l'interruttore scatta (solo conteggi, mai token) ----
+function captureWarn(): { warns: string[]; others: string[]; restore: () => void } {
+  const warns: string[] = [];
+  const others: string[] = [];
+  const orig = { log: console.log, warn: console.warn, error: console.error, info: console.info, debug: console.debug };
+  console.warn = (...a: unknown[]) => void warns.push(a.map(String).join(' '));
+  for (const k of ['log', 'error', 'info', 'debug'] as const) console[k] = (...a: unknown[]) => void others.push(a.map(String).join(' '));
+  return { warns, others, restore: () => Object.assign(console, orig) };
+}
+Deno.test('breaker scattato: un console.warn con i soli conteggi, nessun token', async () => {
+  const c = captureWarn();
+  try {
+    const s = setup({ batches: [[row('1')]], tokens: manyTokens('u-1', 'g1-SECRET', 'd1-SECRET', 'd2-SECRET', 'd3-SECRET'), outcomes: deadOrOk2 });
+    await (await call(s.handler)).body?.cancel();
+  } finally {
+    c.restore();
+  }
+  assertEquals(c.warns.length, 1);
+  assert(c.warns[0].includes('send-push: circuit breaker open'), c.warns[0]);
+  assert(c.warns[0].includes('invalid=3') && c.warns[0].includes('attempted=4'), c.warns[0]);
+  assertEquals(c.warns[0].includes('SECRET'), false);
+  assertEquals(c.others, []);
+});
+Deno.test('breaker non scattato: nessun console.warn', async () => {
+  const c = captureWarn();
+  try {
+    const s = setup({ batches: [[row('1')]], tokens: manyTokens('u-1', 'g1', 'g2', 'd1', 'd2'), outcomes: deadOrOk2 });
+    await (await call(s.handler)).body?.cancel();
+  } finally {
+    c.restore();
+  }
+  assertEquals(c.warns, []);
+});

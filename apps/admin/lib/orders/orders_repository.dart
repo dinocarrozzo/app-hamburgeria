@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -141,7 +142,7 @@ class SupabaseOrdersRepository implements OrdersRepository {
 
   @override
   Stream<OrdersSnapshot> watchOrders() => OrdersFeed(
-        fetch: _fetchOrders,
+        fetch: fetchOrders,
         changes: _realtimeChanges(),
         onStart: _feeds.add,
         onStop: _feeds.remove,
@@ -158,7 +159,9 @@ class SupabaseOrdersRepository implements OrdersRepository {
   }
 
   /// Ordini non finali oppure creati nelle ultime 24 ore, più recenti prima.
-  Future<List<Order>> _fetchOrders() async {
+  /// Pubblico solo per il test della query (ordinamento); l'app usa [watchOrders].
+  @visibleForTesting
+  Future<List<Order>> fetchOrders() async {
     final since =
         DateTime.now().toUtc().subtract(const Duration(hours: 24)).toIso8601String();
     final rows = await _client

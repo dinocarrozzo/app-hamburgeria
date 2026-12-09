@@ -198,6 +198,11 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       tokensAttempted += batchAttempted;
       if (tripped) {
         circuitOpen = true;
+        // La risposta (circuitOpen) non la legge nessuno (pg_net): lo segnaliamo nei log. Solo conteggi, mai token.
+        console.warn(
+          `send-push: circuit breaker open (invalid=${batchInvalid.length} attempted=${batchAttempted} rows=${rows.length}); ` +
+            'no tokens deleted, rows retried in 300 s. Check the Firebase project / FIREBASE_SERVICE_ACCOUNT.',
+        );
       } else if (batchInvalid.length > 0) {
         // La cancellazione non decide l'esito delle righe: se fallisce, i token si ritrovano al prossimo invio.
         try {
