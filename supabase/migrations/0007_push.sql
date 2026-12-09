@@ -88,7 +88,11 @@ create constraint trigger orders_new_order_push
 -- (coalesce(last_alert_at, created_at)) in una sede aperta adesso, accoda 'order_unseen'
 -- (app 'staff') agli stessi destinatari del nuovo ordine e aggiorna last_alert_at.
 -- Restituisce il numero di ordini avvisati; una seconda chiamata nella stessa finestra
--- restituisce 0. Le righe bloccate (es. un'accettazione in corso) vengono saltate e riprese al
+-- restituisce 0. TETTO: al massimo 6 rinvii per ordine (decisions §13). Si contano le righe order_unseen
+-- già accodate per quell'ordine, in qualsiasi stato, per destinatario (un rinvio genera una riga per
+-- destinatario: si prende il massimo fra i destinatari, quindi 6 righe di uno stesso utente = 6
+-- rinvii). Un ordine al tetto non accoda nulla, non conta nel risultato, ma last_alert_at avanza
+-- comunque: la scansione non lo rivaluta a ogni minuto, solo a ogni finestra. Le righe bloccate (es. un'accettazione in corso) vengono saltate e riprese al
 -- giro successivo. Chiamata dal cron (enqueue-unseen-order-reminders) o da service_role.
 -- ---------------------------------------------------------------------------
 create function public.enqueue_unseen_order_reminders(p_minutes int) returns int
@@ -96,6 +100,8 @@ language plpgsql security definer set search_path = '' as $$
 declare
   v record;
   v_count int := 0;
+  v_cap constant int := 6;
+  v_sent int;
 begin
   if p_minutes is null or p_minutes <= 0 then
     raise exception using errcode = 'P0001', message = 'invalid_request', hint = 'p_minutes deve essere un intero > 0';
@@ -110,6 +116,15 @@ begin
      order by o.created_at, o.id
      for update of o skip locked
   loop
+    select coalesce(max(c.n), 0) into v_sent
+      from (select count(*) as n
+              from public.notifications_outbox q
+             where q.kind = 'order_unseen' and q.payload ->> 'order_id' = v.id::text
+             group by q.user_id) c;
+    if v_sent >= v_cap then
+      update public.orders set last_alert_at = now() where id = v.id;
+      continue;
+    end if;
     insert into public.notifications_outbox (user_id, app, kind, payload)
     select r.user_id, 'staff', 'order_unseen',
            jsonb_build_object('order_id', v.id, 'location_id', v.location_id, 'location_name', v.location_name,
@@ -248,6 +263,8 @@ grant select on public.profiles, public.orders, public.order_items, public.locat
 -- pg_net. Non fa nulla (false, nessun errore) se le impostazioni mancano/sono vuote o se pg_net
 -- non è installato. La chiamata è dinamica (execute) così la funzione si crea anche senza pg_net.
 -- pg_net accoda la richiesta in una tabella: parte solo dopo il commit della transazione.
+-- Timeout 30 s: la chiamata è asincrona (nessuno la attende) e send-push può lavorare fino al suo
+-- budget di tempo (20 s + l'ultima riga).
 -- Interna: la usano il trigger qui sotto e il job push-outbox-drain.
 -- ---------------------------------------------------------------------------
 create function public.request_push_drain(p_reason text) returns boolean
@@ -266,7 +283,7 @@ begin
     using rtrim(v_url, '/') || '/send-push',
           jsonb_build_object('reason', p_reason),
           jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret),
-          5000;
+          30000;
   return true;
 end $$;
 revoke all on function public.request_push_drain(text) from public, anon, authenticated, service_role;

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(281);
+select plan(290);
 
 -- ===========================================================================
 -- 07 notifiche push (decisions §9.1): trigger del nuovo ordine (constraint trigger DIFFERITO:
@@ -286,6 +286,37 @@ select is(public.enqueue_unseen_order_reminders(5), 1, 'rinvii: recupera l''ordi
 reset role;
 select is(test_h.rcp(test_h.oid(3), 'order_unseen'), 'a1,e1', 'rinvii: l''ordine recuperato avvisa a1 ed e1');
 
+-- Tetto dei rinvii: al massimo 6 per ordine (si contano le righe già accodate per ordine e destinatario,
+-- in qualsiasi stato; ogni rinvio genera una riga per destinatario). Un ordine al tetto non accoda altro
+-- ma last_alert_at avanza comunque, così la scansione non lo rivaluta a ogni minuto.
+alter table public.orders disable trigger orders_new_order_push;
+insert into public.orders (id, idempotency_key, user_id, location_id, type, time_mode, status, subtotal, delivery_fee, total, phone, created_at, last_alert_at) values
+  (test_h.ro(8), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '2 hours', now() - interval '10 minutes'),
+  (test_h.ro(9), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '2 hours', now() - interval '10 minutes');
+alter table public.orders enable trigger orders_new_order_push;
+-- R8 ha già 5 rinvii (a1 ed e1, stati misti: inviato, fallito, in coda) e un new_order che non conta
+insert into public.notifications_outbox (user_id, app, kind, payload, sent_at, failed_at)
+select u, 'staff', 'order_unseen', jsonb_build_object('order_id', test_h.ro(8)),
+       case when g in (1, 2) then now() - interval '1 hour' end, case when g = 3 then now() - interval '30 minutes' end
+  from generate_series(1, 5) g, unnest(array[test_h.u('a1'), test_h.u('e1')]) u;
+insert into public.notifications_outbox (user_id, app, kind, payload)
+values (test_h.u('a1'), 'staff', 'new_order', jsonb_build_object('order_id', test_h.ro(8)));
+set local role service_role;
+select is(public.enqueue_unseen_order_reminders(5), 2, 'tetto: R8 (5 rinvii: il 6° parte) e R9 (nessun rinvio) sono avvisati');
+reset role;
+select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 12::bigint, 'tetto: R8 ha ora 6 rinvii (12 righe): il 6° è stato accodato');
+select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(9)::text), 2::bigint, 'tetto: R9 ha 1 rinvio (2 righe)');
+update public.orders set last_alert_at = now() - interval '10 minutes' where id in (test_h.ro(8), test_h.ro(9));
+set local role service_role;
+select is(public.enqueue_unseen_order_reminders(5), 1, 'tetto: R8 (6 rinvii) è saltato e non conta nel risultato; R9 riceve il 2°');
+reset role;
+select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 12::bigint, 'tetto: R8 non riceve il 7° rinvio');
+select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(9)::text), 4::bigint, 'tetto: gli altri ordini non sono toccati (R9 ha 2 rinvii)');
+select is((select last_alert_at = now() from public.orders where id = test_h.ro(8)), true, 'tetto: last_alert_at di R8 aggiornato comunque (scansione economica)');
+set local role service_role;
+select is(public.enqueue_unseen_order_reminders(5), 0, 'tetto: subito dopo nessun ordine è eleggibile (R8 non rivalutato fino alla prossima finestra)');
+reset role;
+
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select throws_ok($$select public.enqueue_unseen_order_reminders(5)$$, '42501', 'permission denied for function enqueue_unseen_order_reminders', 'admin (authenticated): rinvii -> 42501');
@@ -480,6 +511,7 @@ returns bigint language sql as $$ insert into test_h.calls (url, body, headers, 
 select is(public.request_push_drain('cron'), true, 'request_push_drain con impostazioni e pg_net: true');
 select is((select url || '|' || (headers ->> 'x-webhook-secret') || '|' || (headers ->> 'Content-Type') || '|' || (body ->> 'reason') from test_h.calls order by n desc limit 1),
   'https://progetto.supabase.co/functions/v1/send-push|s3greto|application/json|cron', 'request_push_drain: POST a <functions_url>/send-push con x-webhook-secret');
+select is((select timeout_ms from test_h.calls order by n desc limit 1), 30000, 'request_push_drain: timeout pg_net di 30000 ms (la chiamata è asincrona)');
 delete from test_h.calls;
 insert into public.notifications_outbox (kind) values ('w2'), ('w3'), ('w4');
 select is((select count(*) || '|' || min(body ->> 'reason') from test_h.calls), '1|outbox_insert', 'insert di 3 righe in outbox in un''istruzione: una sola chiamata a send-push');
