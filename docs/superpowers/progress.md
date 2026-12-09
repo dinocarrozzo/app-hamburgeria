@@ -15,8 +15,8 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 8b Notifiche push: Edge Function `send-push` (FCM) | completato e revisionato (136 test Deno) |
 | 9 Pannello: login, ruoli, registrazione token push | completato e revisionato (2 round; 67 test Flutter) |
 | 10 Pannello: ordini (tablet Android) | completato e revisionato (round 1: giorno corretto per ordini programmati; 179 test Flutter) |
-| 11 Pannello: menu (+ save_product, set_product_availability, troncamento requested_time) | in corso |
-| 12 Pannello: fedeltà e novità | da fare |
+| 11 Pannello: menu (+ save_product, set_product_availability, troncamento requested_time) | completato e revisionato (08_menu_admin 153 asserzioni; 256 test Flutter); ritocchi in carico al Task 12 |
+| 12 Pannello: fedeltà e novità (+ ritocchi Task 11) | in corso |
 | 13 Seed, e2e, guida | da fare |
 | Revisione finale | da fare |
 
