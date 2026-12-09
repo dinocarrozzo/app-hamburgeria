@@ -30,8 +30,7 @@ revoke all on function public.queue_order_notification(uuid, text) from public, 
 
 -- Annulla un ordine non finale (stesso codice per cancel_order e set_order_status(…,'annullato')).
 -- Interna: il chiamante ha già autenticato, bloccato e autorizzato; qui si riblocca comunque
--- la riga (no-op nella stessa transazione) e si controlla lo stato. 0005 la ridefinisce
--- (create or replace) per lo storno dei punti.
+-- la riga (no-op nella stessa transazione) e si controlla lo stato.
 create function public.apply_order_cancel(p_order_id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
 declare

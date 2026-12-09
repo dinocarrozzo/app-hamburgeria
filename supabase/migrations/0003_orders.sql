@@ -39,7 +39,7 @@ create table public.order_items (
   addons jsonb not null default '[]',
   removed_ingredients jsonb not null default '[]',
   is_reward boolean not null default false,
-  -- posizione della riga nella richiesta (1..n): pannello e Pushover mostrano le righe in quest'ordine
+  -- posizione della riga nella richiesta (1..n): il pannello mostra le righe in quest'ordine
   position smallint not null check (position >= 1),
   unique (order_id, position) -- l'indice univoco serve anche per le ricerche per order_id
 );

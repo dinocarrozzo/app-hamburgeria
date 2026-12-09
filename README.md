@@ -88,6 +88,12 @@ Supabase e come impostazioni del database. Nel pannello web va **solo** la chiav
 3. `send-push` prende i messaggi con `claim_outbox_batch`, compone il testo italiano
    (`supabase/functions/_shared/push_templates.ts`), li invia con FCM HTTP v1, cancella i token non
    validi e chiude ogni messaggio con `finish_outbox` (ritenti con backoff, abbandono dopo 5 tentativi).
+   Gli avvisi per lo staff (`new_order`, `order_unseen`) non si inviano se l'ordine non è più `nuovo`
+   né se la riga ha più di 10 minuti (chiusa come "saltata"). **Interruttore di sicurezza:** i token
+   non validi si cancellano a fine lotto, ma se in un lotto almeno 4 token sono stati tentati e più
+   della metà risulta non valida, non si cancella nulla, i messaggi si ritentano dopo 300 s e la
+   risposta riporta `circuitOpen: true` (tipico di un progetto Firebase sbagliato). `SENDER_ID_MISMATCH`
+   non cancella mai i token.
 4. **Autenticazione della funzione:** non usa JWT (`verify_jwt = false` è fissato in
    `supabase/config.toml`, sezione `[functions.send-push]`, perché il database non ha un JWT da
    mandare). Accetta solo `POST` (altrimenti 405) con l'header `x-webhook-secret` uguale al secret
@@ -210,7 +216,11 @@ language sql stable security definer set search_path = '' as $$ select 5 $$;
 1. <https://console.firebase.google.com> → *Add project* (Google Analytics non serve).
 2. *Add app → Android*: il **package name** deve coincidere con l'`applicationId` dell'app Android che
    creerà il Task 14 (decidilo lì e usa lo stesso valore qui). Scarica **`google-services.json`**: serve
-   al Task 14; tienilo fuori dal repository finché il Task 14 non decide dove metterlo.
+   al Task 14. **Scelta:** `google-services.json` contiene solo la configurazione pubblica del client
+   (non è un segreto) ed è necessario per compilare l'app Android: il Task 14 lo metterà in
+   `apps/admin/android/app/` **e lo committerà** (così la build è riproducibile), quindi non è nel
+   `.gitignore`. Finché il Task 14 non esiste non va aggiunto alcun file reale; `service-account*.json`
+   resta invece ignorato.
 3. *Project settings → Service accounts → Generate new private key*: il JSON scaricato è
    `service-account.json` del punto 3. **È un segreto**: non committarlo, non incollarlo in chat.
 4. Nessuna chiave APNs: iOS non è in programma (il dispositivo dello staff è un tablet Android).
@@ -338,6 +348,9 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - **Cancellazione dell'account:** deve anonimizzare gli ordini (Fase 2); oggi cancellare un utente in `auth.users` lascia gli ordini con `user_id` nullo ma **cancella a cascata il suo storico punti** (`loyalty_ledger` e `push_tokens`).
 - **Elementi della specifica non modellati:** rettifica manuale dei punti, sovrapprezzo delle opzioni per sede, indirizzi salvati.
 - **Fedeltà:** la regola non è leggibile dall'app cliente (servirà una vista o una RPC); `loyalty_balance` restituisce `int`; i punti usano la categoria **attuale** del prodotto al completamento; un `p_reward_id` malformato fallisce nel client (22P02) prima di arrivare alla funzione.
-- **Circuito di sicurezza dell'invio push (da valutare):** se una quota alta di un lotto torna `invalid_token` (es. progetto Firebase configurato male: `SENDER_ID_MISMATCH`), oggi `send-push` cancella comunque i token; andrebbe fermato l'invio e segnalato (decisions §10). I token si ri-registrano al primo avvio dell'app.
+- **Zona di consegna non modellata:** il costo di consegna è fisso per sede, senza zone o distanze.
+- **Verifica in due passaggi (2FA) per il pannello:** consigliata; si attiva in Supabase Auth (MFA), non è imposta dal codice.
+- **Rinvii `order_unseen`:** si fermano dopo 6 per ordine (poi nessun altro avviso per quell'ordine). Gli ordini programmati con sede chiusa notificano `new_order` all'arrivo. Gli admin con un token staff ricevono gli avvisi di **tutte** le sedi.
+- **Interruttore dei token push:** vedi la sezione sulle notifiche; i token cancellati per errore si ri-registrano al primo avvio dell'app (decisions §13).
 - **Token push:** il token è del dispositivo e passa a chi lo registra per ultimo; chi conosce il token del tablet di un collega può spostarlo a sé (rischio accettato, decisions §9.1). Se l'uscita dall'app avviene con la sessione già scaduta, il token resta legato all'ultimo utente finché qualcuno non accede sul dispositivo.
 - **Altro:** nessuna integrazione iPratico; i rinvii non sono raggruppati; il test di concorrenza sul riscatto dello stesso premio è solo manuale (checklist).
