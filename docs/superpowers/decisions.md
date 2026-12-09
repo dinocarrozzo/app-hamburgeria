@@ -151,3 +151,8 @@ Nuovo impianto (vale per staff, clienti e, più avanti, rider):
 - **Fuso orario del dispositivo:** l'app assume che il fuso del DISPOSITIVO sia `Europe/Rome` (i tablet vanno impostati così): finestre d'orario ed etichette usano l'ora locale del dispositivo; il server conserva istanti UTC.
 - **Verifica build:** nei Task 9–13 si verifica `flutter build web`; la build Android (`flutter build apk`) si tenta nel Task 14 installando l'Android SDK se la rete lo consente; altrimenti resta da fare sul computer del committente e va documentato.
 - **Circuito di sicurezza da valutare più avanti:** se una percentuale alta di un lotto di invii torna `invalid_token` (es. progetto Firebase configurato male → `SENDER_ID_MISMATCH`/404 su tutti i token), l'invio dovrebbe fermarsi e segnalarlo invece di cancellare i token. I token si ri-registrano comunque al primo avvio dell'app.
+
+## 11. Follow-up dopo la revisione del Task 10
+
+- `place_order` (0003): `requested_time` viene troncato al minuto (`date_trunc('minute', …)`) PRIMA di tutti i controlli e salvato troncato, così "Cambia orario" lasciato invariato non produce uno scarto di secondi né una notifica `order_time_changed` spuria. Da fare nel Task 11 (Parte A) con test.
+- La finestra dell'orario per ordini programmati usa il giorno dell'ordine (`resolvePromisedTime(now, picked, {day})`) con controllo "Giorno"; la regola di rollover entro 6 ore vale solo per gli ordini ASAP.
