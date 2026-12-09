@@ -27,6 +27,8 @@ cd apps/admin && flutter test      # test del pannello
 
 Flutter vive in `/opt/flutter`: `export PATH="$PATH:/opt/flutter/bin"` (o riaprire la shell di login).
 
+Il pannello (`apps/admin`) usa l'ora locale del dispositivo per orari ed etichette degli ordini: i tablet dello staff devono avere il fuso `Europe/Rome`. I test girano in qualunque fuso (verificati anche con `TZ=Europe/Rome` e `TZ=America/New_York`).
+
 ## Test del database in locale
 
 Senza Docker non esistono `supabase start` né `supabase test db`. `scripts/test-db.sh`

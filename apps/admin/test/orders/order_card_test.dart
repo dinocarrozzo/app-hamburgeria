@@ -117,6 +117,13 @@ void main() {
       expect(find.text('Da pagare al ritiro: €12,50'), findsOneWidget);
     });
 
+    testWidgets('"Ricevuto": solo l\'ora se oggi, data e ora se più vecchio', (tester) async {
+      await pumpCard(tester, buildOrder(createdAt: DateTime(2026, 12, 8, 11, 5)));
+      expect(find.text('Ricevuto 11:05'), findsOneWidget);
+      await pumpCard(tester, buildOrder(createdAt: DateTime(2026, 12, 7, 23, 50)));
+      expect(find.text('Ricevuto 07/12 23:50'), findsOneWidget);
+    });
+
     testWidgets('senza nome della sede (staff) non mostra la sede', (tester) async {
       await pumpCard(tester, buildOrder());
       expect(find.text('Lequile'), findsNothing);

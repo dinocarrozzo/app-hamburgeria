@@ -42,7 +42,7 @@ class OrdersView extends ConsumerStatefulWidget {
 
 class _OrdersViewState extends ConsumerState<OrdersView> {
   late final OrdersRepository _repo;
-  StreamSubscription<List<Order>>? _ordersSub;
+  StreamSubscription<OrdersSnapshot>? _ordersSub;
   StreamSubscription<String>? _routerSub;
   List<Order>? _orders;
   bool _streamError = false;
@@ -59,9 +59,10 @@ class _OrdersViewState extends ConsumerState<OrdersView> {
   /// Chiamata in corso.
   final Set<String> _inFlight = {};
 
-  /// Chiamata riuscita: i pulsanti restano disabilitati fino alla prossima
-  /// emissione dello stream (lo stato mostrato sarebbe vecchio).
-  final Set<String> _awaitingRefresh = {};
+  /// Chiamata riuscita: i pulsanti restano disabilitati finché non arriva
+  /// un'emissione di un caricamento avviato DOPO la chiamata (generazione ≥ valore):
+  /// un caricamento partito prima mostrerebbe ancora lo stato vecchio.
+  final Map<String, int> _awaitingRefresh = {};
   bool _dialogOpen = false;
 
   String? _highlighted;
@@ -94,12 +95,13 @@ class _OrdersViewState extends ConsumerState<OrdersView> {
 
   // ---- dati ----
 
-  void _onOrders(List<Order> orders) {
+  void _onOrders(OrdersSnapshot snapshot) {
     if (!mounted) return;
+    final orders = snapshot.orders;
     setState(() {
       _orders = orders;
       _streamError = false;
-      _awaitingRefresh.clear();
+      _awaitingRefresh.removeWhere((_, generation) => snapshot.generation >= generation);
       final ids = {for (final o in orders) o.id};
       _cardKeys.removeWhere((id, _) => !ids.contains(id));
     });
@@ -206,7 +208,7 @@ class _OrdersViewState extends ConsumerState<OrdersView> {
 
   // ---- azioni ----
 
-  bool _isBusy(String id) => _inFlight.contains(id) || _awaitingRefresh.contains(id);
+  bool _isBusy(String id) => _inFlight.contains(id) || _awaitingRefresh.containsKey(id);
 
   Future<void> _handle(Order order, OrderAction action) async {
     if (_isBusy(order.id) || _dialogOpen) return;
@@ -278,12 +280,16 @@ class _OrdersViewState extends ConsumerState<OrdersView> {
     try {
       await call();
       if (!mounted) return;
+      final generation = _repo.refresh();
       setState(() {
         _inFlight.remove(id);
-        _awaitingRefresh.add(id);
+        _awaitingRefresh[id] = generation;
       });
     } catch (e) {
       if (!mounted) return;
+      // Anche dopo un errore (invalid_transition, order_not_found…) lo stato
+      // mostrato è probabilmente vecchio: si ricarica subito.
+      _repo.refresh();
       setState(() => _inFlight.remove(id));
       _snack(describeOrderError(e));
     }

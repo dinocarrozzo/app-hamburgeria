@@ -190,6 +190,10 @@ void main() {
       expect(h.repo.statuses, hasLength(1)); // nessun doppio invio
       // Successo ma stato aggiornato non ancora arrivato: restano disabilitati.
       expect(anyEnabled(tester, 'o'), isFalse);
+      expect(h.repo.refreshCount, 1); // refetch chiesto dopo la chiamata
+      // Risposta di un caricamento partito PRIMA della chiamata: stato vecchio, resta bloccato.
+      await h.emit(tester, [o], generation: h.repo.generation - 1);
+      expect(anyEnabled(tester, 'o'), isFalse);
       await h.emit(tester, [o.copyWith(status: OrderStatus.inPreparazione)]);
       expect(enabled(tester, 'o', 'Pronto'), isTrue);
     });
@@ -206,6 +210,24 @@ void main() {
       expect(find.text('L\'ordine è già stato aggiornato: controlla lo stato'), findsOneWidget);
       expect(find.textContaining('invalid_transition'), findsNothing);
       expect(enabled(tester, 'o', 'In preparazione'), isTrue);
+      // Anche dopo un errore si ricarica subito (stato cambiato altrove).
+      expect(h.repo.refreshCount, 1);
+    });
+
+    testWidgets('ordine programmato per domani: accettato con l\'orario di domani', (tester) async {
+      final h = PageHarness(clock: FakeClock(DateTime(2026, 12, 8, 10, 0)))
+        ..nextPicked = const TimeOfDay(hour: 20, minute: 0);
+      await h.pump(tester, profile: staffProfile);
+      await h.emit(tester, [buildOrder(id: 's', requested: DateTime(2026, 12, 9, 20, 0))]);
+      expect(find.descendant(of: card('s'), matching: find.text('Richiesto 09/12 20:00')),
+          findsOneWidget);
+      await tester.tap(button('s', 'Accetta'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cambia orario'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Accetta').last);
+      await tester.pumpAndSettle();
+      expect(h.repo.accepted.single.time, DateTime(2026, 12, 9, 20, 0));
     });
   });
 

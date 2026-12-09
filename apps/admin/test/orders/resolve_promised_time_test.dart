@@ -128,6 +128,30 @@ void main() {
       expect(resolveRome(rome(2026, 10, 24, 23, 30), t(0, 30)), rome(2026, 10, 25, 0, 30));
     });
 
+    DateTime? resolveRomeDay(DateTime now, TimeOfDay p, int y, int m, int d) =>
+        resolvePromisedTimeIn(now, p,
+            dateOf: romeDate, at: romeAt, day: (year: y, month: m, day: d));
+
+    test('giorno esplicito attraverso il cambio d\'ora: stessa ora di orologio, durata reale',
+        () {
+      // 28/03 10:00 -> 29/03 10:00 di orologio = 23 ore reali.
+      final march = rome(2026, 3, 28, 10, 0);
+      final r1 = resolveRomeDay(march, t(10, 0), 2026, 3, 29);
+      expect(r1, rome(2026, 3, 29, 10, 0));
+      expect(r1!.difference(march), const Duration(hours: 23));
+      // 24/10 10:00 -> 25/10 10:00 di orologio = 25 ore reali.
+      final october = rome(2026, 10, 24, 10, 0);
+      final r2 = resolveRomeDay(october, t(10, 0), 2026, 10, 25);
+      expect(r2, rome(2026, 10, 25, 10, 0));
+      expect(r2!.difference(october), const Duration(hours: 25));
+      // Limite di 8 giorni misurato in durata reale: 20/03 10:00 -> 28/03 10:00 = 8 giorni.
+      expect(resolveRomeDay(rome(2026, 3, 20, 10, 0), t(10, 0), 2026, 3, 28), isNotNull);
+      // 21/03 10:00 -> 29/03 10:30 di orologio = 7 g 23 h 30 min reali: valido.
+      expect(resolveRomeDay(rome(2026, 3, 21, 10, 0), t(10, 30), 2026, 3, 29), isNotNull);
+      // 17/10 10:00 -> 25/10 09:30 di orologio = 8 g 0 h 30 min reali: oltre il limite.
+      expect(resolveRomeDay(rome(2026, 10, 17, 10, 0), t(9, 30), 2026, 10, 25), isNull);
+    });
+
     test('con TZ=Europe/Rome reale gli stessi casi valgono per resolvePromisedTime', () {
       if (!isRomeTz) return; // eseguito anche con `TZ=Europe/Rome flutter test`
       expect(resolvePromisedTime(DateTime(2026, 3, 28, 22, 0), t(5, 0)),
@@ -136,6 +160,71 @@ void main() {
       expect(resolvePromisedTime(DateTime(2026, 10, 24, 22, 0), t(3, 0)),
           DateTime(2026, 10, 25, 3, 0));
       expect(resolvePromisedTime(DateTime(2026, 10, 24, 22, 0), t(4, 0)), isNull);
+      expect(
+          resolvePromisedTime(DateTime(2026, 10, 24, 10, 0), t(10, 0), day: DateTime(2026, 10, 25))!
+              .difference(DateTime(2026, 10, 24, 10, 0)),
+          const Duration(hours: 25));
+      expect(
+          resolvePromisedTime(DateTime(2026, 3, 28, 10, 0), t(10, 0), day: DateTime(2026, 3, 29))!
+              .difference(DateTime(2026, 3, 28, 10, 0)),
+          const Duration(hours: 23));
+    });
+  });
+
+  group('giorno esplicito (ordini programmati): nessun passaggio di giorno', () {
+    final now = DateTime(2026, 12, 8, 10, 0);
+
+    test('giorno futuro: data e ora di quel giorno', () {
+      expect(resolvePromisedTime(now, t(20, 0), day: DateTime(2026, 12, 9)),
+          DateTime(2026, 12, 9, 20, 0));
+      // Anche un orario "prima di adesso" vale per quel giorno (nessun confronto con oggi).
+      expect(resolvePromisedTime(now, t(8, 0), day: DateTime(2026, 12, 11)),
+          DateTime(2026, 12, 11, 8, 0));
+      // Solo i campi della data contano (ora del parametro ignorata).
+      expect(resolvePromisedTime(now, t(20, 0), day: DateTime(2026, 12, 9, 23, 59)),
+          DateTime(2026, 12, 9, 20, 0));
+    });
+
+    test('oggi: semplice controllo di futuro, senza passaggio a domani', () {
+      expect(resolvePromisedTime(now, t(10, 30), day: DateTime(2026, 12, 8)),
+          DateTime(2026, 12, 8, 10, 30));
+      expect(resolvePromisedTime(now, t(10, 0), day: DateTime(2026, 12, 8)), isNull);
+      expect(resolvePromisedTime(now, t(9, 59), day: DateTime(2026, 12, 8)), isNull);
+      final lateNow = DateTime(2026, 12, 8, 23, 50);
+      expect(resolvePromisedTime(lateNow, t(0, 20)), DateTime(2026, 12, 9, 0, 20)); // asap
+      expect(resolvePromisedTime(lateNow, t(0, 20), day: DateTime(2026, 12, 8)), isNull);
+    });
+
+    test('giorno passato rifiutato', () {
+      expect(resolvePromisedTime(now, t(20, 0), day: DateTime(2026, 12, 7)), isNull);
+    });
+
+    test('al massimo adesso + 8 giorni', () {
+      expect(maxScheduleDays, 8);
+      expect(resolvePromisedTime(now, t(10, 0), day: DateTime(2026, 12, 16)),
+          DateTime(2026, 12, 16, 10, 0));
+      expect(resolvePromisedTime(now, t(10, 1), day: DateTime(2026, 12, 16)), isNull);
+      expect(resolvePromisedTime(now, t(0, 0), day: DateTime(2026, 12, 17)), isNull);
+    });
+
+    test('fine mese e fine anno', () {
+      expect(resolvePromisedTime(DateTime(2026, 12, 30, 12, 0), t(19, 0), day: DateTime(2027, 1, 2)),
+          DateTime(2027, 1, 2, 19, 0));
+    });
+
+    test('invarianti in qualunque fuso (anche cambio d\'ora)', () {
+      for (final n in [DateTime(2026, 3, 27, 9, 0), DateTime(2026, 10, 23, 9, 0), now]) {
+        for (var d = -1; d <= 9; d++) {
+          final day = DateTime(n.year, n.month, n.day + d, 12);
+          for (final h in [0, 9, 10, 12, 20, 23]) {
+            final r = resolvePromisedTime(n, t(h, 0), day: day);
+            if (r == null) continue;
+            expect(r.isAfter(n), isTrue);
+            expect(r.difference(n) <= const Duration(days: maxScheduleDays), isTrue);
+            expect((r.year, r.month, r.day), (day.year, day.month, day.day));
+          }
+        }
+      }
     });
   });
 }

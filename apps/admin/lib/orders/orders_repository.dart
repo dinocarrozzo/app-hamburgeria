@@ -5,13 +5,24 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'order_models.dart';
 
+/// Risultato di un caricamento completo. [generation] cresce a ogni caricamento
+/// avviato: un'emissione con generazione ≥ g viene da un caricamento partito dopo
+/// la richiesta che ha restituito g (vedi [OrdersRepository.refresh]).
+class OrdersSnapshot {
+  const OrdersSnapshot(this.orders, this.generation);
+
+  final List<Order> orders;
+  final int generation;
+}
+
 abstract class OrdersRepository {
   /// Elenco aggiornato degli ordini visibili (RLS: lo staff vede solo la sua sede).
   /// Gli errori di caricamento arrivano come errori dello stream, che continua.
-  Stream<List<Order>> watchOrders();
+  Stream<OrdersSnapshot> watchOrders();
 
-  /// Chiede subito un nuovo caricamento a tutti gli stream attivi.
-  void refresh();
+  /// Chiede subito un nuovo caricamento a tutti gli stream attivi e restituisce
+  /// la generazione minima delle emissioni che ne riflettono il risultato.
+  int refresh();
 
   Future<void> accept(String orderId, {DateTime? promisedTime});
   Future<void> setStatus(String orderId, OrderStatus status);
@@ -59,8 +70,9 @@ class OrdersFeed {
     this.pollInterval = const Duration(seconds: 30),
     this.onStart,
     this.onStop,
+    this.nextGeneration,
   }) {
-    _controller = StreamController<List<Order>>(onListen: _start, onCancel: _stop);
+    _controller = StreamController<OrdersSnapshot>(onListen: _start, onCancel: _stop);
   }
 
   final Future<List<Order>> Function() fetch;
@@ -69,14 +81,16 @@ class OrdersFeed {
   final void Function(OrdersFeed feed)? onStart;
   final void Function(OrdersFeed feed)? onStop;
 
-  late final StreamController<List<Order>> _controller;
+  /// Contatore delle generazioni (condiviso dal repository); predefinito: interno.
+  final int Function()? nextGeneration;
+  late final StreamController<OrdersSnapshot> _controller;
   StreamSubscription<void>? _changesSub;
   Timer? _poll;
   bool _active = false;
   int _seq = 0;
   int _applied = 0;
 
-  Stream<List<Order>> get stream => _controller.stream;
+  Stream<OrdersSnapshot> get stream => _controller.stream;
 
   void _start() {
     _active = true;
@@ -97,18 +111,21 @@ class OrdersFeed {
     _changesSub = null;
   }
 
-  void refresh() {
-    if (!_active) return;
-    final mine = ++_seq;
+  /// Avvia un caricamento e ne restituisce la generazione (null se non attivo).
+  int? refresh() {
+    if (!_active) return null;
+    final mine = nextGeneration?.call() ?? _seq + 1;
+    _seq = mine;
     Future.sync(fetch).then((orders) {
       if (!_active || mine <= _applied) return;
       _applied = mine;
-      _controller.add(orders);
+      _controller.add(OrdersSnapshot(orders, mine));
     }, onError: (Object error, StackTrace stack) {
       if (!_active || mine <= _applied) return;
       _applied = mine;
       _controller.addError(error, stack);
     });
+    return mine;
   }
 }
 
@@ -119,19 +136,25 @@ class SupabaseOrdersRepository implements OrdersRepository {
   final Set<OrdersFeed> _feeds = {};
   int _channelSeq = 0;
 
+  /// Contatore condiviso da tutti i flussi (generazioni crescenti globali).
+  int _generation = 0;
+
   @override
-  Stream<List<Order>> watchOrders() => OrdersFeed(
+  Stream<OrdersSnapshot> watchOrders() => OrdersFeed(
         fetch: _fetchOrders,
         changes: _realtimeChanges(),
         onStart: _feeds.add,
         onStop: _feeds.remove,
+        nextGeneration: () => ++_generation,
       ).stream;
 
   @override
-  void refresh() {
+  int refresh() {
+    final next = _generation + 1;
     for (final f in _feeds.toList()) {
       f.refresh();
     }
+    return next;
   }
 
   /// Ordini non finali oppure creati nelle ultime 24 ore, più recenti prima.
@@ -179,9 +202,10 @@ class SupabaseOrdersRepository implements OrdersRepository {
     return controller.stream;
   }
 
+  /// Il refetch dopo la chiamata (riuscita o fallita) lo chiede la pagina con
+  /// [refresh], che usa la generazione restituita per sbloccare i pulsanti.
   Future<void> _rpc(String fn, Map<String, dynamic> params) async {
     await _client.rpc(fn, params: params);
-    refresh();
   }
 
   static String _utc(DateTime t) => t.toUtc().toIso8601String();

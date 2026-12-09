@@ -61,6 +61,25 @@ void main() {
   });
 
   group('OrdersFeed', () {
+    testWidgets('ogni emissione porta la generazione del suo caricamento', (tester) async {
+      final fetches = _Fetches();
+      var counter = 100; // contatore condiviso (come nel repository)
+      final feed = OrdersFeed(
+          fetch: fetches.call, changes: const Stream.empty(), nextGeneration: () => ++counter);
+      final got = <int>[];
+      final sub = feed.stream.listen((s) => got.add(s.generation));
+      await tester.pump();
+      final g = feed.refresh();
+      expect(g, 102);
+      fetches.pending[0].complete(const []);
+      await tester.pump();
+      fetches.pending[1].complete(const []);
+      await tester.pump();
+      expect(got, [101, 102]);
+      await sub.cancel();
+      expect(feed.refresh(), isNull); // non attivo: nessun caricamento
+    });
+
     final a = [buildOrder(id: 'a')];
     final b = [buildOrder(id: 'b')];
 
@@ -69,7 +88,7 @@ void main() {
       final changes = StreamController<void>.broadcast();
       final feed = OrdersFeed(fetch: fetches.call, changes: changes.stream);
       final got = <List<String>>[];
-      final sub = feed.stream.listen((l) => got.add(l.map((o) => o.id).toList()));
+      final sub = feed.stream.listen((l) => got.add(l.orders.map((o) => o.id).toList()));
       await tester.pump();
       expect(fetches.pending, hasLength(1));
       fetches.pending[0].complete(a);
@@ -110,7 +129,7 @@ void main() {
       final fetches = _Fetches();
       final feed = OrdersFeed(fetch: fetches.call, changes: const Stream.empty());
       final got = <List<String>>[];
-      final sub = feed.stream.listen((l) => got.add(l.map((o) => o.id).toList()));
+      final sub = feed.stream.listen((l) => got.add(l.orders.map((o) => o.id).toList()));
       await tester.pump();
       feed.refresh();
       expect(fetches.pending, hasLength(2));
@@ -130,7 +149,7 @@ void main() {
       final errors = <Object>[];
       final got = <List<String>>[];
       final sub = feed.stream
-          .listen((l) => got.add(l.map((o) => o.id).toList()), onError: errors.add);
+          .listen((l) => got.add(l.orders.map((o) => o.id).toList()), onError: errors.add);
       await tester.pump();
       fetches.pending[0].completeError(Exception('rete'));
       await tester.pump();

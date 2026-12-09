@@ -125,7 +125,7 @@ class OrderCard extends StatelessWidget {
                   style: text.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
               if (locationName != null)
                 Text(locationName!, style: text.titleMedium?.copyWith(color: scheme.secondary)),
-              Text('Ricevuto ${formatHm(order.createdAt)}', style: text.bodyMedium),
+              Text('Ricevuto ${formatWhen(order.createdAt, now)}', style: text.bodyMedium),
             ],
           ),
           const SizedBox(height: 8),

@@ -2,47 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'order_format.dart';
+import 'promised_time.dart';
 import 'order_models.dart';
 
-/// Un orario scelto prima di "adesso" vale per domani solo se cade entro
-/// queste ore da adesso (es. alle 23:50 si può promettere 00:20).
-const maxRolloverHours = 6;
-
-const futureTimeMessage = 'L\'orario deve essere futuro';
-
-/// Interpreta l'orario scelto (ora locale) rispetto ad [now]: oggi se è più
-/// tardi di adesso; altrimenti domani se dista al massimo [maxRolloverHours]
-/// ore (durata reale, corretta anche nei giorni del cambio d'ora); altrimenti
-/// null (non valido). Unica regola condivisa da tutti i dialoghi d'orario.
-DateTime? resolvePromisedTime(DateTime now, TimeOfDay picked) => resolvePromisedTimeIn(
-      now,
-      picked,
-      dateOf: (t) {
-        final l = t.toLocal();
-        return (year: l.year, month: l.month, day: l.day);
-      },
-      at: (y, mo, d, h, mi) => DateTime(y, mo, d, h, mi),
-    );
-
-/// Come [resolvePromisedTime] con il calendario locale iniettato ([dateOf]: data
-/// del calendario di un istante; [at]: istante di una data e ora del calendario).
-@visibleForTesting
-DateTime? resolvePromisedTimeIn(
-  DateTime now,
-  TimeOfDay picked, {
-  required ({int year, int month, int day}) Function(DateTime instant) dateOf,
-  required DateTime Function(int year, int month, int day, int hour, int minute) at,
-}) {
-  final d = dateOf(now);
-  final today = at(d.year, d.month, d.day, picked.hour, picked.minute);
-  if (today.isAfter(now)) return today;
-  final tomorrow = at(d.year, d.month, d.day + 1, picked.hour, picked.minute);
-  final ahead = tomorrow.difference(now);
-  if (ahead > Duration.zero && ahead <= const Duration(hours: maxRolloverHours)) {
-    return tomorrow;
-  }
-  return null;
-}
+export 'promised_time.dart';
 
 typedef TimePicker = Future<TimeOfDay?> Function(BuildContext context, TimeOfDay initial);
 
@@ -61,43 +24,76 @@ final timePickerProvider = Provider<TimePicker>(
       ),
 );
 
-TimeOfDay _timeOf(DateTime t) {
-  final l = t.toLocal();
-  return TimeOfDay(hour: l.hour, minute: l.minute);
-}
-
-/// `Pronto alle 14:30` oppure `Pronto domani alle 00:20 (22/10 00:20)`.
-String readyLabel(DateTime chosen, DateTime now) => isSameLocalDay(chosen, now)
-    ? 'Pronto alle ${formatHm(chosen)}'
-    : 'Pronto domani alle ${formatHm(chosen)} (${formatDayHm(chosen)})';
-
 const _quickMinutes = [10, 15, 20, 30, 45, 60];
 const _defaultLeadMinutes = 20;
 
 final _bigButton = FilledButton.styleFrom(minimumSize: const Size(120, 56));
 
-/// Logica condivisa: scelta dell'orario, validazione e messaggi.
+/// Logica condivisa: scelta del giorno (ordini programmati) e dell'orario,
+/// validazione e messaggi.
 mixin _PromisedTimeChoice<W extends ConsumerStatefulWidget> on ConsumerState<W> {
   DateTime? chosen;
   String? error;
 
+  /// Giorno scelto (data locale) quando [usesDay]; altrimenti null e vale la
+  /// regola del passaggio di giorno degli ordini `asap`.
+  DateTime? day;
+
+  /// Orario di riferimento dell'ordine (richiesto o promesso).
+  DateTime? get reference;
+
+  /// Ordini programmati: giorno esplicito, nessun passaggio di giorno.
+  bool get usesDay;
+
   DateTime now() => ref.read(clockProvider)();
 
-  /// Valore iniziale del selettore: l'orario scelto, [fallback] o adesso + 20 min
-  /// (dopo le 23:40 cade domani ed è comunque valido grazie al passaggio di giorno).
-  TimeOfDay initialTime([DateTime? fallback]) =>
-      _timeOf(chosen ?? fallback ?? now().add(const Duration(minutes: _defaultLeadMinutes)));
+  DateTime? get _futureReference {
+    final r = reference;
+    return r != null && r.isAfter(now()) ? r : null;
+  }
+
+  DateTime _defaultTime() =>
+      _futureReference ?? now().add(const Duration(minutes: _defaultLeadMinutes));
+
+  @override
+  void initState() {
+    super.initState();
+    // Giorno predefinito: quello (locale) del riferimento, se ancora futuro.
+    if (usesDay) day = localDateOf(_defaultTime());
+  }
+
+  /// Valore iniziale del selettore: l'orario scelto, il riferimento se futuro,
+  /// altrimenti adesso + 20 min (dopo le 23:40 resta valido grazie al passaggio
+  /// di giorno per gli `asap` e al giorno predefinito per i programmati).
+  TimeOfDay initialTime() => timeOfLocal(chosen ?? _defaultTime());
 
   void applyPicked(TimeOfDay picked) {
-    final resolved = resolvePromisedTime(now(), picked);
+    final resolved = resolvePromisedTime(now(), picked, day: usesDay ? day : null);
     setState(() {
       chosen = resolved;
       error = resolved == null ? futureTimeMessage : null;
     });
   }
 
-  Future<void> pickTime([DateTime? fallback]) async {
-    final picked = await ref.read(timePickerProvider)(context, initialTime(fallback));
+  /// Cambio di giorno: si tiene l'ora scelta (o quella di riferimento).
+  void selectDay(DateTime d) {
+    setState(() => day = d);
+    final base = chosen ?? reference;
+    if (base != null) applyPicked(timeOfLocal(base));
+  }
+
+  /// Scorciatoie: minuti aggiunti al più tardi fra adesso e il riferimento,
+  /// con la data risultante.
+  void quick(int minutes) {
+    final t = _defaultTimeBase().add(Duration(minutes: minutes));
+    if (usesDay) setState(() => day = localDateOf(t));
+    applyPicked(timeOfLocal(t));
+  }
+
+  DateTime _defaultTimeBase() => _futureReference ?? now();
+
+  Future<void> pickTime() async {
+    final picked = await ref.read(timePickerProvider)(context, initialTime());
     if (picked == null || !mounted) return;
     applyPicked(picked);
   }
@@ -113,13 +109,37 @@ mixin _PromisedTimeChoice<W extends ConsumerStatefulWidget> on ConsumerState<W> 
     return false;
   }
 
-  Widget chooser(BuildContext context, {required String pickLabel, DateTime? fallback}) {
+  Widget chooser(BuildContext context, {required String pickLabel}) {
     final theme = Theme.of(context);
     final c = chosen;
+    final at = now();
+    final selectedDay = day;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (usesDay && selectedDay != null) ...[
+          Text('Giorno', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i <= maxScheduleDays; i++)
+                Builder(builder: (context) {
+                  final l = at.toLocal();
+                  final d = DateTime(l.year, l.month, l.day + i, 12);
+                  return ChoiceChip(
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    label: Text(dayChipLabel(d, at)),
+                    selected: isSameLocalDay(d, selectedDay),
+                    onSelected: (_) => selectDay(d),
+                  );
+                }),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -127,7 +147,7 @@ mixin _PromisedTimeChoice<W extends ConsumerStatefulWidget> on ConsumerState<W> 
             for (final m in _quickMinutes)
               OutlinedButton(
                 style: OutlinedButton.styleFrom(minimumSize: const Size(72, 48)),
-                onPressed: () => applyPicked(_timeOf(now().add(Duration(minutes: m)))),
+                onPressed: () => quick(m),
                 child: Text('+$m min'),
               ),
           ],
@@ -135,13 +155,13 @@ mixin _PromisedTimeChoice<W extends ConsumerStatefulWidget> on ConsumerState<W> 
         const SizedBox(height: 12),
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-          onPressed: () => pickTime(fallback),
+          onPressed: pickTime,
           icon: const Icon(Icons.schedule),
           label: Text(pickLabel),
         ),
         if (c != null) ...[
           const SizedBox(height: 12),
-          Text(readyLabel(c, now()),
+          Text(readyLabel(c, at),
               style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
         ],
         if (error != null) ...[
@@ -185,6 +205,12 @@ class _AcceptOrderDialogState extends ConsumerState<AcceptOrderDialog>
   DateTime? get _requested =>
       widget.order.timeMode == TimeMode.scheduled ? widget.order.requestedTime : null;
 
+  @override
+  DateTime? get reference => _requested;
+
+  @override
+  bool get usesDay => widget.order.timeMode == TimeMode.scheduled;
+
   bool _requestedUsable(DateTime at) {
     final r = _requested;
     return r != null && !_requestedExpired && r.isAfter(at);
@@ -194,9 +220,7 @@ class _AcceptOrderDialogState extends ConsumerState<AcceptOrderDialog>
     final c = chosen;
     if (c != null) {
       if (!stillFuture()) return;
-      final r = _requested;
-      Navigator.of(context)
-          .pop(AcceptDecision(r != null && c.isAtSameMomentAs(r) ? null : c));
+      Navigator.of(context).pop(AcceptDecision(c));
       return;
     }
     if (_requestedUsable(now())) {
@@ -224,8 +248,19 @@ class _AcceptOrderDialogState extends ConsumerState<AcceptOrderDialog>
               Text('Ordine "prima possibile": indica quando sarà pronto',
                   style: theme.textTheme.titleMedium)
             else ...[
-              Text('Richiesto per le ${formatWhen(requested, at)}',
-                  style: theme.textTheme.titleLarge),
+              Text(
+                  isSameLocalDay(requested, at)
+                      ? 'Richiesto per le ${formatHm(requested)}'
+                      : 'Richiesto per il ${twoDigits(requested.toLocal().day)}/'
+                          '${twoDigits(requested.toLocal().month)} alle ${formatHm(requested)}',
+                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+              if (usable && chosen == null && error == null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(readyLabel(requested, at),
+                      style: theme.textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.bold)),
+                ),
               if (!usable)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -235,9 +270,7 @@ class _AcceptOrderDialogState extends ConsumerState<AcceptOrderDialog>
                 ),
             ],
             const SizedBox(height: 16),
-            chooser(context,
-                pickLabel: usable ? 'Cambia orario' : 'Scegli orario',
-                fallback: usable ? requested : null),
+            chooser(context, pickLabel: usable ? 'Cambia orario' : 'Scegli orario'),
           ],
         ),
       ),
@@ -275,6 +308,18 @@ class PromisedTimeDialog extends ConsumerStatefulWidget {
 
 class _PromisedTimeDialogState extends ConsumerState<PromisedTimeDialog>
     with _PromisedTimeChoice<PromisedTimeDialog> {
+  @override
+  DateTime? get reference => widget.order.promisedTime ?? widget.order.requestedTime;
+
+  /// Programmati: sempre il giorno esplicito. `asap`: regola del passaggio di
+  /// giorno, salvo un orario attuale oltre quella finestra.
+  @override
+  bool get usesDay {
+    if (widget.order.timeMode == TimeMode.scheduled) return true;
+    final r = reference;
+    return r != null && r.difference(now()) > const Duration(hours: maxRolloverHours);
+  }
+
   bool get _unchanged {
     final c = chosen;
     final current = widget.order.promisedTime;

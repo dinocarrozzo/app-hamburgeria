@@ -54,8 +54,8 @@ class PageHarness {
     await tester.pump();
   }
 
-  Future<void> emit(WidgetTester tester, List<Order> orders) async {
-    repo.emit(orders);
+  Future<void> emit(WidgetTester tester, List<Order> orders, {int? generation}) async {
+    repo.emit(orders, generation: generation);
     await tester.pump();
     await tester.pump();
   }

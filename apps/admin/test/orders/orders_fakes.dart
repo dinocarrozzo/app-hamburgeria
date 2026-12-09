@@ -62,7 +62,7 @@ Order buildOrder({
     });
 
 class FakeOrdersRepository implements OrdersRepository {
-  final controller = StreamController<List<Order>>.broadcast();
+  final controller = StreamController<OrdersSnapshot>.broadcast();
   final List<String> calls = [];
   final List<({String id, DateTime? time})> accepted = [];
   final List<({String id, OrderStatus status})> statuses = [];
@@ -70,6 +70,9 @@ class FakeOrdersRepository implements OrdersRepository {
   final List<String> cancelled = [];
   final List<({String id, bool enabled})> enabledCalls = [];
   int refreshCount = 0;
+
+  /// Generazione dell'ultimo refetch richiesto (come il contatore del repository reale).
+  int generation = 0;
   int loadLocationsCount = 0;
 
   List<LocationInfo> locations = const [];
@@ -78,13 +81,18 @@ class FakeOrdersRepository implements OrdersRepository {
   Object? enabledError;
   Completer<void>? enabledGate;
 
-  void emit(List<Order> orders) => controller.add(orders);
+  /// Senza [generation] l'emissione è il risultato del refetch più recente.
+  void emit(List<Order> orders, {int? generation}) =>
+      controller.add(OrdersSnapshot(orders, generation ?? this.generation));
 
   @override
-  Stream<List<Order>> watchOrders() => controller.stream;
+  Stream<OrdersSnapshot> watchOrders() => controller.stream;
 
   @override
-  void refresh() => refreshCount++;
+  int refresh() {
+    refreshCount++;
+    return ++generation;
+  }
 
   Future<void> _call(String name) async {
     calls.add(name);
