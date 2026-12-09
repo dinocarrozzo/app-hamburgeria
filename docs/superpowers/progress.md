@@ -19,7 +19,7 @@ Regola: ogni task completato e revisionato viene committato e spinto sul ramo `f
 | 12 Pannello: fedeltà e novità (+ ritocchi Task 11) | implementato, in attesa di revisione (08_menu_admin 178 asserzioni; 448 test Flutter, anche con TZ=Europe/Rome) |
 | 13 Seed, e2e SQL, guida alla pubblicazione (FCM) | implementato, in attesa di revisione (seed idempotente; e2e-sql 127 asserzioni, provato che fallisce con attesi sbagliati; README con guida al deploy e checklist di staging; nulla verificato su Supabase/Firebase/Android reali) |
 | Revisione finale Fase 1 | completata e passata finale approvata (nessun Critical/Important); Fase 1 unita in `main` |
-| 14 App Android (FCM, canale, tap) | da fare |
+| 14 App Android per i tablet (build APK, FCM, canale, tap, buffer cold-start, retry registrazione) | in corso (ramo `app-android`; abilitato dl.google.com nell'ambiente per l'Android SDK) |
 
 
 ## Estensione rider/notifiche/promozioni
