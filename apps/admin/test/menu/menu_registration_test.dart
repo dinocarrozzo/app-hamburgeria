@@ -1,17 +1,31 @@
+import 'package:admin/loyalty/loyalty_page.dart';
 import 'package:admin/main.dart';
 import 'package:admin/menu/menu_page.dart';
+import 'package:admin/news/news_page.dart';
 import 'package:admin/shell/admin_shell.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+Future<Widget> build(WidgetTester tester, AdminSection section) async {
+  expect(adminPages.keys, contains(section));
+  late Widget page;
+  await tester.pumpWidget(Builder(builder: (context) {
+    page = adminPages[section]!(context);
+    return const SizedBox.shrink();
+  }));
+  return page;
+}
+
 void main() {
   testWidgets('la sezione Menu è registrata in main.dart con MenuPage', (tester) async {
-    expect(adminPages.keys, contains(AdminSection.menu));
-    late Widget page;
-    await tester.pumpWidget(Builder(builder: (context) {
-      page = adminPages[AdminSection.menu]!(context);
-      return const SizedBox.shrink();
-    }));
-    expect(page, isA<MenuPage>());
+    expect(await build(tester, AdminSection.menu), isA<MenuPage>());
+  });
+
+  testWidgets('la sezione Fedeltà è registrata in main.dart con LoyaltyPage', (tester) async {
+    expect(await build(tester, AdminSection.loyalty), isA<LoyaltyPage>());
+  });
+
+  testWidgets('la sezione Novità è registrata in main.dart con NewsPage', (tester) async {
+    expect(await build(tester, AdminSection.news), isA<NewsPage>());
   });
 }

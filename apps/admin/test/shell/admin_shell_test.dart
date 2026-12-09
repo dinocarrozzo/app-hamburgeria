@@ -74,6 +74,33 @@ void main() {
     expect(find.text('Amministratore'), findsOneWidget);
   });
 
+  testWidgets('staff: nessuna voce "Fedeltà" né "Novità", nemmeno con le pagine registrate', (tester) async {
+    await pumpShell(tester, profile: staffProfile, pages: {
+      AdminSection.orders: (_) => const Text('PAGINA ORDINI'),
+      AdminSection.loyalty: (_) => const Text('PAGINA FEDELTA'),
+      AdminSection.news: (_) => const Text('PAGINA NOVITA'),
+    });
+    expect(find.text('Fedeltà'), findsNothing);
+    expect(find.text('Novità'), findsNothing);
+    expect(find.text('Ordini'), findsOneWidget);
+    expect(find.text('Menu'), findsOneWidget);
+    expect(find.text('PAGINA FEDELTA', skipOffstage: false), findsNothing);
+    expect(find.text('PAGINA NOVITA', skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('admin: vede Fedeltà e Novità e le apre', (tester) async {
+    await pumpShell(tester, profile: adminProfile, pages: {
+      AdminSection.loyalty: (_) => const Text('PAGINA FEDELTA'),
+      AdminSection.news: (_) => const Text('PAGINA NOVITA'),
+    });
+    await tester.tap(find.text('Fedeltà'));
+    await tester.pump();
+    expect(find.text('PAGINA FEDELTA'), findsOneWidget);
+    await tester.tap(find.text('Novità'));
+    await tester.pump();
+    expect(find.text('PAGINA NOVITA'), findsOneWidget);
+  });
+
   testWidgets('sezione senza pagina: "In arrivo"', (tester) async {
     await pumpShell(tester);
     expect(find.text('In arrivo'), findsOneWidget);

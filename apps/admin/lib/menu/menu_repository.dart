@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/expect_row.dart';
 import '../orders/order_models.dart' show LocationInfo;
 import 'menu_models.dart';
 
@@ -104,13 +105,13 @@ class SupabaseMenuRepository implements MenuRepository {
     if (id == null) {
       await _client.from('categories').insert(draft.toRow());
     } else {
-      await _expectRow(_client.from('categories').update(draft.toRow()).eq('id', id).select('id'));
+      await expectRow(_client.from('categories').update(draft.toRow()).eq('id', id).select('id'));
     }
   }
 
   @override
   Future<void> deleteCategory(String id) =>
-      _expectRow(_client.from('categories').delete().eq('id', id).select('id'));
+      expectRow(_client.from('categories').delete().eq('id', id).select('id'));
 
   @override
   Future<String> saveProduct(ProductDraft draft) async {
@@ -120,7 +121,7 @@ class SupabaseMenuRepository implements MenuRepository {
 
   @override
   Future<void> deleteProduct(String id) =>
-      _expectRow(_client.from('products').delete().eq('id', id).select('id'));
+      expectRow(_client.from('products').delete().eq('id', id).select('id'));
 
   @override
   Future<void> setAvailability(
@@ -159,18 +160,11 @@ class SupabaseMenuRepository implements MenuRepository {
 
   @override
   Future<void> removeFromLocation({required String locationId, required String productId}) async {
-    await _expectRow(_client
+    await expectRow(_client
         .from('location_products')
         .delete()
         .eq('location_id', locationId)
         .eq('product_id', productId)
         .select('product_id'));
-  }
-
-  /// Con RLS un UPDATE/DELETE senza permesso (o su una riga già sparita) tocca 0 righe
-  /// senza errore: diventa un errore (messaggio generico) invece di un finto successo.
-  Future<void> _expectRow(Future<List<Map<String, dynamic>>> request) async {
-    final rows = await request;
-    if (rows.isEmpty) throw StateError('nessuna riga modificata');
   }
 }
