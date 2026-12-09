@@ -156,6 +156,42 @@ void main() {
       expect(inTile('p-2', find.textContaining('Prezzo base')), findsNothing);
     });
 
+    testWidgets('prezzo in sede: con un\'altra azione in corso Salva è disabilitato e il testo resta',
+        (tester) async {
+      final repo = FakeMenuRepository()..removeGate = Completer<void>();
+      await pumpMenuPage(tester, profile: adminProfile, repo: repo);
+      final f = find.byKey(const ValueKey('price-override-p-2'));
+      await tester.enterText(f, '5');
+      await tester.pump();
+      IconButton save() =>
+          tester.widget<IconButton>(find.byKey(const ValueKey('save-price-p-2')));
+      expect(save().onPressed, isNotNull, reason: 'a riposo Salva è attivo');
+
+      await tester.tap(find.byKey(const ValueKey('remove-from-location-p-1')));
+      await tester.pumpAndSettle();
+      await confirm(tester, 'Togli');
+      await tester.pump();
+      expect(repo.calls, contains('remove:loc-1:p-1'));
+
+      expect(save().onPressed, isNull, reason: 'azione in corso: Salva disabilitato');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(repo.priceCalls, isEmpty, reason: 'invio da tastiera ignorato');
+      expect(tester.widget<TextField>(f).controller!.text, '5', reason: 'il testo non viene azzerato');
+
+      repo.removeGate!.complete();
+      await tester.pumpAndSettle();
+      expect(save().onPressed, isNotNull);
+    });
+
+    testWidgets('interruttore: etichetta di accessibilità con il nome del prodotto', (tester) async {
+      await pumpMenuPage(tester, profile: adminProfile);
+      final handle = tester.ensureSemantics();
+      expect(find.bySemanticsLabel('Classic: disponibile'), findsOneWidget);
+      expect(find.bySemanticsLabel('Cola: disponibile'), findsOneWidget);
+      handle.dispose();
+    });
+
     testWidgets('prezzo in sede: salvataggio fallito ripristina il valore salvato', (tester) async {
       final repo = FakeMenuRepository()..priceError = pgCode('forbidden');
       await pumpMenuPage(tester, profile: adminProfile, repo: repo);

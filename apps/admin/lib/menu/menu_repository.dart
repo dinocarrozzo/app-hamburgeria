@@ -159,11 +159,12 @@ class SupabaseMenuRepository implements MenuRepository {
 
   @override
   Future<void> removeFromLocation({required String locationId, required String productId}) async {
-    await _client
+    await _expectRow(_client
         .from('location_products')
         .delete()
         .eq('location_id', locationId)
-        .eq('product_id', productId);
+        .eq('product_id', productId)
+        .select('product_id'));
   }
 
   /// Con RLS un UPDATE/DELETE senza permesso (o su una riga già sparita) tocca 0 righe

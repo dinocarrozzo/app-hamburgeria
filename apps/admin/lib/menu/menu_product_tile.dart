@@ -24,6 +24,7 @@ class MenuProductTile extends StatelessWidget {
     this.onAssign,
     this.onRemove,
     this.onSavePrice,
+    this.busy = false,
   });
 
   final Product product;
@@ -44,6 +45,10 @@ class MenuProductTile extends StatelessWidget {
 
   /// Salva il prezzo in sede (null = nessun override); `true` se riuscito.
   final Future<bool> Function(int? cents)? onSavePrice;
+
+  /// Un'altra azione dell'admin è in corso: il salvataggio del prezzo resta disabilitato
+  /// (il campo non viene azzerato in silenzio).
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -84,10 +89,13 @@ class MenuProductTile extends StatelessWidget {
           children: [
             Text(available ? 'Disponibile' : 'Esaurito', style: text.titleMedium),
             const SizedBox(width: 8),
-            Switch(
-              key: ValueKey('available-${product.id}'),
-              value: available,
-              onChanged: pending ? null : onAvailabilityChanged,
+            Semantics(
+              label: '${product.name}: ${available ? 'disponibile' : 'esaurito'}',
+              child: Switch(
+                key: ValueKey('available-${product.id}'),
+                value: available,
+                onChanged: pending ? null : onAvailabilityChanged,
+              ),
             ),
           ],
         ),
@@ -98,6 +106,7 @@ class MenuProductTile extends StatelessWidget {
           savedCents: override,
           basePriceCents: product.basePriceCents,
           onSave: onSavePrice!,
+          busy: busy,
         ),
       if (isAdmin && entry == null)
         OutlinedButton.icon(
@@ -165,9 +174,11 @@ class LocationPriceField extends StatefulWidget {
     required this.savedCents,
     required this.basePriceCents,
     required this.onSave,
+    this.busy = false,
   });
 
   final String productId;
+  final bool busy;
   final int? savedCents;
   final int basePriceCents;
   final Future<bool> Function(int? cents) onSave;
@@ -205,7 +216,7 @@ class _LocationPriceFieldState extends State<LocationPriceField> {
   }
 
   Future<void> _submit() async {
-    if (_saving) return;
+    if (_saving || widget.busy) return;
     final text = _controller.text.trim();
     final int? cents;
     if (text.isEmpty) {
@@ -252,7 +263,7 @@ class _LocationPriceFieldState extends State<LocationPriceField> {
           suffixIcon: IconButton(
             key: ValueKey('save-price-${widget.productId}'),
             tooltip: 'Salva prezzo',
-            onPressed: _saving ? null : _submit,
+            onPressed: _saving || widget.busy ? null : _submit,
             icon: const Icon(Icons.check),
           ),
         ),

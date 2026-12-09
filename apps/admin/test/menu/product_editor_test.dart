@@ -132,6 +132,7 @@ void main() {
       (key: 'product-image', value: 'www.x.it', error: 'Indirizzo http(s) non valido', needsGroup: false, needsIngredient: false),
       (key: 'group-0-name', value: '', error: 'Obbligatorio', needsGroup: true, needsIngredient: false),
       (key: 'group-0-min', value: '3', error: 'Minimo oltre il massimo', needsGroup: true, needsIngredient: false),
+      (key: 'group-0-min', value: '2', error: 'Minimo oltre il numero di opzioni', needsGroup: true, needsIngredient: false),
       (key: 'group-0-min', value: '-1', error: 'Numero intero ≥ 0', needsGroup: true, needsIngredient: false),
       (key: 'group-0-max', value: '1,5', error: 'Numero intero ≥ 0', needsGroup: true, needsIngredient: false),
       (key: 'option-0-0-name', value: ' ', error: 'Obbligatorio', needsGroup: true, needsIngredient: false),
@@ -168,6 +169,35 @@ void main() {
         expect(h.repo.savedProducts, isEmpty);
       });
     }
+  });
+
+  testWidgets('gruppo: minimo = numero di opzioni ok, massimo oltre le opzioni ok, minimo oltre no',
+      (tester) async {
+    final h = EditorHarness();
+    await h.open(tester);
+    await fillValidNew(tester);
+    await tester.tap(field('add-group'));
+    await tester.pump();
+    await enter(tester, 'group-0-name', 'Extra');
+    await enter(tester, 'group-0-max', '5');
+    expect(saveEnabled(tester), isTrue, reason: 'max 5 con 0 opzioni e min 0: ammesso');
+    await enter(tester, 'group-0-min', '1');
+    expect(saveEnabled(tester), isFalse, reason: 'min 1 senza opzioni');
+    expect(find.descendant(of: field('group-0-min'), matching: find.text('Minimo oltre il numero di opzioni')),
+        findsOneWidget);
+    await tester.tap(field('add-option-0'));
+    await tester.pump();
+    await enter(tester, 'option-0-0-name', 'bacon');
+    expect(saveEnabled(tester), isTrue, reason: 'min 1 con 1 opzione');
+    await enter(tester, 'group-0-min', '2');
+    expect(saveEnabled(tester), isFalse, reason: 'min 2 con 1 opzione');
+    await tester.tap(field('add-option-0'));
+    await tester.pump();
+    await enter(tester, 'option-0-1-name', 'uovo');
+    expect(saveEnabled(tester), isTrue, reason: 'min 2 con 2 opzioni');
+    await tester.tap(field('remove-option-0-1'));
+    await tester.pump();
+    expect(saveEnabled(tester), isFalse, reason: 'tolta un\'opzione: di nuovo min 2 con 1');
   });
 
   testWidgets('modifica: campi precompilati, aggiunte e rimozioni, id conservati nel JSON',

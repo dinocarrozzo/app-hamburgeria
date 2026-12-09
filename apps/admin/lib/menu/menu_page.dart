@@ -316,6 +316,7 @@ class _MenuViewState extends ConsumerState<MenuView> {
       onAssign: !_isAdmin || _busy ? null : () => _assign(locationId, p),
       onRemove: !_isAdmin || _busy ? null : () => _remove(locationId, p),
       onSavePrice: _isAdmin ? (cents) => _savePrice(locationId, p, cents) : null,
+      busy: _busy,
     );
   }
 }

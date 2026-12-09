@@ -76,6 +76,9 @@ class GroupForm {
     if (lo == null) return 'Numero intero ≥ 0';
     final hi = _int(max.text);
     if (hi != null && lo > hi) return 'Minimo oltre il massimo';
+    // come save_product: un minimo oltre il numero di opzioni (tutte, anche non disponibili)
+    // non è mai soddisfacibile; un massimo oltre il numero di opzioni resta ammesso.
+    if (lo > options.length) return 'Minimo oltre il numero di opzioni';
     return null;
   }
 

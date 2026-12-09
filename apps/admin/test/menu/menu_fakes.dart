@@ -83,6 +83,7 @@ class FakeMenuRepository implements MenuRepository {
   Object? priceError;
   Object? deleteCategoryError;
   Object? deleteProductError;
+  Completer<void>? removeGate;
 
   @override
   Future<List<Category>> categories() async {
@@ -174,6 +175,7 @@ class FakeMenuRepository implements MenuRepository {
   @override
   Future<void> removeFromLocation({required String locationId, required String productId}) async {
     calls.add('remove:$locationId:$productId');
+    await removeGate?.future;
     locationProductList = [
       for (final lp in locationProductList)
         if (!(lp.locationId == locationId && lp.productId == productId)) lp,
