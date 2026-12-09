@@ -143,28 +143,27 @@ void main() {
   });
 
   group('pubblicazione', () {
-    testWidgets('"Pubblica subito": published_at = ora dell\'orologio, tutte le sedi, UTC', (tester) async {
+    testWidgets('"Pubblica subito": nessuna data inviata (la mette il database), tutte le sedi', (tester) async {
       final repo = await pumpNews(tester);
       await openNew(tester);
       await fillValid(tester);
       await save(tester);
       final s = repo.saved.single;
       expect(s.id, isNull, reason: 'insert');
-      expect(s.publishedAt, fixedNow);
+      expect(s.publishedAt, isNull);
       expect(s.locationId, isNull);
-      expect(s.toRow()['published_at'], fixedNow.toUtc().toIso8601String());
-      expect(s.toRow()['published_at'], endsWith('Z'));
+      expect(s.toRow().containsKey('published_at'), isFalse, reason: 'il corpo della richiesta non ha published_at');
       expect(repo.listCalls, 2, reason: 'caricamento + ricarica dopo la scrittura');
     });
 
-    testWidgets('l\'orologio avanza fra apertura e invio: vale l\'ora dell\'invio', (tester) async {
+    testWidgets('l\'orologio non conta per "Pubblica subito": nessuna data inviata', (tester) async {
       var now = fixedNow;
       final repo = await pumpNews(tester, clock: () => now);
       await openNew(tester);
       await fillValid(tester);
       now = fixedNow.add(const Duration(minutes: 7));
       await save(tester);
-      expect(repo.saved.single.publishedAt, fixedNow.add(const Duration(minutes: 7)));
+      expect(repo.saved.single.publishedAt, isNull);
     });
 
     testWidgets('"Programma": data e ora scelte, nel futuro, salvate in UTC', (tester) async {
@@ -230,7 +229,7 @@ void main() {
       await tester.pump();
       expect(saveEnabled(tester), isTrue);
       await save(tester);
-      expect(repo.saved.single.publishedAt, fixedNow);
+      expect(repo.saved.single.publishedAt, isNull);
     });
 
     testWidgets('i selettori reali si aprono', (tester) async {
@@ -266,7 +265,7 @@ void main() {
       expect(s.id, 'n1', reason: 'update');
       expect(s.title, 'Vecchia corretta');
       expect(s.publishedAt, old, reason: 'data invariata');
-      expect(s.toRow()['published_at'], old.toUtc().toIso8601String());
+      expect(s.toRow()['published_at'], old.toUtc().toIso8601String(), reason: 'stessa data, in UTC');
     });
 
     testWidgets('novità ancora programmata: precompilata e validata contro l\'orologio', (tester) async {

@@ -47,7 +47,7 @@ void main() {
       final (ok, http1) = repoReturning([
         {'id': 'r1'}
       ]);
-      await ok.saveRule(rule);
+      expect(await ok.saveRule(rule), 'r1');
       final req = http1.requests.single as http.Request;
       expect(req.method, 'PATCH');
       expect(req.url.queryParameters['id'], 'eq.r1');
@@ -59,11 +59,21 @@ void main() {
     });
 
     test('saveRule senza id: POST con category_ids null per "tutte"', () async {
-      final (repo, h) = repoReturning(<Object>[]);
-      await repo.saveRule(const LoyaltyRule(
+      final (repo, h) = repoReturning([
+        {'id': 'new-id'}
+      ]);
+      final id = await repo.saveRule(const LoyaltyRule(
           mode: LoyaltyMode.perEuro, pointsPerUnit: 1, categoryIds: null, active: true));
+      expect(id, 'new-id', reason: 'l\'id della riga inserita');
       final req = h.requests.single as http.Request;
       expect(req.method, 'POST');
+      expect(req.headers['Prefer'], contains('return=representation'));
+      expect(req.url.queryParameters['select'], 'id');
+      final (none, _) = repoReturning(<Object>[]);
+      await expectLater(
+          none.saveRule(const LoyaltyRule(
+              mode: LoyaltyMode.perEuro, pointsPerUnit: 1, categoryIds: null, active: true)),
+          throwsStateError);
       expect(jsonDecode(req.body),
           {'mode': 'per_euro', 'points_per_unit': 1, 'category_ids': null, 'active': true});
     });
@@ -84,7 +94,7 @@ void main() {
       final r = await repo.activeRule();
       expect((r!.id, r.active), ('r1', false), reason: 'senza regola attiva torna la riga inattiva');
       final url = h.requests.single.url;
-      expect(url.queryParameters['order'], startsWith('active.desc'));
+      expect(url.queryParameters['order'], 'active.desc.nullslast,id.asc.nullslast', reason: 'ordinamento deterministico');
       expect(url.queryParameters['limit'], '1');
       final (none, _) = repoReturning(<Object>[]);
       expect(await none.activeRule(), isNull);
@@ -119,15 +129,17 @@ void main() {
       await ok.deleteReward('w1');
     });
 
-    test('rewards e categories leggono le righe', () async {
-      final (r, _) = repoReturning([
+    test('rewards e categories leggono le righe, in ordine crescente', () async {
+      final (r, rh) = repoReturning([
         {'id': 'w1', 'name': 'Bibita', 'points_cost': 50, 'active': false}
       ]);
       expect((await r.rewards()).single.active, isFalse);
-      final (c, _) = repoReturning([
+      expect(rh.requests.single.url.queryParameters['order'], 'points_cost.asc.nullslast,name.asc.nullslast');
+      final (c, ch) = repoReturning([
         {'id': 'c1', 'name': 'Panini', 'sort_order': 1}
       ]);
       expect((await c.categories()).single.name, 'Panini');
+      expect(ch.requests.single.url.queryParameters['order'], 'sort_order.asc.nullslast,name.asc.nullslast');
     });
   });
 }

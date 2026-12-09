@@ -32,6 +32,18 @@ class _FakeHttp extends http.BaseClient {
 }
 
 void main() {
+  test('le liste sono ordinate in modo crescente (il default di supabase è decrescente)', () async {
+    final (r1, h1) = repoReturning(<Object>[]);
+    await r1.categories();
+    expect(h1.requests.single.url.queryParameters['order'], 'sort_order.asc.nullslast,name.asc.nullslast');
+    final (r2, h2) = repoReturning(<Object>[]);
+    await r2.products();
+    expect(h2.requests.single.url.queryParameters['order'], 'name.asc.nullslast');
+    final (r3, h3) = repoReturning(<Object>[]);
+    await r3.locations();
+    expect(h3.requests.single.url.queryParameters['order'], 'name.asc.nullslast');
+  });
+
   group('zero righe toccate -> errore (RLS o riga sparita), mai un finto successo', () {
     final cases = <String, Future<void> Function(SupabaseMenuRepository)>{
       'deleteCategory': (r) => r.deleteCategory('c1'),

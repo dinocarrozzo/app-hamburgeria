@@ -39,6 +39,8 @@ class FakeLoyaltyRepository implements LoyaltyRepository {
   Object? saveRewardError;
   Object? deleteRewardError;
   Object? loadError;
+  /// Se valorizzato, activeRule() lancia dopo il primo caricamento riuscito (ricarica fallita).
+  Object? reloadError;
   Completer<void>? ruleGate;
   int ruleLoads = 0;
   int rewardLoads = 0;
@@ -52,11 +54,12 @@ class FakeLoyaltyRepository implements LoyaltyRepository {
     await _latency();
     ruleLoads++;
     if (loadError != null) throw loadError!;
+    if (reloadError != null && ruleLoads > 1) throw reloadError!;
     return rule;
   }
 
   @override
-  Future<void> saveRule(LoyaltyRule r) async {
+  Future<String> saveRule(LoyaltyRule r) async {
     calls.add('saveRule:${r.id}');
     savedRules.add(r);
     await ruleGate?.future;
@@ -67,6 +70,7 @@ class FakeLoyaltyRepository implements LoyaltyRepository {
         pointsPerUnit: r.pointsPerUnit,
         categoryIds: r.categoryIds,
         active: r.active);
+    return rule!.id!;
   }
 
   @override

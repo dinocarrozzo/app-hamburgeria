@@ -11,8 +11,10 @@ abstract class LoyaltyRepository {
   /// modifica sul posto); null se non c'è alcuna regola.
   Future<LoyaltyRule?> activeRule();
 
-  /// Update se la regola ha un id, insert altrimenti.
-  Future<void> saveRule(LoyaltyRule rule);
+  /// Update se la regola ha un id, insert altrimenti. Restituisce l'id della riga scritta
+  /// (quello della riga inserita): la pagina lo usa subito, così una ricarica fallita non
+  /// può portare a un secondo insert.
+  Future<String> saveRule(LoyaltyRule rule);
   Future<List<Reward>> rewards();
 
   /// Update se il premio ha un id, insert altrimenti.
@@ -50,18 +52,21 @@ class SupabaseLoyaltyRepository implements LoyaltyRepository {
         .from('loyalty_rules')
         .select('id, mode, points_per_unit, category_ids, active')
         .order('active', ascending: false)
+        .order('id', ascending: true)
         .limit(1);
     return rows.isEmpty ? null : LoyaltyRule.fromJson(rows.first);
   }
 
   @override
-  Future<void> saveRule(LoyaltyRule rule) async {
+  Future<String> saveRule(LoyaltyRule rule) async {
     final id = rule.id;
     if (id == null) {
-      await _client.from('loyalty_rules').insert(rule.toRow());
-    } else {
-      await expectRow(_client.from('loyalty_rules').update(rule.toRow()).eq('id', id).select('id'));
+      final rows = await _client.from('loyalty_rules').insert(rule.toRow()).select('id');
+      if (rows.isEmpty) throw StateError('nessuna riga inserita');
+      return rows.first['id'] as String;
     }
+    await expectRow(_client.from('loyalty_rules').update(rule.toRow()).eq('id', id).select('id'));
+    return id;
   }
 
   @override
@@ -69,8 +74,8 @@ class SupabaseLoyaltyRepository implements LoyaltyRepository {
     final rows = await _client
         .from('rewards')
         .select('id, name, points_cost, active')
-        .order('points_cost')
-        .order('name');
+        .order('points_cost', ascending: true)
+        .order('name', ascending: true);
     return [for (final r in rows) Reward.fromJson(r)];
   }
 
@@ -93,8 +98,8 @@ class SupabaseLoyaltyRepository implements LoyaltyRepository {
     final rows = await _client
         .from('categories')
         .select('id, name, sort_order')
-        .order('sort_order')
-        .order('name');
+        .order('sort_order', ascending: true)
+        .order('name', ascending: true);
     return [for (final r in rows) Category.fromJson(r)];
   }
 }

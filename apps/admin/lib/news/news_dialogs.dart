@@ -63,7 +63,7 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
       _publish = _Publish.now;
     } else if (e.isScheduled(ref.read(clockProvider)())) {
       _publish = _Publish.schedule;
-      final local = e.publishedAt.toLocal();
+      final local = e.publishedAt!.toLocal();
       _date = DateTime(local.year, local.month, local.day);
       _time = TimeOfDay(hour: local.hour, minute: local.minute);
     } else {
@@ -133,7 +133,9 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
     _done = true;
     final image = _image.text.trim();
     final publishedAt = switch (_publish) {
-      _Publish.now => now,
+      // Nuova novità: nessuna data inviata, la mette il database (now()). In modifica (es. una
+      // programmata da anticipare) serve l'istante esplicito.
+      _Publish.now => widget.existing == null ? null : now,
       _Publish.schedule => _scheduled!,
       _Publish.keep => widget.existing!.publishedAt,
     };
@@ -224,7 +226,7 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
               Text('Pubblicazione', style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 8),
               if (_publish == _Publish.keep)
-                Text('Già pubblicata il ${formatNewsDate(widget.existing!.publishedAt)}',
+                Text('Già pubblicata il ${formatNewsDate(widget.existing!.publishedAt!)}',
                     key: const ValueKey('news-published-at'))
               else ...[
                 SegmentedButton<_Publish>(

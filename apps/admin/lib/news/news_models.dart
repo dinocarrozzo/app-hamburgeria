@@ -8,7 +8,7 @@ class NewsItem {
     required this.body,
     this.imageUrl,
     this.locationId,
-    required this.publishedAt,
+    this.publishedAt,
   });
 
   final String? id;
@@ -18,7 +18,9 @@ class NewsItem {
 
   /// `null` = tutte le sedi.
   final String? locationId;
-  final DateTime publishedAt;
+  /// `null` solo in una novità da inserire con "Pubblica subito": la data la mette il database
+  /// (default now()). Le novità lette dal server hanno sempre una data.
+  final DateTime? publishedAt;
 
   factory NewsItem.fromJson(Map<String, dynamic> json) => NewsItem(
         id: json['id'] as String?,
@@ -29,18 +31,18 @@ class NewsItem {
         publishedAt: DateTime.parse(json['published_at'] as String),
       );
 
-  /// Riga da scrivere (senza id). `published_at` è SEMPRE un istante UTC ("…Z"), qualunque
-  /// sia il fuso del dispositivo.
+  /// Riga da scrivere (senza id). `published_at`, se presente, è SEMPRE un istante UTC ("…Z"),
+  /// qualunque sia il fuso del dispositivo; se [publishedAt] è null la chiave manca.
   Map<String, dynamic> toRow() => {
         'title': title.trim(),
         'body': body.trim(),
         'image_url': (imageUrl?.trim().isEmpty ?? true) ? null : imageUrl!.trim(),
         'location_id': locationId,
-        'published_at': publishedAt.toUtc().toIso8601String(),
+        if (publishedAt != null) 'published_at': publishedAt!.toUtc().toIso8601String(),
       };
 
   /// Programmata: la pubblicazione è nel futuro rispetto a [now].
-  bool isScheduled(DateTime now) => publishedAt.isAfter(now);
+  bool isScheduled(DateTime now) => publishedAt?.isAfter(now) ?? false;
 }
 
 String? newsTitleError(String input) {

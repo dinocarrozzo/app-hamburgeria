@@ -66,7 +66,7 @@ class SupabaseNewsRepository implements NewsRepository {
     final rows = await _client
         .from('locations')
         .select('id, name, orders_enabled, orders_supported')
-        .order('name');
+        .order('name', ascending: true);
     return [for (final r in rows) LocationInfo.fromJson(r)];
   }
 }

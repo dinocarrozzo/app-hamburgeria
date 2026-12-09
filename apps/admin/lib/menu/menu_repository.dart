@@ -66,8 +66,8 @@ class SupabaseMenuRepository implements MenuRepository {
     final rows = await _client
         .from('categories')
         .select('id, name, sort_order')
-        .order('sort_order')
-        .order('name');
+        .order('sort_order', ascending: true)
+        .order('name', ascending: true);
     return [for (final r in rows) Category.fromJson(r)];
   }
 
@@ -78,7 +78,7 @@ class SupabaseMenuRepository implements MenuRepository {
         .select('id, category_id, name, description, image_url, base_price, available, '
             'option_groups(id, name, min_select, max_select, options(id, name, extra_price, available)), '
             'product_ingredients(id, name, removable)')
-        .order('name');
+        .order('name', ascending: true);
     return [for (final r in rows) Product.fromJson(r)];
   }
 
@@ -87,7 +87,7 @@ class SupabaseMenuRepository implements MenuRepository {
     final rows = await _client
         .from('locations')
         .select('id, name, orders_enabled, orders_supported')
-        .order('name');
+        .order('name', ascending: true);
     return [for (final r in rows) LocationInfo.fromJson(r)];
   }
 

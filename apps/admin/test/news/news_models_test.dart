@@ -31,11 +31,27 @@ void main() {
       expect(item.toRow()['published_at'], '2026-12-24T19:30:00.000Z');
     });
 
-    test('d\'estate e d\'inverno a Roma: l\'istante UTC corrisponde al fuso del dispositivo', () {
-      for (final local in [DateTime(2026, 1, 15, 9, 0), DateTime(2026, 7, 15, 9, 0)]) {
-        final s = NewsItem(title: 't', body: 'b', publishedAt: local).toRow()['published_at'] as String;
-        expect(DateTime.parse(s).toLocal().hour, 9, reason: s);
-      }
+    test('estate e inverno: stringhe UTC esatte (offset +02:00 / +01:00 di Roma)', () {
+      NewsItem at(String iso) => NewsItem.fromJson({
+            'id': 'n', 'title': 't', 'body': 'b', 'image_url': null, 'location_id': null, 'published_at': iso,
+          });
+      expect(at('2026-07-15T09:00:00+02:00').toRow()['published_at'], '2026-07-15T07:00:00.000Z');
+      expect(at('2026-01-15T09:00:00+01:00').toRow()['published_at'], '2026-01-15T08:00:00.000Z');
+    });
+
+    // Con TZ=Europe/Rome (come in produzione); con un altro fuso gli orari locali cambiano, quindi si salta.
+    final isRome = DateTime(2026, 7, 15).timeZoneOffset == const Duration(hours: 2) &&
+        DateTime(2026, 1, 15).timeZoneOffset == const Duration(hours: 1);
+    test('estate e inverno: orari locali 09:00 a Roma -> UTC esatto', () {
+      expect(NewsItem(title: 't', body: 'b', publishedAt: DateTime(2026, 7, 15, 9)).toRow()['published_at'],
+          '2026-07-15T07:00:00.000Z');
+      expect(NewsItem(title: 't', body: 'b', publishedAt: DateTime(2026, 1, 15, 9)).toRow()['published_at'],
+          '2026-01-15T08:00:00.000Z');
+    }, skip: isRome ? false : 'richiede TZ=Europe/Rome');
+
+    test('publishedAt nullo: la chiave published_at non c\'è nel corpo', () {
+      final row = const NewsItem(title: 't', body: 'b').toRow();
+      expect(row.containsKey('published_at'), isFalse);
     });
   });
 

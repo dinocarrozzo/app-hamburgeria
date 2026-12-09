@@ -11,6 +11,9 @@ import 'news_dialogs.dart';
 import 'news_models.dart';
 import 'news_repository.dart';
 
+/// Le novità lette dal server hanno sempre una data.
+DateTime _at(NewsItem n) => n.publishedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+
 /// Sezione "Novità" (registrata in `main.dart`). Solo admin: per gli altri profili
 /// nessun controllo, solo "Non autorizzato".
 class NewsPage extends ConsumerWidget {
@@ -48,7 +51,7 @@ class _NewsViewState extends ConsumerState<NewsView> {
   }
 
   List<NewsItem> _sorted(List<NewsItem> items) =>
-      [...items]..sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+      [...items]..sort((a, b) => _at(b).compareTo(_at(a)));
 
   Future<void> _load() async {
     setState(() {
@@ -177,7 +180,7 @@ class _NewsViewState extends ConsumerState<NewsView> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(newsLocationLabel(n.locationId, names), key: ValueKey('news-location-${n.id}')),
-                      Text(formatNewsDate(n.publishedAt)),
+                      Text(formatNewsDate(_at(n))),
                       if (n.isScheduled(now))
                         Chip(
                           key: ValueKey('news-badge-${n.id}'),

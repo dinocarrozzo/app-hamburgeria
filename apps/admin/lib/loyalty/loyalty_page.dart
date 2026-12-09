@@ -102,8 +102,17 @@ class _LoyaltyViewState extends ConsumerState<LoyaltyView> {
     if (_busy) return false;
     setState(() => _busy = true);
     try {
-      await _repo.saveRule(rule);
-      if (mounted) _snack('Regola salvata');
+      final savedId = await _repo.saveRule(rule);
+      // Da qui la regola ha un id: anche se la ricarica fallisce, un nuovo salvataggio è un update.
+      if (mounted) {
+        setState(() => _rule = LoyaltyRule(
+            id: savedId,
+            mode: rule.mode,
+            pointsPerUnit: rule.pointsPerUnit,
+            categoryIds: rule.categoryIds,
+            active: rule.active));
+        _snack('Regola salvata');
+      }
       await _reloadRule();
       return true;
     } catch (e) {

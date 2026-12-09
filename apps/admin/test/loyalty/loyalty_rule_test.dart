@@ -90,6 +90,20 @@ void main() {
       expect(repo.calls, ['saveRule:null', 'saveRule:rule-new']);
     });
 
+    testWidgets('ricarica fallita dopo un insert: il secondo salvataggio è un update, mai un secondo insert', (tester) async {
+      final repo = await pumpLoyalty(tester, repo: FakeLoyaltyRepository(rule: null));
+      repo.reloadError = pgErr('rete giù');
+      await enterKey(tester, 'rule-points', '2');
+      await tester.tap(key('save-rule'));
+      await settle(tester);
+      expect(find.text('Impossibile aggiornare la regola. Riprova.'), findsOneWidget);
+      await enterKey(tester, 'rule-points', '3');
+      await tester.tap(key('save-rule'));
+      await settle(tester);
+      expect(repo.calls, ['saveRule:null', 'saveRule:rule-new'], reason: 'un solo insert');
+      expect(repo.savedRules.last.pointsPerUnit, 3);
+    });
+
     testWidgets('categorie scelte: solo gli id spuntati, nell\'ordine delle categorie', (tester) async {
       final repo = await pumpLoyalty(tester);
       await tester.tap(key('cat-all'));
