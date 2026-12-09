@@ -1,0 +1,30 @@
+{
+  "_README": "ESEMPIO CON VALORI FINTI. Il file vero si chiama google-services.json (stessa cartella), si scarica dalla console Firebase (Impostazioni progetto -> Le tue app -> app Android 'it.hamburgeria.staff') e contiene solo la configurazione PUBBLICA del client (non e' un segreto). Se esiste, la build applica il plugin Google Services e l'app riceve le push; se manca, l'app funziona senza push. NON e' il service account del backend (FIREBASE_SERVICE_ACCOUNT), che e' un segreto e non va mai nel repository. Vedi README, sezione 'App Android per i tablet'.",
+  "project_info": {
+    "project_number": "000000000000",
+    "project_id": "FAKE-example-project-id",
+    "storage_bucket": "FAKE-example-project-id.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+        "android_client_info": {
+          "package_name": "it.hamburgeria.staff"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "FAKE-PLACEHOLDER-NOT-A-REAL-API-KEY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

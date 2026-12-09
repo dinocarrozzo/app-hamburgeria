@@ -1,0 +1,28 @@
+gradle-wrapper.jar
+/.gradle
+/captures/
+/gradlew
+/gradlew.bat
+/local.properties
+GeneratedPluginRegistrant.java
+.cxx/
+
+# Remember to never publicly share your keystore.
+# See https://flutter.dev/to/reference-keystore
+key.properties
+**/*.keystore
+**/*.jks
+
+# --- Hamburgeria ---
+# Output di build (Flutter scrive in apps/admin/build/, ignorata più su; questi sono di Gradle/Kotlin).
+/build/
+/app/build/
+/.kotlin/
+/app/.cxx/
+# Firma di rilascio: MAI nel repository (vedi README "App Android per i tablet").
+**/key.properties
+*.jks
+*.keystore
+# Service account Firebase del backend: è un SEGRETO (google-services.json invece è
+# configurazione pubblica del client: vedi app/google-services.json.example).
+**/service-account*.json

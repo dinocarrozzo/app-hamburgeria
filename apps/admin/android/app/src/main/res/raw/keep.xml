@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FCM cerca il suono "new_order" per NOME (android.notification.sound): impedisce che la
+     riduzione delle risorse della build di rilascio lo elimini. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/new_order" />
