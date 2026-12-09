@@ -60,4 +60,57 @@ else
   flutter precache --web
   $SUDO touch "$MARK"
 fi
+
+# 4. Android SDK (per `flutter build apk` dell'app dei tablet). Download solo da dl.google.com,
+#    archivio verificato con lo SHA-1 pubblicato da Google nel repository2-3.xml.
+#    Le versioni di piattaforma/build-tools sono quelle richieste dal Gradle generato da Flutter
+#    (apps/admin/android): se Flutter le alza, la build le scarica da sola (licenze già accettate).
+ANDROID_SDK=/opt/android-sdk
+# cmdline-tools 12.0 (classic sdkmanager; the 2026 releases replace it with the new `android` CLI).
+CMDLINE_ZIP=commandlinetools-linux-11076708_latest.zip
+CMDLINE_SHA1=d313adb7aedccf6cf0cfca51ec180f0059f5f8f8
+ANDROID_PACKAGES=("platform-tools" "platforms;android-36" "platforms;android-35" "platforms;android-34"
+  "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1")
+SDKMANAGER="$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager"
+if [ -x "$SDKMANAGER" ]; then
+  log "android cmdline-tools già presenti"
+else
+  log "installo android cmdline-tools in $ANDROID_SDK"
+  tmp=$(mktemp -d)
+  curl -fsSL "https://dl.google.com/android/repository/$CMDLINE_ZIP" -o "$tmp/cmdline.zip"
+  echo "$CMDLINE_SHA1  $tmp/cmdline.zip" | sha1sum -c --quiet -
+  $SUDO mkdir -p "$ANDROID_SDK/cmdline-tools"
+  (cd "$tmp" && unzip -q cmdline.zip)            # estrae cmdline-tools/
+  $SUDO rm -rf "$ANDROID_SDK/cmdline-tools/latest"
+  $SUDO mv "$tmp/cmdline-tools" "$ANDROID_SDK/cmdline-tools/latest"
+  rm -rf "$tmp"
+fi
+if [ ! -f /etc/profile.d/android.sh ]; then
+  cat <<'PROFILE' | $SUDO tee /etc/profile.d/android.sh >/dev/null
+export ANDROID_HOME=/opt/android-sdk
+export ANDROID_SDK_ROOT=/opt/android-sdk
+export PATH="$PATH:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools"
+PROFILE
+fi
+export ANDROID_HOME="$ANDROID_SDK" ANDROID_SDK_ROOT="$ANDROID_SDK"
+missing=()
+for p in "${ANDROID_PACKAGES[@]}"; do
+  [ -d "$ANDROID_SDK/${p//;//}" ] || missing+=("$p")
+done
+if [ ${#missing[@]} -eq 0 ] && [ -d "$ANDROID_SDK/licenses" ]; then
+  log "pacchetti android già presenti (${ANDROID_PACKAGES[*]})"
+else
+  # Accettazione delle licenze dell'SDK: passo standard per poter compilare.
+  log "accetto le licenze dell'Android SDK"
+  # `yes` termina con SIGPIPE quando sdkmanager chiude: con pipefail non deve far fallire lo script.
+  { yes || true; } | $SUDO "$SDKMANAGER" --sdk_root="$ANDROID_SDK" --licenses >/dev/null
+  log "installo ${missing[*]:-pacchetti android}"
+  $SUDO "$SDKMANAGER" --sdk_root="$ANDROID_SDK" "${ANDROID_PACKAGES[@]}" >/dev/null
+fi
+if [ "$(flutter config --list 2>/dev/null | sed -n 's/^ *android-sdk: *//p')" != "$ANDROID_SDK" ]; then
+  log "flutter config --android-sdk $ANDROID_SDK"
+  flutter config --android-sdk "$ANDROID_SDK" >/dev/null
+else
+  log "flutter usa già $ANDROID_SDK"
+fi
 log "pronto"
