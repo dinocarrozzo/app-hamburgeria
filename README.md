@@ -2,7 +2,7 @@
 
 App per una hamburgeria con più sedi (Lecce, Lequile). **Fase 1** (questo repository): backend
 Supabase (menu, ordini, fedeltà, novità, notifiche push FCM) e **pannello di gestione Flutter** per
-staff e admin (web; l'app Android per i tablet arriva con il Task 14). Le app per clienti e rider e le
+staff e admin (web e **app Android per i tablet**, sezione 9b). Le app per clienti e rider e le
 promozioni sono Fase 2+ (vedi `docs/superpowers/specs/2026-10-20-hamburgeria-app-design.md`, §12).
 
 Cosa fa oggi, in breve: i clienti (futura app) creano ordini con la funzione SQL `place_order`, che
@@ -11,7 +11,8 @@ indicando l'orario promesso e ne avanza lo stato; l'admin gestisce menu, fedelt�
 ordine mette in coda una notifica push per lo staff, che la Edge Function `send-push` consegna via FCM.
 
 > Cosa **non** è stato verificato in questo ambiente di sviluppo: nessun Supabase reale, nessun Docker,
-> nessun Firebase, nessuna build Android. Tutto ciò che dipende da questi pezzi si verifica su staging
+> nessun Firebase, nessun dispositivo Android (le APK si compilano qui, ma non sono mai state installate
+> né hanno mai ricevuto una push). Tutto ciò che dipende da questi pezzi si verifica su staging
 > con la checklist in fondo (sezione 11).
 
 ## Struttura
@@ -25,21 +26,23 @@ supabase/
   seed.sql           # dati iniziali (sedi, menu, regola fedeltà, premio): idempotente
   tests/             # test pgTAP (support/bootstrap.sql = stub di Supabase, solo per i test)
   functions/         # Edge Function send-push (Deno) + _shared
-apps/admin/          # pannello Flutter (web; Android nel Task 14)
-scripts/             # setup-env.sh, test-db.sh, e2e-sql.sh, lib/pg-local.sh
+apps/admin/          # pannello Flutter (web + app Android dei tablet, apps/admin/android)
+scripts/             # setup-env.sh, test-db.sh, e2e-sql.sh, lib/pg-local.sh, gen-new-order-sound.py
 docs/superpowers/    # specifiche, piano, progress.md e decisions.md (decisions.md è vincolante)
 ```
 
 ## Comandi di sviluppo
 
 ```
-bash scripts/setup-env.sh          # installa Postgres 16, pgTAP, deno, supabase CLI, Flutter (idempotente)
+bash scripts/setup-env.sh          # installa Postgres 16, pgTAP, deno, supabase CLI, Flutter, Android SDK (idempotente)
 bash scripts/test-db.sh            # test pgTAP su Postgres locale (opzionale: file specifici)
 bash scripts/e2e-sql.sh            # scenario end-to-end SQL (seed + vere RPC), exit != 0 se qualcosa non torna
 deno test supabase/functions       # test dell'Edge Function
 deno check supabase/functions/send-push/index.ts && deno lint supabase/functions
 cd apps/admin && flutter analyze && flutter test
 cd apps/admin && flutter build web --release \
+  --dart-define=SUPABASE_URL=https://<ref>.supabase.co --dart-define=SUPABASE_ANON_KEY=<anon-key>
+cd apps/admin && flutter build apk --release \
   --dart-define=SUPABASE_URL=https://<ref>.supabase.co --dart-define=SUPABASE_ANON_KEY=<anon-key>
 ```
 
@@ -74,7 +77,9 @@ lancio e l'altro.
 ## Segreti
 
 Mai nel repository: `FIREBASE_SERVICE_ACCOUNT`, `WEBHOOK_SECRET`, la service role key, la chiave del
-service account Firebase (`service-account*.json` è nel `.gitignore`). Vivono solo come secrets di
+service account Firebase (`service-account*.json` è nel `.gitignore`), la chiave di firma dell'app
+Android (`apps/admin/android/key.properties`, `*.jks`, `*.keystore`, anch'essi ignorati: restano sul computer
+di chi firma). I segreti del backend vivono solo come secrets di
 Supabase e come impostazioni del database. Nel pannello web va **solo** la chiave anon.
 
 ## Notifiche push (FCM): come funzionano
@@ -218,13 +223,14 @@ language sql stable security definer set search_path = '' as $$ select 5 $$;
 ## 6. Firebase (gratuito)
 
 1. <https://console.firebase.google.com> → *Add project* (Google Analytics non serve).
-2. *Add app → Android*: il **package name** deve coincidere con l'`applicationId` dell'app Android che
-   creerà il Task 14 (decidilo lì e usa lo stesso valore qui). Scarica **`google-services.json`**: serve
-   al Task 14. **Scelta:** `google-services.json` contiene solo la configurazione pubblica del client
-   (non è un segreto) ed è necessario per compilare l'app Android: il Task 14 lo metterà in
-   `apps/admin/android/app/` **e lo committerà** (così la build è riproducibile), quindi non è nel
-   `.gitignore`. Finché il Task 14 non esiste non va aggiunto alcun file reale; `service-account*.json`
-   resta invece ignorato.
+2. *Add app → Android*: **package name `it.hamburgeria.staff`** (l'`applicationId` dell'app dei
+   tablet; nome facoltativo, per esempio «Hamburgeria Gestione»; la SHA-1 non serve per le sole push).
+   Scarica **`google-services.json`** e mettilo in `apps/admin/android/app/google-services.json`
+   (accanto a `google-services.json.example`), poi ricompila l'APK (sezione 9b). **Scelta:** il file
+   contiene solo la configurazione pubblica del client (non è un segreto) e non è nel `.gitignore`:
+   puoi committarlo così la build resta riproducibile. Nel repository oggi **non c'è** (il progetto
+   Firebase non esiste ancora): senza il file l'APK si compila lo stesso e l'app funziona **senza
+   push**. `service-account*.json` resta invece ignorato.
 3. *Project settings → Service accounts → Generate new private key*: il JSON scaricato è
    `service-account.json` del punto 3. **È un segreto**: non committarlo, non incollarlo in chat.
 4. Nessuna chiave APNs: iOS non è in programma (il dispositivo dello staff è un tablet Android).
@@ -280,11 +286,114 @@ Registra l'indirizzo del pannello in Supabase (*Authentication → URL Configura
 Redirect URLs). Le registrazioni libere (`enable_signup`) creano solo clienti, che il pannello respinge
 con «Accesso non autorizzato».
 
+## 9b. App Android per i tablet
+
+Stesso codice del pannello (`apps/admin`), compilato come app nativa **«Hamburgeria Gestione»**
+(package `it.hamburgeria.staff`, Android 7.0+/API 24, verticale e orizzontale). In più rispetto al web:
+push FCM con canale **«Nuovi ordini»** (`new_orders`, importanza massima, suono dedicato
+`res/raw/new_order.wav`, vibrazione, visibile sul blocco schermo), il tocco sulla notifica apre l'ordine
+con la finestra di accettazione (anche ad app chiusa: l'ordine si apre dopo l'accesso, se entro 2
+minuti), schermo sempre acceso mentre la sezione Ordini è aperta, nessun backup cloud dei dati
+dell'app, solo HTTPS. Con l'app in primo piano non compare una notifica di sistema: il pannello si
+aggiorna in tempo reale e suona il proprio avviso.
+
+**Strumenti (una volta per computer):** `bash scripts/setup-env.sh` installa anche l'Android SDK in
+`/opt/android-sdk` (scaricato da `dl.google.com`, licenze dell'SDK accettate dallo script) e configura
+Flutter; serve un JDK 17+ (provato con OpenJDK 21). Controllo: `flutter doctor -v` → «Android toolchain» ✓.
+Su Windows/macOS si può usare Android Studio al posto dello script.
+
+**Build:**
+
+```
+cd apps/admin
+flutter build apk --release \
+  --dart-define=SUPABASE_URL=https://<ref>.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=<chiave-anon>
+```
+
+**Solo la chiave anon** (come per il web). L'APK è in
+`apps/admin/build/app/outputs/flutter-apk/app-release.apk` (circa 57 MB, tutte le architetture). Senza
+`android/key.properties` la build di rilascio è firmata con la **chiave di debug** (si vede con
+`apksigner verify --print-certs …`: `CN=Android Debug`; con `flutter build apk -v` Gradle lo scrive): va bene per provare, **non** per i tablet del negozio (vedi «Firma» sotto: un'app firmata con un'altra
+chiave non si aggiorna, va disinstallata).
+
+**Firebase (gratuito, per le push).** Finché non c'è `google-services.json` l'app si avvia lo stesso e
+scrive «Firebase non configurato…» nel log: niente push, ma pannello in tempo reale e avviso in-app.
+1. <https://console.firebase.google.com> → *Aggiungi progetto* (Analytics non serve).
+2. *Aggiungi app → Android* → package name **`it.hamburgeria.staff`** → *Registra app* → scarica
+   **`google-services.json`** e copialo in `apps/admin/android/app/` (vedi
+   `google-services.json.example` per il ruolo del file). Saltare i passi sull'SDK: sono già nel progetto.
+3. Ricompila l'APK: Gradle applica il plugin Google Services solo se il file esiste.
+4. Backend: *Impostazioni progetto → Account di servizio → Genera nuova chiave privata* → il JSON va nel
+   secret `FIREBASE_SERVICE_ACCOUNT` di Supabase (sezione 3). **È un segreto**: mai nel repository.
+   Progetto dell'app e del service account devono essere lo stesso.
+
+**Installazione sul tablet (sideload).** Copia l'APK sul tablet (cavo USB, Drive, email) e aprilo; alla
+prima volta Android chiede di consentire l'installazione da **«origini sconosciute»** per l'app usata
+per aprirlo (*Impostazioni → App → Accesso speciale → Installa app sconosciute*). In alternativa:
+`adb install -r app-release.apk`. Per aggiornare: stessa procedura, stessa chiave di firma.
+
+**Impostazioni del tablet (una volta):**
+- **Fuso orario `Europe/Rome`** e ora automatica (gli orari del pannello usano l'ora del tablet).
+- **Notifiche:** dopo il primo accesso l'app chiede il permesso (Android 13+): **Consenti**. Se è stato
+  negato, il pannello mostra «Le notifiche sono disattivate…» con il pulsante *Apri impostazioni*.
+  Controlla che il canale «Nuovi ordini» abbia suono e popup attivi, e che il volume delle notifiche sia alto.
+- **Batteria:** escludi l'app dall'ottimizzazione, altrimenti le push possono arrivare in ritardo a
+  schermo spento: *Impostazioni → App → Hamburgeria Gestione → Batteria → Senza restrizioni*. Sui
+  Samsung anche *Assistenza dispositivo → Batteria → Limiti di utilizzo in background*: togli l'app
+  dalle «App in sospensione», e in *Ottimizzazione batteria* scegli «Non ottimizzare».
+- «Non disturbare» spento negli orari di apertura (o l'app tra le eccezioni).
+
+**Firma di rilascio (una volta, sul computer del committente).** La chiave non va mai nel repository
+(`key.properties`, `*.jks`, `*.keystore` sono nel `.gitignore`); conservane una copia sicura: senza, le
+nuove versioni non si installano sopra quelle vecchie.
+
+```
+keytool -genkeypair -v -keystore ~/hamburgeria-upload.jks -storetype JKS \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+# crea apps/admin/android/key.properties con (valori tuoi, nessuna virgoletta):
+#   storePassword=…
+#   keyPassword=…
+#   keyAlias=upload
+#   storeFile=/percorso/assoluto/hamburgeria-upload.jks
+cd apps/admin && flutter build apk --release --dart-define=SUPABASE_URL=… --dart-define=SUPABASE_ANON_KEY=…
+$ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk
+```
+
+**Cosa è stato verificato qui:** `flutter doctor` (Android toolchain OK, JDK 21), `flutter build apk
+--debug` e `--release`, l'APK ispezionato con `aapt2`/`apkanalyzer` (package, etichetta, permessi
+`INTERNET` e `POST_NOTIFICATIONS`, `allowBackup=false`, `usesCleartextTraffic=false`, canale FCM
+predefinito, suono `raw/new_order` presente anche nella build ridotta), la build con un
+`google-services.json` **finto** (il plugin si applica e genera le risorse Firebase), la firma con un
+`key.properties` di prova, i test Dart (permesso, tocco sulla notifica, ritenti, avvio senza Firebase).
+**Non verificato** (nessun dispositivo né progetto Firebase): consegna reale delle push, suono e
+importanza del canale su un tablet, tocco ad app chiusa, flusso del permesso di Android 13, firma con
+la chiave definitiva, comportamento con l'ottimizzazione batteria.
+
+**Checklist sul tablet (staging):**
+- [ ] L'APK firmato con la chiave definitiva si installa; l'icona si chiama «Hamburgeria Gestione».
+- [ ] Al primo accesso compare la richiesta del permesso di notifica; dopo «Consenti» in
+      `push_tokens` c'è una riga `platform='android'`, `app='staff'` per l'utente.
+- [ ] Negando il permesso compare il banner; *Apri impostazioni* apre le notifiche dell'app; riattivate
+      e tornati all'app, il banner sparisce.
+- [ ] App in background / schermo spento: un ordine nuovo fa arrivare la notifica «Nuovo ordine — <sede>»
+      con il **suono dedicato** (arpeggio di 3 note) e la vibrazione, anche sul blocco schermo.
+- [ ] Tocco sulla notifica con app in background: si apre l'ordine con «Accetta ordine».
+- [ ] App chiusa del tutto (scorrendola via) e **tablet riavviato**: la notifica arriva; il tocco apre
+      l'app e, dopo l'accesso (se richiesto), l'ordine.
+- [ ] Dopo 5 minuti senza accettazione (sede aperta) arriva «Ordine non ancora visto».
+- [ ] Con l'app aperta nessuna notifica di sistema: suona l'avviso in-app.
+- [ ] Lo schermo non si spegne mentre è aperta la sezione Ordini.
+- [ ] «Esci» e accesso di un collega: le notifiche seguono chi ha acceduto per ultimo.
+- [ ] Tablet senza rete all'avvio, poi rete: entro pochi minuti il token risulta registrato (ritenti a
+      30 s, 2 min, 10 min, 10 min).
+- [ ] Notte con schermo spento e ottimizzazione batteria disattivata: le push del mattino arrivano.
+
 ## 10. Note operative
 
-- **Tablet:** fuso orario `Europe/Rome`; finché non c'è l'app Android (Task 14) si usa il pannello web
-  in Chrome con la scheda sempre aperta e un clic su «Attiva audio» dopo ogni apertura (i browser
-  bloccano l'audio automatico). Senza app nativa le push FCM non arrivano al tablet.
+- **Tablet:** fuso orario `Europe/Rome`; si usa l'app Android (sezione 9b). In alternativa resta il
+  pannello web in Chrome con la scheda sempre aperta e un clic su «Attiva audio» dopo ogni apertura (i
+  browser bloccano l'audio automatico): senza app nativa le push FCM non arrivano al tablet.
 - **Orari, costo di consegna, preavviso:** non c'è ancora una schermata: si modificano via SQL. Le
   chiavi sono `mon…sun`; ogni giorno è un array di fasce `["HH:MM","HH:MM"]` (24 ore, ora di Roma,
   inizio < fine, `"24:00"` ammesso come fine); `[]` o chiave assente = chiuso; **le fasce a cavallo
@@ -318,7 +427,7 @@ update public.locations set delivery_fee = 2.50, min_lead_minutes = 45 where nam
 
 ## 11. Checklist di prova su STAGING (da superare prima di andare online)
 
-Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Docker, Firebase né Android.
+Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Docker, Firebase né un dispositivo Android (le APK sono state solo compilate).
 
 **Database e API**
 - [ ] `supabase db push` termina senza errori su **Postgres 17 hosted** (le migrazioni sono state provate solo sulla 16) e `major_version` in `config.toml` coincide con `show server_version;`.
@@ -340,7 +449,8 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] `select jobname, schedule, active from cron.job;` mostra i quattro job; dopo qualche minuto `select status, return_message from cron.job_run_details order by start_time desc limit 10;` non mostra errori.
 - [ ] `send-push` risponde **401** con `curl -X POST https://<ref>.supabase.co/functions/v1/send-push` (senza header) e con un header sbagliato, 405 con GET, e **401 anche con il secret `WEBHOOK_SECRET` non impostato** (provalo su un progetto di prova o rimuovendolo temporaneamente).
 - [ ] Con header corretto e senza messaggi in coda risponde 200 `{"claimed":0,...}`; con `FIREBASE_SERVICE_ACCOUNT` assente risponde 500 `server_misconfigured`.
-- [ ] Le push **arrivano davvero su un tablet Android** (dopo il Task 14): nuovo ordine, rinvio «ordine non visto» dopo la soglia a sede aperta, tocco sulla notifica che apre l'ordine.
+- [ ] Le push **arrivano davvero su un tablet Android**: nuovo ordine, rinvio «ordine non visto» dopo la soglia a sede aperta, tocco sulla notifica che apre l'ordine (vedi anche la checklist del tablet nella sezione 9b).
+- [ ] Se nei log di `send-push` compare `circuit breaker open`, controlla progetto Firebase e `FIREBASE_SERVICE_ACCOUNT` (deve essere lo stesso progetto del `google-services.json` dell'app).
 - [ ] Un token non valido viene cancellato da `send-push` (`UNREGISTERED`) e un guasto transitorio di FCM porta a un ritento (`attempts`, `next_attempt_at` in `notifications_outbox`).
 - [ ] Un ordine creato con `app.settings.*` vuote non dà errori e il messaggio resta in coda fino alla configurazione.
 
@@ -348,7 +458,7 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 
 - **Nessuna schermata per le impostazioni di sede** (orari, consegna, preavviso, `orders_supported`): si usa SQL (sezione 10).
 - **Nessuna app per clienti né per rider** e nessuna promozione: Fase 2+ (spec §12). Le notifiche ai clienti (`order_accepted`, `order_time_changed`, `order_status`) sono già accodate e hanno i testi, ma nessuna app le riceve ancora.
-- **App Android per i tablet (Task 14):** stesso progetto `apps/admin` con registrazione del token FCM (`register_push_token`) e apertura dell'ordine dalla notifica. **Nessuna build Android è stata verificata in questo ambiente**; se l'SDK non è installabile, `flutter build apk` va fatto sul computer del committente.
+- **App Android per i tablet:** le APK (debug e release) si compilano in questo ambiente, ma **nulla è stato provato su un dispositivo** (consegna reale delle push, suono del canale, tocco ad app chiusa, permesso di Android 13, firma con la chiave definitiva): vedi la checklist della sezione 9b. Un tocco su una notifica arrivato a pannello chiuso o prima dell'accesso apre l'ordine al **prossimo accesso di qualunque utente staff/admin entro 2 minuti** (l'avviso è del tablet, non della persona); se l'ordine è di un'altra sede il pannello mostra «Ordine non trovato». Il canale `new_orders` non si può modificare dopo la prima installazione: per cambiare suono serve un nuovo id di canale (app e `push_templates.ts`). L'app usa ancora il token di registrazione FCM (`getToken`, deprecato in `firebase_messaging` 17 a favore degli «installation ID»): `send-push` invia a quel token; il passaggio al nuovo modello richiederà di cambiare insieme app e funzione.
 - **Cancellazione dell'account:** deve anonimizzare gli ordini (Fase 2); oggi cancellare un utente in `auth.users` lascia gli ordini con `user_id` nullo ma **cancella a cascata il suo storico punti** (`loyalty_ledger` e `push_tokens`).
 - **Elementi della specifica non modellati:** rettifica manuale dei punti, sovrapprezzo delle opzioni per sede, indirizzi salvati.
 - **Fedeltà:** la regola non è leggibile dall'app cliente (servirà una vista o una RPC); `loyalty_balance` restituisce `int`; i punti usano la categoria **attuale** del prodotto al completamento; un `p_reward_id` malformato fallisce nel client (22P02) prima di arrivare alla funzione.
