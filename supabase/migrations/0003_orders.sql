@@ -256,20 +256,21 @@ begin
     raise exception using errcode = 'P0001', message = 'orders_disabled';
   end if;
 
-  -- 8. orari
+  -- 8. orari. requested_time è troncato al minuto PRIMA di ogni controllo e salvato così
+  --    (decisions §11): un orario lasciato invariato non differisce mai per i secondi.
+  v_requested := date_trunc('minute', p_requested_time);
   if p_time_mode = 'asap' then
     if not public.opening_hours_contains(v_loc.opening_hours, now()) then
       raise exception using errcode = 'P0001', message = 'location_closed';
     end if;
     v_requested := null;
   else
-    if p_requested_time is null
-       or p_requested_time < now() + make_interval(mins => v_loc.min_lead_minutes)
-       or p_requested_time > now() + interval '7 days'
-       or not public.opening_hours_contains(v_loc.opening_hours, p_requested_time) then
+    if v_requested is null
+       or v_requested < now() + make_interval(mins => v_loc.min_lead_minutes)
+       or v_requested > now() + interval '7 days'
+       or not public.opening_hours_contains(v_loc.opening_hours, v_requested) then
       raise exception using errcode = 'P0001', message = 'invalid_time';
     end if;
-    v_requested := p_requested_time;
   end if;
 
   -- 9. contatti

@@ -312,19 +312,19 @@ select is(test_h.ob(2), array['order_accepted:accettato', 'order_status:completa
 -- scheduled
 -- ===========================================================================
 select lives_ok(format('select public.accept_order(%L)', test_h.oid(3)), 'scheduled senza orario: ok');
-select is(test_h.pt(3), now() + interval '2 hours', 'scheduled senza orario: promised_time = requested_time');
+select is(test_h.pt(3), date_trunc('minute', now() + interval '2 hours'), 'scheduled senza orario: promised_time = requested_time');
 select is(test_h.ob(3), array['order_accepted:accettato'], 'scheduled invariato: una sola riga order_accepted');
 select is(test_h.ob_row(3, 'order_accepted', 'accettato'),
-  test_h.expected(3, '00000000-0000-0000-0001-0000000000c2', 'accettato', now() + interval '2 hours', 'scheduled'), 'scheduled: payload con time_mode scheduled');
+  test_h.expected(3, '00000000-0000-0000-0001-0000000000c2', 'accettato', date_trunc('minute', now() + interval '2 hours'), 'scheduled'), 'scheduled: payload con time_mode scheduled');
 select throws_ok(format('select public.set_promised_time(%L, now() - interval ''1 minute'')', test_h.oid(3)), 'P0001', 'invalid_time', 'set_promised_time nel passato -> invalid_time');
 select throws_ok(format('select public.set_promised_time(%L, now())', test_h.oid(3)), 'P0001', 'invalid_time', 'set_promised_time = adesso -> invalid_time');
 select throws_ok(format('select public.set_promised_time(%L, null)', test_h.oid(3)), 'P0001', 'invalid_time', 'set_promised_time NULL -> invalid_time');
-select is(test_h.obn(3) || '/' || (test_h.pt(3) = now() + interval '2 hours'), '1/true', 'orari rifiutati: nessuna notifica, orario invariato');
+select is(test_h.obn(3) || '/' || (test_h.pt(3) = date_trunc('minute', now() + interval '2 hours')), '1/true', 'orari rifiutati: nessuna notifica, orario invariato');
 select lives_ok(format('select public.set_promised_time(%L, now() + interval ''150 minutes'')', test_h.oid(3)), 'set_promised_time in accettato');
 select is(test_h.ob(3), array['order_accepted:accettato', 'order_time_changed:accettato'], 'set_promised_time: riga order_time_changed');
 select lives_ok(format('select public.set_promised_time(%L, now() + interval ''150 minutes'')', test_h.oid(3)), 'set_promised_time con lo stesso orario: nessun errore');
 select is(test_h.obn(3) || '/' || (test_h.pt(3) = now() + interval '150 minutes'), '2/true', 'stesso orario: no-op, nessuna riga outbox');
-select lives_ok(format('select public.accept_order(%L, now() + interval ''2 hours'')', test_h.oid(4)), 'scheduled con orario esplicito uguale al richiesto');
+select lives_ok(format('select public.accept_order(%L, date_trunc(''minute'', now() + interval ''2 hours''))', test_h.oid(4)), 'scheduled con orario esplicito uguale al richiesto');
 select is(test_h.ob(4), array['order_accepted:accettato'], 'scheduled con orario uguale: order_accepted');
 select lives_ok(format('select public.accept_order(%L, now() + interval ''3 hours'')', test_h.oid(5)), 'scheduled con orario diverso');
 select is(test_h.pt(5), now() + interval '3 hours', 'scheduled: orario esplicito salvato');

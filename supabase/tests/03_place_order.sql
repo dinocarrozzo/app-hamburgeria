@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare il blocco della riga del profilo
-select plan(214);
+select plan(219);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti,
@@ -442,14 +442,35 @@ select test_h.close_open('00000000-0000-0000-0001-0000000000c1');
 -- ===========================================================================
 select lives_ok($$select test_h.po(90, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
   p_req => now() + interval '2 hours')$$, 'scheduled tra 2 ore: ok');
-select is((select requested_time from public.orders where idempotency_key = test_h.k(90)), now() + interval '2 hours', 'scheduled: requested_time salvato');
+select is((select requested_time from public.orders where idempotency_key = test_h.k(90)), date_trunc('minute', now() + interval '2 hours'),
+  'scheduled: requested_time salvato troncato al minuto');
+-- troncamento al minuto (decisions §11): i secondi non arrivano mai nel database
+select lives_ok($$select test_h.po(89, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
+  p_req => date_trunc('minute', now() + interval '2 hours') + interval '42.5 seconds')$$, 'scheduled con secondi: ok');
+select is((select requested_time from public.orders where idempotency_key = test_h.k(89)), date_trunc('minute', now() + interval '2 hours'),
+  'scheduled con 42,5 secondi: salvato troncato al minuto');
+select test_h.close_open('00000000-0000-0000-0001-0000000000c1');
+-- min_lead sul valore troncato: il primo minuto intero dopo now()+min_lead è ok
 select lives_ok($$select test_h.po(91, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
-  p_req => now() + interval '30 minutes')$$, 'scheduled esattamente a now()+min_lead: ok');
+  p_req => date_trunc('minute', now() + interval '30 minutes') + interval '1 minute')$$, 'scheduled al primo minuto intero dopo now()+min_lead: ok');
+-- now()+min_lead con i secondi: troncato cade prima di now()+min_lead -> invalid_time
+-- (se now() fosse esattamente al minuto il troncamento non cambierebbe nulla: atteso ok)
+select is(test_h.err($$select test_h.po(86001, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
+  p_req => now() + interval '30 minutes')$$) ->> 'msg',
+  case when now() = date_trunc('minute', now()) then null else 'invalid_time' end,
+  'scheduled a now()+min_lead con secondi: il controllo usa il valore troncato -> invalid_time');
 select test_h.close_open('00000000-0000-0000-0001-0000000000c1');
 select lives_ok($$select test_h.po(87, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
   p_req => now() + interval '7 days')$$, 'scheduled esattamente a now()+7 giorni: ok');
+-- limite dei 7 giorni sul valore troncato: +59,999 s oltre il minuto di now()+7 giorni resta ok
+select lives_ok($$select test_h.po(86002, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
+  p_req => date_trunc('minute', now() + interval '7 days') + interval '59.999 seconds')$$,
+  'scheduled a 7 giorni + secondi entro lo stesso minuto: il controllo usa il valore troncato -> ok');
+select is((select requested_time from public.orders where idempotency_key = test_h.k(86002)), date_trunc('minute', now() + interval '7 days'),
+  'scheduled a 7 giorni + secondi: salvato troncato');
+select test_h.close_open('00000000-0000-0000-0001-0000000000c1');
 select throws_ok($$select test_h.po(88, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
-  p_req => now() + interval '7 days 1 minute')$$, 'P0001', 'invalid_time', 'scheduled oltre 7 giorni (+1 minuto) -> invalid_time');
+  p_req => date_trunc('minute', now() + interval '7 days') + interval '1 minute')$$, 'P0001', 'invalid_time', 'scheduled al minuto dopo now()+7 giorni -> invalid_time');
 select throws_ok($$select test_h.po(92, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',
   p_req => now() - interval '1 hour')$$, 'P0001', 'invalid_time', 'scheduled nel passato -> invalid_time');
 select throws_ok($$select test_h.po(93, jsonb_build_array(test_h.line('00000000-0000-0000-0003-000000000002')), p_type => 'pickup', p_mode => 'scheduled',

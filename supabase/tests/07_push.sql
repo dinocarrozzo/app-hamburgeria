@@ -212,7 +212,7 @@ set constraints public.orders_new_order_push deferred;
 select is(test_h.rcp(test_h.oid(2), 'new_order'), 'a1,e4', 'new_order Lecce: a1 ed e4 (non e1, staff di Lequile)');
 select is(test_h.pl(test_h.oid(2), 'new_order'),
   jsonb_build_object('order_id', test_h.oid(2), 'location_id', test_h.loc(2), 'location_name', 'Lecce', 'type', 'pickup',
-                     'items_count', 1, 'time_mode', 'scheduled', 'requested_time', now() + interval '2 hours', 'total', 8.00),
+                     'items_count', 1, 'time_mode', 'scheduled', 'requested_time', date_trunc('minute', now() + interval '2 hours'), 'total', 8.00),
   'new_order Lecce: payload con requested_time e total');
 
 -- un errore dentro il trigger non fa fallire l'ordine: un CHECK (solo in questa transazione) fa
