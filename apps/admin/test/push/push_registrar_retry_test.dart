@@ -198,4 +198,56 @@ void main() {
     registrar.dispose();
     expect(timers.active, isEmpty);
   });
+
+  group('retryIfGaveUp (app tornata in primo piano)', () {
+    Future<void> giveUp() async {
+      backend.registerError = Exception('rete');
+      await registrar.start(staffProfile);
+      for (var i = 0; i < 4; i++) {
+        await timers.fireNext();
+      }
+      expect(attempts(), hasLength(5));
+      expect(timers.active, isEmpty);
+    }
+
+    test('dopo l\'abbandono: riparte da capo e registra una volta', () async {
+      await giveUp();
+      backend.registerError = null;
+      await registrar.retryIfGaveUp();
+      expect(attempts(), hasLength(6));
+      expect(backend.registered.map((r) => r.token), ['SECRET-TOKEN-1']);
+      expect(timers.active, isEmpty);
+      await registrar.retryIfGaveUp(); // già registrato: nulla
+      expect(attempts(), hasLength(6));
+    });
+
+    test('dopo l\'abbandono, se fallisce ancora: tentativi azzerati (di nuovo 30 s)', () async {
+      await giveUp();
+      await registrar.retryIfGaveUp();
+      expect(timers.active.single.delay, const Duration(seconds: 30));
+    });
+
+    test('nessun effetto se registrato', () async {
+      await registrar.start(staffProfile);
+      await registrar.retryIfGaveUp();
+      expect(attempts(), hasLength(1));
+    });
+
+    test('nessun effetto se un ritento è già in programma', () async {
+      backend.registerError = Exception('rete');
+      await registrar.start(staffProfile);
+      await registrar.retryIfGaveUp();
+      expect(attempts(), hasLength(1));
+      expect(timers.active, hasLength(1));
+    });
+
+    test('nessun effetto prima di start o dopo unregister', () async {
+      await registrar.retryIfGaveUp();
+      expect(attempts(), isEmpty);
+      await giveUp();
+      await registrar.unregister();
+      await registrar.retryIfGaveUp();
+      expect(attempts(), hasLength(5));
+    });
+  });
 }

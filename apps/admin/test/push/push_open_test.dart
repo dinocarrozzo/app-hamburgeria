@@ -21,6 +21,7 @@ void main() {
       'order_id mancante': ({'kind': 'new_order'}, null),
       'order_id vuoto': ({'kind': 'new_order', 'order_id': ''}, null),
       'order_id di soli spazi': ({'kind': 'new_order', 'order_id': '   '}, null),
+      'order_id con spazi attorno: restituito ripulito': ({'kind': 'new_order', 'order_id': '  $ok\n'}, ok),
       'order_id null': ({'kind': 'new_order', 'order_id': null}, null),
       'order_id numero': ({'kind': 'new_order', 'order_id': 42}, null),
       'order_id lista': ({'kind': 'new_order', 'order_id': [ok]}, null),

@@ -94,6 +94,9 @@ class PushRegistrar {
   // tentativo vecchio ancora in volo non ripianifica nulla.
   Timer? _retryTimer;
   int _retrySeq = 0;
+  // true dopo [maxAttempts] tentativi falliti: niente più ritenti finché [retryIfGaveUp]
+  // (app di nuovo in primo piano), un nuovo accesso o un rinnovo del token.
+  bool _gaveUp = false;
 
   Future<void> start(Profile profile) async {
     if (profile.role == AppRole.customer) return;
@@ -137,6 +140,7 @@ class PushRegistrar {
     final ok = await job();
     if (ok || generation != _generation || seq != _retrySeq) return;
     if (attempt >= maxAttempts) {
+      _gaveUp = true;
       _log('Token push: registrazione abbandonata dopo $maxAttempts tentativi');
       return;
     }
@@ -149,7 +153,19 @@ class PushRegistrar {
     });
   }
 
+  /// Da chiamare quando l'app torna in primo piano: se la registrazione era stata
+  /// abbandonata dopo [maxAttempts] tentativi, riparte da capo (tentativi azzerati) con il
+  /// token attuale. Nessun effetto se è registrata, se un ritento è già in programma, prima
+  /// di `start` o dopo `unregister`. Non lancia mai.
+  Future<void> retryIfGaveUp() async {
+    if (!_gaveUp || _startedFor == null) return;
+    final generation = _generation;
+    _log('Token push: nuovo tentativo al ritorno in primo piano');
+    await _withRetry(generation, () => _readAndRegister(generation));
+  }
+
   void _cancelRetry() {
+    _gaveUp = false;
     _retrySeq++;
     _retryTimer?.cancel();
     _retryTimer = null;

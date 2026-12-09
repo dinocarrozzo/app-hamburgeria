@@ -23,7 +23,7 @@ class PushLifecycle extends ConsumerStatefulWidget {
   ConsumerState<PushLifecycle> createState() => _PushLifecycleState();
 }
 
-class _PushLifecycleState extends ConsumerState<PushLifecycle> {
+class _PushLifecycleState extends ConsumerState<PushLifecycle> with WidgetsBindingObserver {
   Future<void> _chain = Future<void>.value();
   bool _seenUser = false;
   String? _lastUserId;
@@ -36,8 +36,25 @@ class _PushLifecycleState extends ConsumerState<PushLifecycle> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Tablet tornato in primo piano (es. riacceso con la rete): se la registrazione del token
+    // era stata abbandonata dopo i ritenti, si riprova (il registrar non fa nulla altrimenti).
+    if (state == AppLifecycleState.resumed) {
+      final registrar = ref.read(pushRegistrarProvider);
+      _enqueue(registrar.retryIfGaveUp);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ref.listenManual<AsyncValue<String?>>(authUserIdProvider, (_, next) {
       if (!next.hasValue) return;
       final id = next.requireValue;

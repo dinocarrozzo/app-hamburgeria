@@ -293,7 +293,8 @@ Stesso codice del pannello (`apps/admin`), compilato come app nativa **«Hamburg
 push FCM con canale **«Nuovi ordini»** (`new_orders`, importanza massima, suono dedicato
 `res/raw/new_order.wav`, vibrazione, visibile sul blocco schermo), il tocco sulla notifica apre l'ordine
 con la finestra di accettazione (anche ad app chiusa: l'ordine si apre dopo l'accesso, se entro 2
-minuti), schermo sempre acceso mentre la sezione Ordini è aperta, nessun backup cloud dei dati
+minuti), schermo sempre acceso dalla prima apertura della sezione Ordini fino all'uscita (la shell
+tiene montate le sezioni già visitate, anche passando a Menu), nessun backup cloud dei dati
 dell'app, solo HTTPS. Con l'app in primo piano non compare una notifica di sistema: il pannello si
 aggiorna in tempo reale e suona il proprio avviso.
 
@@ -312,7 +313,10 @@ flutter build apk --release \
 ```
 
 **Solo la chiave anon** (come per il web). L'APK è in
-`apps/admin/build/app/outputs/flutter-apk/app-release.apk` (circa 57 MB, tutte le architetture). Senza
+`apps/admin/build/app/outputs/flutter-apk/app-release.apk` (circa 57 MB, un'unica APK universale per
+tutte le architetture: è la strada consigliata). In alternativa `flutter build apk --release
+--split-per-abi …` produce APK più piccole, una per architettura (`app-arm64-v8a-release.apk`,
+`app-armeabi-v7a-release.apk`, `app-x86_64-release.apk`): sui tablet recenti va quella `arm64-v8a`. Senza
 `android/key.properties` la build di rilascio è firmata con la **chiave di debug** (si vede con
 `apksigner verify --print-certs …`: `CN=Android Debug`; con `flutter build apk -v` Gradle lo scrive): va bene per provare, **non** per i tablet del negozio (vedi «Firma» sotto: un'app firmata con un'altra
 chiave non si aggiorna, va disinstallata).
@@ -383,10 +387,12 @@ la chiave definitiva, comportamento con l'ottimizzazione batteria.
       l'app e, dopo l'accesso (se richiesto), l'ordine.
 - [ ] Dopo 5 minuti senza accettazione (sede aperta) arriva «Ordine non ancora visto».
 - [ ] Con l'app aperta nessuna notifica di sistema: suona l'avviso in-app.
-- [ ] Lo schermo non si spegne mentre è aperta la sezione Ordini.
+- [ ] Lo schermo non si spegne dopo la prima apertura della sezione Ordini, anche passando a Menu, fino a «Esci»; sulla schermata di accesso si spegne normalmente.
 - [ ] «Esci» e accesso di un collega: le notifiche seguono chi ha acceduto per ultimo.
 - [ ] Tablet senza rete all'avvio, poi rete: entro pochi minuti il token risulta registrato (ritenti a
-      30 s, 2 min, 10 min, 10 min).
+      30 s, 2 min, 10 min, 10 min). Dopo il 5° tentativo fallito l'app smette di ritentare da sola: riprova
+      quando torna in primo piano (riaccendere lo schermo o riaprire l'app), a un nuovo accesso o al
+      riavvio. Verifica: tieni il tablet offline più di 23 minuti, ridai la rete, riapri l'app → token registrato.
 - [ ] Notte con schermo spento e ottimizzazione batteria disattivata: le push del mattino arrivano.
 
 ## 10. Note operative
@@ -458,7 +464,7 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 
 - **Nessuna schermata per le impostazioni di sede** (orari, consegna, preavviso, `orders_supported`): si usa SQL (sezione 10).
 - **Nessuna app per clienti né per rider** e nessuna promozione: Fase 2+ (spec §12). Le notifiche ai clienti (`order_accepted`, `order_time_changed`, `order_status`) sono già accodate e hanno i testi, ma nessuna app le riceve ancora.
-- **App Android per i tablet:** le APK (debug e release) si compilano in questo ambiente, ma **nulla è stato provato su un dispositivo** (consegna reale delle push, suono del canale, tocco ad app chiusa, permesso di Android 13, firma con la chiave definitiva): vedi la checklist della sezione 9b. Un tocco su una notifica arrivato a pannello chiuso o prima dell'accesso apre l'ordine al **prossimo accesso di qualunque utente staff/admin entro 2 minuti** (l'avviso è del tablet, non della persona); se l'ordine è di un'altra sede il pannello mostra «Ordine non trovato». Il canale `new_orders` non si può modificare dopo la prima installazione: per cambiare suono serve un nuovo id di canale (app e `push_templates.ts`). L'app usa ancora il token di registrazione FCM (`getToken`, deprecato in `firebase_messaging` 17 a favore degli «installation ID»): `send-push` invia a quel token; il passaggio al nuovo modello richiederà di cambiare insieme app e funzione.
+- **App Android per i tablet:** le APK (debug e release) si compilano in questo ambiente, ma **nulla è stato provato su un dispositivo** (consegna reale delle push, suono del canale, tocco ad app chiusa, permesso di Android 13, firma con la chiave definitiva): vedi la checklist della sezione 9b. Un tocco su una notifica arrivato a pannello chiuso o prima dell'accesso apre l'ordine al **prossimo accesso di qualunque utente staff/admin entro 2 minuti** (l'avviso è del tablet, non della persona); se l'ordine è di un'altra sede il pannello mostra «Ordine non trovato». Registrazione del token: dopo 5 tentativi falliti (circa 23 minuti) l'app non ritenta più in background; riprova solo quando torna in primo piano, a un nuovo accesso o al riavvio dell'app. Il canale `new_orders` non si può modificare dopo la prima installazione: per cambiare suono serve un nuovo id di canale (app e `push_templates.ts`). L'app usa ancora il token di registrazione FCM (`getToken`, deprecato in `firebase_messaging` 17 a favore degli «installation ID»): `send-push` invia a quel token; il passaggio al nuovo modello richiederà di cambiare insieme app e funzione.
 - **Cancellazione dell'account:** deve anonimizzare gli ordini (Fase 2); oggi cancellare un utente in `auth.users` lascia gli ordini con `user_id` nullo ma **cancella a cascata il suo storico punti** (`loyalty_ledger` e `push_tokens`).
 - **Elementi della specifica non modellati:** rettifica manuale dei punti, sovrapprezzo delle opzioni per sede, indirizzi salvati.
 - **Fedeltà:** la regola non è leggibile dall'app cliente (servirà una vista o una RPC); `loyalty_balance` restituisce `int`; i punti usano la categoria **attuale** del prodotto al completamento; un `p_reward_id` malformato fallisce nel client (22P02) prima di arrivare alla funzione.

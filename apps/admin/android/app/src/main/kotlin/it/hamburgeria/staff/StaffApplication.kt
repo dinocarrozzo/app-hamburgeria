@@ -27,8 +27,13 @@ class StaffApplication : Application() {
     private fun createNewOrdersChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return // canali da Android 8
         val manager = getSystemService(NotificationManager::class.java) ?: return
+        // URI per NOME (raw/new_order), non per id numerico: Android salva l'URI del suono nel
+        // canale e il canale non si può più cambiare; l'id numerico (R.raw.new_order) dipende
+        // dalle altre risorse raw e può cambiare con un aggiornamento, lasciando i tablet già
+        // installati con un suono sbagliato o muto. Il nome è stabile (res/raw/keep.xml impedisce
+        // che la build di rilascio elimini la risorsa).
         val sound = Uri.parse(
-            "${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/${R.raw.new_order}"
+            "${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/raw/new_order"
         )
         val audio = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)

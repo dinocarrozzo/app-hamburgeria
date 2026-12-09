@@ -94,6 +94,34 @@ void main() {
     });
   });
 
+  group('ritorno in primo piano', () {
+    testWidgets('app di nuovo in primo piano: chiede al registrar di riprovare se aveva rinunciato',
+        (tester) async {
+      final env = Env('u-staff');
+      final spy = _SpyRegistrar(env.backend, env.source);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(env.repo),
+          pushBackendProvider.overrideWithValue(env.backend),
+          pushTokenSourceProvider.overrideWithValue(env.source),
+          pushRegistrarProvider.overrideWithValue(spy),
+        ],
+        child: const MaterialApp(home: AuthGate()),
+      ));
+      await env.settle(tester);
+      expect(spy.retries, 0);
+      for (final st in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused,
+          AppLifecycleState.hidden, AppLifecycleState.inactive]) {
+        tester.binding.handleAppLifecycleStateChanged(st);
+      }
+      await tester.pump();
+      expect(spy.retries, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await env.settle(tester);
+      expect(spy.retries, 1);
+    });
+  });
+
   testWidgets('customer: nessuna registrazione', (tester) async {
     final env = Env('u-cust');
     await env.pump(tester);
@@ -228,4 +256,14 @@ void main() {
     expect(printed, ['Uscita non riuscita (_Exception)']);
     expect(find.text('Esci'), findsOneWidget);
   });
+}
+
+class _SpyRegistrar extends PushRegistrar {
+  _SpyRegistrar(FakePushBackend backend, FakePushTokenSource source)
+      : super(backend: backend, source: source, log: (_) {});
+
+  int retries = 0;
+
+  @override
+  Future<void> retryIfGaveUp() async => retries++;
 }

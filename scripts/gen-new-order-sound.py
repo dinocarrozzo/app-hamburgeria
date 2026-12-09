@@ -5,7 +5,7 @@ Arpeggio ascendente di 3 note (Do6 - Mi6 - Sol6, l'ultima tenuta), ~1,2 s, mono,
 PCM 16 bit, volume alto ma senza clipping. Solo libreria standard, nessun download,
 risultato deterministico (stessi byte a ogni esecuzione).
 
-Uso: python3 scripts/gen-new-order-sound.py [percorso.wav]
+Uso: python3 scripts/gen-new-order-sound.py [percorso.wav]   (--help: questo testo)
 Predefinito: apps/admin/android/app/src/main/res/raw/new_order.wav
 (il nome deve restare `new_order`: è il `sound` del canale `new_orders` e di push_templates.ts).
 """
@@ -48,15 +48,21 @@ def sample(t: float) -> float:
 
 
 def main() -> None:
+    args = sys.argv[1:]
+    if args and args[0] in ('-h', '--help'):
+        print(__doc__.strip())
+        return
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+    # Un argomento è il percorso di uscita solo se non è un'opzione (non inizia con "--").
+    out = args[0] if args and not args[0].startswith('--') else os.path.join(
         root, 'apps/admin/android/app/src/main/res/raw/new_order.wav')
     n = int(TOTAL * RATE)
     raw = [sample(i / RATE) for i in range(n)]
     peak = max(abs(x) for x in raw) or 1.0
     scale = PEAK * 32767 / peak
     frames = b''.join(struct.pack('<h', int(round(x * scale))) for x in raw)
-    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if os.path.dirname(out):
+        os.makedirs(os.path.dirname(out), exist_ok=True)
     with wave.open(out, 'wb') as w:
         w.setnchannels(1)
         w.setsampwidth(2)

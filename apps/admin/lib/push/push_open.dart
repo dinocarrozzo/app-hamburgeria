@@ -10,14 +10,16 @@ import 'notification_router.dart';
 const staffPushKinds = {'new_order', 'order_unseen'};
 
 /// `data` di una notifica toccata -> id dell'ordine da aprire, oppure null.
-/// Accetta solo i tipi dello staff con `order_id` stringa non vuota; non lancia mai,
+/// Accetta solo i tipi dello staff con `order_id` stringa non vuota (restituito senza spazi
+/// attorno); non lancia mai,
 /// qualunque cosa contenga la mappa.
 String? parseStaffPushOpen(Map<String, dynamic> data) {
   final kind = data['kind'];
   final orderId = data['order_id'];
   if (kind is! String || !staffPushKinds.contains(kind)) return null;
-  if (orderId is! String || orderId.trim().isEmpty) return null;
-  return orderId;
+  if (orderId is! String) return null;
+  final id = orderId.trim();
+  return id.isEmpty ? null : id;
 }
 
 /// Collega i tap sulle notifiche al [NotificationRouter].
