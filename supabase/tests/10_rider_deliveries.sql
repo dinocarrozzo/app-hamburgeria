@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare i blocchi di riga
-select plan(221);
+select plan(222);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti, 0007 categorie,
@@ -281,6 +281,17 @@ select ok(not exists (select 1 from public.available_deliveries() d where to_jso
   'elenco senza telefono, nota, note indirizzo, email');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a3';
 select is((select array_agg(d.id) from public.available_deliveries() d), array[test_h.oid(15)], 'r3 (Lecce) vede solo le consegne di Lecce');
+-- difesa in profondità: un ordine 'pronto' che avesse comunque un rider (stato incoerente, non
+-- raggiungibile con le RPC) non compare nell'elenco
+reset role;
+update public.orders set rider_id = '00000000-0000-0000-0001-0000000000a2' where id = test_h.oid(14); -- FIXTURE incoerente
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select is((select array_agg(d.id) from public.available_deliveries() d),
+  array[test_h.oid(2), test_h.oid(11), test_h.oid(1), test_h.oid(12), test_h.oid(13)], 'ordine pronto con un rider già indicato: escluso dall''elenco');
+reset role;
+update public.orders set rider_id = null where id = test_h.oid(14);
+set local role authenticated;
 
 -- il rider non legge direttamente gli ordini non assegnati
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
