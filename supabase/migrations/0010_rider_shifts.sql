@@ -128,11 +128,15 @@ end $$;
 -- Senza turno aperto l'autorizzazione si valuta sulla sede del profilo del rider, così lo staff
 -- di un'altra sede riceve sempre forbidden (non scopre se il turno esiste).
 -- La sede si verifica PRIMA di bloccare (lo staff di un'altra sede non prende mai il blocco del
--- turno di un rider altrui); la sede di un turno non cambia, quindi resta valida dopo il blocco.
+-- turno di un rider altrui). Poi si blocca ESATTAMENTE il turno letto e autorizzato (per id, se
+-- ancora aperto): se nel frattempo il rider lo ha chiuso e ne ha aperto un altro (magari in
+-- un'altra sede dopo un cambio di sede) quello nuovo non viene toccato -> no_open_shift
+-- (decisions §16, M7). La sede di un turno non cambia, quindi resta valida dopo il blocco.
 create function public.close_shift(p_rider_id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   v_shift public.rider_shifts%rowtype;
+  v_shift_id uuid;
   v_location uuid;
 begin
   if auth.uid() is null then
@@ -141,14 +145,17 @@ begin
   if not (public.is_admin() or public.staff_location() is not null) then
     raise exception using errcode = 'P0001', message = 'forbidden';
   end if;
-  -- sede del turno aperto, o in mancanza quella del profilo del rider (lettura senza blocco)
-  v_location := coalesce(
-    (select s.location_id from public.rider_shifts s where s.rider_id = p_rider_id and s.ended_at is null),
-    (select p.location_id from public.profiles p where p.id = p_rider_id));
+  -- turno aperto e sua sede, o in mancanza la sede del profilo del rider (lettura senza blocco)
+  select s.id, s.location_id into v_shift_id, v_location
+    from public.rider_shifts s where s.rider_id = p_rider_id and s.ended_at is null;
+  if v_shift_id is null then
+    v_location := (select p.location_id from public.profiles p where p.id = p_rider_id);
+  end if;
   if not (public.is_admin() or coalesce(public.staff_location() = v_location, false)) then
     raise exception using errcode = 'P0001', message = 'forbidden';
   end if;
-  select * into v_shift from public.rider_shifts s where s.rider_id = p_rider_id and s.ended_at is null for update;
+  -- blocco del turno autorizzato (per id), solo se ancora aperto
+  select * into v_shift from public.rider_shifts s where s.id = v_shift_id and s.ended_at is null for update;
   if not found then
     raise exception using errcode = 'P0001', message = 'no_open_shift';
   end if;
