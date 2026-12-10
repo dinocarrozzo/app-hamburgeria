@@ -40,7 +40,7 @@ Piano: `docs/superpowers/plans/2026-12-10-fase1b-rider-promo.md`. Ramo `fase1b-r
 
 | Blocco | Stato |
 |---|---|
-| A Ruolo rider, turni, consegne | in corso |
+| A Ruolo rider, turni, consegne | implementato, in revisione (migrazioni 0009–0011; pgTAP 09_rider_shifts 111 e 10_rider_deliveries 222 asserzioni, suite 11/11; e2e-sql 183 asserzioni con corse reali a due sessioni; 39+4 mutazioni tutte rilevate; scelte in decisions §15) |
 | B Posizione e report di turno | da fare |
 | C Promozioni + invio | da fare |
 | D Pagine del pannello | da fare |

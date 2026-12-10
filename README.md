@@ -22,7 +22,8 @@ supabase/
   config.toml        # configurazione Supabase (CLI 2.x)
   migrations/        # 0001 menu, 0002 profili/ruoli, 0003 ordini + place_order, 0004 workflow ordini
                      # + set_orders_enabled + realtime, 0005 fedeltà, 0006 novità e token push,
-                     # 0007 coda notifiche, cron e funzioni del mittente, 0008 amministrazione menu
+                     # 0007 coda notifiche, cron e funzioni del mittente, 0008 amministrazione menu,
+                     # 0009 ruolo rider, 0010 turni dei rider, 0011 consegne dei rider (Fase 1b)
   seed.sql           # dati iniziali (sedi, menu, regola fedeltà, premio): idempotente
   tests/             # test pgTAP (support/bootstrap.sql = stub di Supabase, solo per i test)
   functions/         # Edge Function send-push (Deno) + _shared
@@ -139,7 +140,7 @@ momento (se te ne accorgi dopo: `select public.schedule_push_jobs();` dallo SQL 
 
 ```
 supabase link --project-ref <ref>
-supabase db push            # chiede la password del database; applica 0001…0008 in ordine
+supabase db push            # chiede la password del database; applica 0001…0011 in ordine
 ```
 
 Poi il **seed, una volta sola**, dallo SQL editor della Dashboard (incolla il contenuto di
