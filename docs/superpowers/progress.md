@@ -28,3 +28,9 @@ Bozza in spec §12 (decisioni raccolte con il committente: app rider separata, r
 
 ## Mandato di autonomia (2026-12-08)
 Il committente dorme e ha chiesto di proseguire da solo e riferire al ritorno. Piano di lavoro: finire la Fase 1 (Task 8a/8b, 9–13, revisione finale), poi scrivere design e piano della Fase 1b (rider, promozioni, report) e costruirla se il tempo lo permette. Report al ritorno in `docs/superpowers/report-al-committente.md`.
+
+
+## Prossimi passi (2026-12-10)
+- Design rider/posizione/promozioni/report scritto: `docs/superpowers/specs/2026-12-10-rider-promozioni-design.md` (da approvare; nessun codice).
+- Guida per il titolare per la prova su ambienti veri: `docs/PROVA-SU-AMBIENTI-VERI.md` (Supabase + Firebase + tablet).
+- Ordine: prova su ambienti veri → Fase 1b backend/pannello (rider, promozioni, report) → Fase 2 app clienti → Fase 3 app rider → Fase 4 pubblicazione.
