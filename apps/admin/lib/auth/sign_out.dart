@@ -20,7 +20,7 @@ Future<void> signOutWithPushCleanup(WidgetRef ref, {Profile? profile}) async {
     await repo.signOut();
   } catch (e) {
     debugPrint('Uscita non riuscita (${e.runtimeType})');
-    if (profile != null && profile.role != AppRole.customer) {
+    if (profile != null && profile.usesPanel) {
       await registrar.start(profile);
     }
   }

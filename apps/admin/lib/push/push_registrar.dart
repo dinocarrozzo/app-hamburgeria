@@ -99,7 +99,7 @@ class PushRegistrar {
   bool _gaveUp = false;
 
   Future<void> start(Profile profile) async {
-    if (profile.role == AppRole.customer) return;
+    if (!profile.usesPanel) return;
     if (_startedFor == profile.id) return;
     _startedFor = profile.id;
     final generation = ++_generation;

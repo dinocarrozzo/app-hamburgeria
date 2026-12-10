@@ -66,7 +66,7 @@ class _PushLifecycleState extends ConsumerState<PushLifecycle> with WidgetsBindi
     ref.listenManual<AsyncValue<Profile?>>(currentProfileProvider, (_, next) {
       final profile = next.isLoading ? null : next.value;
       if (profile == null || profile.id != _lastUserId) return;
-      if (profile.role == AppRole.customer) return;
+      if (!profile.usesPanel) return;
       if (profile.role == AppRole.staff && profile.locationId == null) return;
       final registrar = ref.read(pushRegistrarProvider);
       _enqueue(() => registrar.start(profile));

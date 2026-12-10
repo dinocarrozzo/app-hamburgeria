@@ -4,12 +4,15 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 enum AppRole {
   customer,
   staff,
-  admin;
+  admin,
+  /// Rider (Fase 1b): usa la sua app, non il pannello ("Accesso non autorizzato").
+  rider;
 
   static AppRole fromDb(String value) => switch (value) {
         'customer' => AppRole.customer,
         'staff' => AppRole.staff,
         'admin' => AppRole.admin,
+        'rider' => AppRole.rider,
         _ => throw FormatException('Ruolo sconosciuto: $value'),
       };
 }
@@ -20,6 +23,9 @@ class Profile {
   final String id;
   final AppRole role;
   final String? locationId;
+
+  /// Solo staff e admin usano il pannello e registrano token push 'staff'.
+  bool get usesPanel => role == AppRole.staff || role == AppRole.admin;
 
   factory Profile.fromRow(Map<String, dynamic> row) => Profile(
         id: row['id'] as String,

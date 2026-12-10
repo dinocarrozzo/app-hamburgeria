@@ -35,6 +35,11 @@ void main() {
     expect(backend.registered, isEmpty);
   });
 
+  test('rider: nessuna registrazione di un token staff', () async {
+    await registrar.start(riderProfile);
+    expect(backend.registered, isEmpty);
+  });
+
   test('un rinnovo del token viene ri-registrato e diventa l\'ultimo', () async {
     await registrar.start(staffProfile);
     source.refresh.add('tok-2');

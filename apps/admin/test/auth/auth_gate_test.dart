@@ -29,6 +29,7 @@ FakeAuthRepository repoFor(String? userId) => FakeAuthRepository(
         'u-staff': staffProfile,
         'u-admin': adminProfile,
         'u-cust': customerProfile,
+        'u-rider': riderProfile,
         'u-nolocation': const Profile(id: 'u-nolocation', role: AppRole.staff),
       },
     );
@@ -52,6 +53,18 @@ void main() {
     await tester.pump();
     expect(find.byType(LoginPage), findsOneWidget);
     expect(find.text('Accesso non autorizzato'), findsNothing);
+  });
+
+  testWidgets('rider: "Accesso non autorizzato" (non errore), nessuna shell, niente "Riprova"', (tester) async {
+    final repo = repoFor('u-rider');
+    await pumpGate(tester, repo);
+    expect(find.text('Accesso non autorizzato'), findsOneWidget);
+    expect(find.text('Riprova'), findsNothing);
+    expect(shell, findsNothing);
+    await tester.tap(find.text('Esci'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(LoginPage), findsOneWidget);
   });
 
   testWidgets('staff: shell con esattamente 2 destinazioni', (tester) async {

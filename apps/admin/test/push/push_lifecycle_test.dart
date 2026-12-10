@@ -17,6 +17,7 @@ class Env {
       'u-staff': staffProfile,
       'u-admin': adminProfile,
       'u-cust': customerProfile,
+      'u-rider': riderProfile,
     });
     backend = FakePushBackend(log: log, sessionUser: () => repo.currentUserId);
     source = FakePushTokenSource(token: token);
@@ -124,6 +125,12 @@ void main() {
 
   testWidgets('customer: nessuna registrazione', (tester) async {
     final env = Env('u-cust');
+    await env.pump(tester);
+    expect(env.log.entries, isEmpty);
+  });
+
+  testWidgets('rider: nessuna registrazione né richiesta di permesso', (tester) async {
+    final env = Env('u-rider');
     await env.pump(tester);
     expect(env.log.entries, isEmpty);
   });

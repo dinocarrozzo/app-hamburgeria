@@ -165,6 +165,7 @@ class FakePushTokenSource implements PushTokenSource {
 const staffProfile = Profile(id: 'u-staff', role: AppRole.staff, locationId: 'loc-1');
 const adminProfile = Profile(id: 'u-admin', role: AppRole.admin);
 const customerProfile = Profile(id: 'u-cust', role: AppRole.customer);
+const riderProfile = Profile(id: 'u-rider', role: AppRole.rider, locationId: 'loc-1');
 
 /// Cattura `debugPrint` (ripristinato a fine test) per tenere pulito l'output.
 List<String> captureDebugPrint() {

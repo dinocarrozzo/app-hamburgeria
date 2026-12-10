@@ -34,6 +34,7 @@ class AuthGate extends ConsumerWidget {
 
     switch (profile.role) {
       case AppRole.customer:
+      case AppRole.rider:
         return const _UnauthorizedPage();
       case AppRole.staff:
         if (profile.locationId == null) return const _GateErrorPage();
