@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(63);
+select plan(80);
 
 -- ===========================================================================
 -- Report di fine turno (0014): shift_report_rows / shift_report_summary.
@@ -28,9 +28,10 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-0000-0001-0000000000a3', 'r3@x.it', '{}'),
   ('00000000-0000-0000-0001-0000000000e1', 'e1@x.it', '{}'),
   ('00000000-0000-0000-0001-0000000000e2', 'e2@x.it', '{}'),
+  ('00000000-0000-0000-0001-0000000000a4', 'r4@x.it', '{}'),
   ('00000000-0000-0000-0001-0000000000ad', 'ad@x.it', '{}');
 update public.profiles set role = 'rider', location_id = '00000000-0000-0000-0002-000000000001'
- where id in ('00000000-0000-0000-0001-0000000000a1', '00000000-0000-0000-0001-0000000000a2');
+ where id in ('00000000-0000-0000-0001-0000000000a1', '00000000-0000-0000-0001-0000000000a2', '00000000-0000-0000-0001-0000000000a4');
 update public.profiles set role = 'rider', location_id = '00000000-0000-0000-0002-000000000002' where id = '00000000-0000-0000-0001-0000000000a3';
 update public.profiles set role = 'staff', location_id = '00000000-0000-0000-0002-000000000001' where id = '00000000-0000-0000-0001-0000000000e1';
 update public.profiles set role = 'staff', location_id = '00000000-0000-0000-0002-000000000002' where id = '00000000-0000-0000-0001-0000000000e2';
@@ -225,6 +226,75 @@ select is((select string_agg(duration_seconds::text, ',' order by claimed_at) fr
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a3';
 select is(test_h.summ((select s3 from sh)), '0|null|0.00|0.00|0.00|0|0|true', 'turno senza consegne: zeri e media nulla');
 select is((select count(*) from public.shift_report_rows((select s3 from sh))), 0::bigint, 'turno senza consegne: nessuna riga');
+
+-- ===========================================================================
+-- I1: turno dimenticato aperto per giorni. Il rider legge per RIGA solo le consegne in corso o
+-- prese da meno di 12 ore (la stessa condizione della RLS di orders); staff e admin tutto.
+-- ===========================================================================
+reset role;
+update public.rider_shifts set started_at = now() - interval '3 days' where id = (select s2 from sh); -- FIXTURE: turno di r2 aperto da 3 giorni
+update public.orders set rider_claimed_at = rider_claimed_at - interval '2 days', delivered_at = delivered_at - interval '2 days'
+ where id = test_h.oid(8); -- FIXTURE: la 8 presa e consegnata 2 giorni fa
+update public.orders set status = 'in_consegna', delivered_at = null, paid_with = null, rider_claimed_at = now() - interval '13 hours'
+ where id = test_h.oid(9); -- FIXTURE: la 9 ancora in consegna, presa 13 ore fa
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
+select is((select array_agg(order_id) from public.shift_report_rows((select s2 from sh))), array[test_h.oid(9)],
+  'turno aperto da giorni: il rider non legge la consegna di 2 giorni fa, legge quella ancora in corso');
+select is((select count(*) from public.orders), 1::bigint, 'coerente con la RLS di orders (solo la consegna in corso)');
+reset role;
+update public.orders set rider_claimed_at = now() - interval '11 hours 59 minutes' where id = test_h.oid(8); -- FIXTURE: presa entro 12 ore
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
+select is((select count(*) from public.shift_report_rows((select s2 from sh))), 2::bigint, 'consegna presa 11h59m fa: di nuovo leggibile dal rider');
+reset role;
+update public.orders set rider_claimed_at = now() - interval '12 hours 1 minute' where id = test_h.oid(8); -- FIXTURE: appena fuori finestra
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
+select is((select count(*) from public.shift_report_rows((select s2 from sh))), 1::bigint, 'consegna presa 12h01m fa: non più leggibile dal rider');
+reset role;
+update public.orders set rider_claimed_at = now() - interval '2 days' where id = test_h.oid(8);
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select is((select count(*) from public.shift_report_rows((select s2 from sh))), 2::bigint, 'turno aperto da giorni: lo staff della sede legge tutte le righe');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select is((select count(*) from public.shift_report_rows((select s2 from sh))), 2::bigint, 'turno aperto da giorni: l''admin legge tutte le righe');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
+select is(test_h.summ((select s2 from sh)) like '1|%|10.50|0.00|0.00|0|1|true', true, 'il riepilogo (senza dati personali) conta tutto: 1 consegna, 1 in corso');
+
+-- ===========================================================================
+-- M2: account del rider cancellato a consegne in corso. Lo staff completa la consegna orfana:
+-- delivered_at ed evento 'complete' (rider null, autore lo staff); l'annullo di un'altra orfana
+-- scrive l'evento 'cancel'. Il riepilogo del turno chiuso è coerente (nessuna consegna in corso).
+--   10 Cliente L q2 10.50 presa 30' fa, completata dallo staff -> 1800 s, non indicato
+--   11 Cliente M q1  7.50 annullata dallo staff
+-- ===========================================================================
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select lives_ok($$select test_h.po(10, 2, 'L'), test_h.po(11, 1, 'M')$$, 'c1: ordini 10 e 11');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a4';
+select lives_ok($$select public.start_shift()$$, 'r4 apre il turno');
+select lives_ok(format('select public.claim_delivery(%L), public.claim_delivery(%L)', test_h.oid(10), test_h.oid(11)), 'r4 prende 10 e 11');
+reset role;
+select test_h.times(10, 30, null);
+create temp table sh4 on commit drop as select test_h.shift('00000000-0000-0000-0001-0000000000a4') as s4;
+grant select on sh4 to authenticated;
+delete from auth.users where id = '00000000-0000-0000-0001-0000000000a4';
+select is((select (ended_at = now())::text || '|' || coalesce(rider_id::text, 'null') from public.rider_shifts where id = (select s4 from sh4)), 'true|null',
+  'account cancellato: turno chiuso, senza rider');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select is(test_h.summ((select s4 from sh4)), '0|null|0.00|0.00|0.00|0|2|false', 'prima dell''intervento: turno chiuso con 2 consegne orfane in corso');
+select lives_ok(format('select public.set_order_status(%L, ''completato'')', test_h.oid(10)), 'lo staff completa la consegna orfana 10');
+select lives_ok(format('select public.set_order_status(%L, ''annullato'')', test_h.oid(11)), 'lo staff annulla la consegna orfana 11');
+select is((select array_agg(kind || ':' || coalesce(rider_id::text, '-') || ':' || right(actor_id::text, 2) || ':' || (at = now()) order by kind)
+             from public.rider_events where order_id in (test_h.oid(10), test_h.oid(11)) and kind in ('complete', 'cancel')),
+  array['cancel:-:e1:true', 'complete:-:e1:true'], 'eventi complete e cancel con rider null e autore lo staff');
+select is(test_h.rows((select s4 from sh4)),
+  'completato|Cliente L|Via Roma 10, Lequile|30|0|1800|10.50|-' || E'
+' || 'annullato|Cliente M|Via Roma 11, Lequile|0|-|-|7.50|-',
+  'consegna orfana completata: consegnata adesso, durata 1800 s; annullata elencata');
+select is(test_h.summ((select s4 from sh4)), '1|1800|0.00|0.00|10.50|1|0|false', 'riepilogo coerente: 1 consegna non indicata, 1 annullata, nessuna in corso');
+reset role;
 
 -- ===========================================================================
 -- Minimizzazione: il rider legge le righe (nomi e indirizzi) solo fino a 12 ore dalla fine del

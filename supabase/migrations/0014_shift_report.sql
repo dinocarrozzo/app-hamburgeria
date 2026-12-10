@@ -18,9 +18,12 @@
 -- Durata = delivered_at - rider_claimed_at in secondi interi (troncati), solo per 'completato'.
 --
 -- Autorizzazione: il rider del turno, lo staff della sede del TURNO, l'admin; altrimenti
--- forbidden. Minimizzazione (come la finestra di 12 ore della RLS del rider, §15 I2): il rider
--- legge le RIGHE (nomi e indirizzi) solo a turno aperto o finito da meno di 12 ore; il
--- RIEPILOGO (nessun dato personale) sempre. Staff e admin sempre.
+-- forbidden. Minimizzazione per il rider (staff e admin leggono sempre tutto):
+--   - RIGHE (nomi e indirizzi): solo a turno aperto o finito da meno di 12 ore, E per ogni riga
+--     la stessa condizione della RLS di orders (§15 I2): consegna ancora 'in_consegna' o presa da
+--     meno di 12 ore. Un turno dimenticato aperto per giorni non riapre l'accesso alle consegne
+--     vecchie (decisions §16, I1);
+--   - RIEPILOGO (nessun dato personale): sempre.
 -- Errori: not_authenticated; shift_not_found (id inesistente o null); forbidden.
 
 -- ---------------------------------------------------------------------------
@@ -33,6 +36,7 @@ language plpgsql stable security definer set search_path = '' as $$
 declare
   v_uid uuid := auth.uid();
   v_shift public.rider_shifts%rowtype;
+  v_full boolean;
 begin
   if v_uid is null then
     raise exception using errcode = 'P0001', message = 'not_authenticated';
@@ -41,8 +45,9 @@ begin
   if not found then
     raise exception using errcode = 'P0001', message = 'shift_not_found';
   end if;
-  if not (public.is_admin()
-          or coalesce(public.staff_location() = v_shift.location_id, false)
+  -- staff della sede del turno e admin: tutte le righe; il rider: filtro per riga (sotto)
+  v_full := public.is_admin() or coalesce(public.staff_location() = v_shift.location_id, false);
+  if not (v_full
           or (coalesce(v_shift.rider_id = v_uid, false)
               and (v_shift.ended_at is null or v_shift.ended_at > now() - interval '12 hours'))) then
     raise exception using errcode = 'P0001', message = 'forbidden';
@@ -55,6 +60,7 @@ begin
       from public.orders o
      where o.rider_shift_id = p_shift_id
        and o.status in ('completato', 'annullato', 'in_consegna')
+       and (v_full or o.status = 'in_consegna' or o.rider_claimed_at > now() - interval '12 hours')
      order by o.rider_claimed_at, o.id;
 end $$;
 
