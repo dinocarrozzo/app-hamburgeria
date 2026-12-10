@@ -375,6 +375,172 @@ err "(l) un cliente non può impossessarsi del token del tablet registrandolo co
 sq "select user_id::text from public.push_tokens where token='$TOK_LEQ'"; eq_out "(l) il token è ancora dello staff Lequile" "$STAFF_LEQ"
 
 # --------------------------------------------------------------------------------------------
+# (m) rider: turni, elenco con dati minimi, corse reali fra sessioni su claim_delivery,
+#     consegna con pagamento, rilascio, turno vs presa in carico
+# --------------------------------------------------------------------------------------------
+RIDER1=e2e00000-0000-4000-8000-0000000000b1
+RIDER2=e2e00000-0000-4000-8000-0000000000b2
+TMPD="$(mktemp -d)"; trap 'rm -rf "$TMPD"' EXIT
+# bgq <nome> <uid> <sql>: sessione in background come authenticated (application_name = <nome>);
+# scrive $TMPD/<nome>.out/.err/.rc. bgwait <nome...>: attende e carica OUT/ERR/RC dell'ultima.
+declare -A BGPID
+bgq() {
+  local name=$1 uid=$2 sql=$3
+  ( printf "set application_name = '%s';\nset role authenticated;\nset request.jwt.claim.sub = '%s';\n%s\n" "$name" "$uid" "$sql" \
+      | pgsql -d "$DB" -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f - >"$TMPD/$name.out" 2>"$TMPD/$name.err"
+    echo $? >"$TMPD/$name.rc" ) &
+  BGPID[$name]=$!
+}
+# eq_last <nome> <atteso>: confronta l'ultima riga di OUT (le RPC void stampano una riga vuota)
+eq_last() { if [ "$RC" -ne 0 ]; then fail "$1" "errore SQL: $ERR"; else eq "$1" "$2" "$(printf '%s\n' "$OUT" | tail -n 1)"; fi; }
+bgwait() { local n; for n in "$@"; do wait "${BGPID[$n]}"; OUT="$(cat "$TMPD/$n.out")"; ERR="$(cat "$TMPD/$n.err")"; RC="$(cat "$TMPD/$n.rc")"; done; }
+# until_true <nome> <sql>: ripete la query (superutente) finché restituisce t (massimo ~600 tentativi)
+until_true() {
+  local i=0
+  until sq "$2"; [ "$OUT" = t ]; do i=$((i+1)); if [ "$i" -ge 600 ]; then fail "$1" "condizione mai vera: $2"; return 1; fi; done
+  pass "$1"
+}
+# Frammento SQL per la sessione che tiene aperta la transazione: torna superutente e aspetta (max
+# ~5 s) che la sessione <nome> sia in attesa di un blocco di riga, poi stampa se l'ha vista.
+# pg_stat_clear_snapshot: dentro una transazione pg_stat_activity resta fotografato al primo uso.
+hold_until_waiting() {
+  printf "reset role;\ndo \$\$ begin for i in 1..250 loop exit when exists (select 1 from pg_stat_activity where application_name = '%s' and wait_event_type = 'Lock'); perform pg_sleep(0.02); perform pg_stat_clear_snapshot(); end loop; end \$\$;\nselect exists (select 1 from pg_stat_activity where application_name = '%s' and wait_event_type = 'Lock');\n" "$1" "$1"
+}
+
+sq "
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('$RIDER1', 'rider1@e2e.invalid', '{}'), ('$RIDER2', 'rider2@e2e.invalid', '{}');
+update public.profiles set role='rider', location_id='$LEQUILE' where id in ('$RIDER1','$RIDER2');"
+ok_rc "(m) fixture: due rider di Lequile"
+aq authenticated "$RIDER1" "select public.register_push_token('e2e-fcm-token-rider1','android','rider');"; ok_rc "(m) il rider registra un token rider"
+aq authenticated "$CUST" "select public.register_push_token('e2e-fcm-token-cliente-r','android','rider');"; err "(m) un cliente non può registrare un token rider" P0001 forbidden
+aq authenticated "$RIDER1" "select * from public.available_deliveries();"; err "(m) fuori turno: elenco negato" P0001 not_in_shift
+aq authenticated "$RIDER1" "select public.start_shift() is not null;"; eq_out "(m) rider 1 apre il turno" t
+aq authenticated "$RIDER2" "select public.start_shift() is not null;"; eq_out "(m) rider 2 apre il turno" t
+aq authenticated "$RIDER1" "select public.start_shift();"; err "(m) secondo turno aperto rifiutato" P0001 shift_already_open
+
+# ordine OR1: 1 Classic 8.00 + 1 Coca-Cola 2.50 = 10.50 + consegna 2.00 = 12.50
+KR1=e2e00000-0000-4000-8000-000000000b01
+ITEMS_R="[{\"product_id\":\"$P_CLASSIC\",\"quantity\":1},{\"product_id\":\"$P_COLA\",\"quantity\":1}]"
+po_rider() { # po_rider <utente> <chiave> : ordine in consegna con nome, note e coordinate
+  aq authenticated "$1" "select public.place_order(p_idempotency_key => '$2', p_location_id => '$LEQUILE', p_type => 'delivery', p_time_mode => 'asap',
+    p_requested_time => null, p_phone => '333 9990001', p_email => null, p_address => 'Via dei Rider 5, Lequile', p_note => 'Portare resto da 50',
+    p_items => '$ITEMS_R'::jsonb, p_customer_name => ' Anna Verdi ', p_address_notes => 'Interno 3, citofono Verdi', p_dest_lat => 40.3051, p_dest_lng => 18.1342);"
+}
+to_ready() { # to_ready <ordine>: percorso dello staff fino a 'pronto'
+  aq authenticated "$STAFF_LEQ" "select public.accept_order('$1', now() + interval '30 minutes'); select public.set_order_status('$1','in_preparazione'); select public.set_order_status('$1','pronto');"
+}
+po_rider "$CUST" "$KR1"; ok_rc "(m) il cliente crea l'ordine in consegna con nome, note e coordinate"; OR1="$OUT"
+sq "select total::text || '|' || customer_name || '|' || address_notes || '|' || dest_lat || '|' || dest_lng from public.orders where id='$OR1'"
+eq_out "(m) totale 12.50, nome ripulito, note e coordinate salvate" "12.50|Anna Verdi|Interno 3, citofono Verdi|40.3051|18.1342"
+aq authenticated "$RIDER1" "select count(*) from public.available_deliveries();"; eq_out "(m) ordine non ancora pronto: elenco vuoto" 0
+to_ready "$OR1"; ok_rc "(m) lo staff porta l'ordine a pronto"
+aq authenticated "$RIDER1" "select id || '|' || customer_name || '|' || address || '|' || items_count || '|' || total from public.available_deliveries();"
+eq_out "(m) elenco: id, nome, via (senza note), 2 righe, totale" "$OR1|Anna Verdi|Via dei Rider 5, Lequile|2|12.50"
+aq authenticated "$RIDER1" "select count(*) from public.available_deliveries() d where to_jsonb(d)::text ~ '(9990001|Interno|citofono|resto|@)';"
+eq_out "(m) elenco senza telefono, note indirizzo, nota, email" 0
+aq authenticated "$RIDER1" "select count(*) from public.orders;"; eq_out "(m) il rider non legge direttamente gli ordini non assegnati" 0
+aq authenticated "$STAFF_LEQ" "select public.claim_delivery('$OR1');"; err "(m) lo staff non può prendere consegne" P0001 forbidden
+
+# --- corsa 1 (interleaving forzato): A prende e tiene aperta la transazione finché B non è in
+#     attesa sul blocco della riga; poi A conferma e B deve ricevere already_claimed
+sq "select count(*) from public.notifications_outbox where payload->>'order_id'='$OR1'"; OB_BEFORE="$OUT"
+bgq race_a "$RIDER1" "begin;
+select public.claim_delivery('$OR1');
+$(hold_until_waiting race_b)
+commit;"
+until_true "(m) corsa 1: A ha preso l'ordine e tiene la transazione aperta" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_a' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgq race_b "$RIDER2" "select public.claim_delivery('$OR1');"
+bgwait race_a; eq_last "(m) corsa 1: B è rimasto in attesa del blocco di A (osservato da A)" t
+bgwait race_b; err "(m) corsa 1: B riceve already_claimed dopo il commit di A" P0001 already_claimed
+sq "select right(rider_id::text, 2) || '|' || status from public.orders where id='$OR1'"; eq_out "(m) corsa 1: l'ordine è di A, in_consegna" "b1|in_consegna"
+sq "select count(*) from public.rider_events where order_id='$OR1' and kind='claim'"; eq_out "(m) corsa 1: un solo evento claim" 1
+sq "select (count(*) - $OB_BEFORE) || '|' || string_agg(kind || ':' || (payload->>'status'), ',') filter (where payload->>'status'='in_consegna') from public.notifications_outbox where payload->>'order_id'='$OR1'"
+eq_out "(m) corsa 1: una sola notifica in_consegna al cliente" "1|order_status:in_consegna"
+
+aq authenticated "$RIDER1" "select phone || '|' || address_notes || '|' || note from public.orders where id='$OR1'"
+eq_out "(m) il rider assegnato legge i dati completi" "333 9990001|Interno 3, citofono Verdi|Portare resto da 50"
+aq authenticated "$RIDER2" "select count(*) from public.orders where id='$OR1'"; eq_out "(m) l'altro rider non legge l'ordine" 0
+aq authenticated "$RIDER1" "select public.end_shift();"; err "(m) con una consegna in corso il turno non si chiude" P0001 delivery_in_progress
+aq authenticated "$RIDER1" "select public.complete_delivery('$OR1', 'card');"; err "(m) pagamento non valido" P0001 invalid_payment
+aq authenticated "$RIDER2" "select public.complete_delivery('$OR1', 'cash');"; err "(m) un altro rider non può completare" P0001 forbidden
+aq authenticated "$CUST" "select public.loyalty_balance('$CUST');"; eq_out "(m) saldo punti prima della consegna = 126" 126
+aq authenticated "$RIDER1" "select public.complete_delivery('$OR1', 'cash');"; ok_rc "(m) il rider consegna: pagato in contanti"
+sq "select status || '|' || paid_with || '|' || (delivered_at is not null) || '|' || (delivered_at >= rider_claimed_at) from public.orders where id='$OR1'"
+eq_out "(m) completato, contanti, orario di consegna dopo la presa" "completato|cash|true|true"
+# punti: floor(10.50 x 1) = 10 (consegna esclusa)
+aq authenticated "$CUST" "select public.loyalty_balance('$CUST');"; eq_out "(m) punti accreditati: 126 + 10 = 136" 136
+sq "select string_agg(kind || ':' || (payload->>'status'), ',' order by payload->>'status') from public.notifications_outbox where user_id='$CUST' and payload->>'order_id'='$OR1' and kind='order_status'"
+eq_out "(m) notifiche al cliente come nel percorso staff" "order_status:completato,order_status:in_consegna,order_status:in_preparazione,order_status:pronto"
+sq "select string_agg(kind || ':' || right(rider_id::text,2) || ':' || right(actor_id::text,2), ',' order by kind) from public.rider_events where order_id='$OR1'"
+eq_out "(m) registro: claim e complete del rider 1" "claim:b1:b1,complete:b1:b1"
+
+# --- corsa 2 (simultanea): un cancello (lock consultivo) libera A e B nello stesso istante
+KR2=e2e00000-0000-4000-8000-000000000b02
+po_rider "$CUST" "$KR2"; ok_rc "(m) secondo ordine in consegna"; OR2="$OUT"
+to_ready "$OR2"; ok_rc "(m) secondo ordine pronto"
+( printf "set application_name = 'race_gate';\nselect pg_advisory_lock(4242);\ndo \$\$ begin for i in 1..250 loop exit when (select count(*) from pg_stat_activity where application_name in ('race_c','race_d') and wait_event = 'advisory') = 2; perform pg_sleep(0.02); perform pg_stat_clear_snapshot(); end loop; end \$\$;\nselect (select count(*) from pg_stat_activity where application_name in ('race_c','race_d') and wait_event = 'advisory') = 2;\nselect pg_advisory_unlock(4242);\n" \
+    | pgsql -d "$DB" -A -t -v ON_ERROR_STOP=1 -f - >"$TMPD/gate.out" 2>&1 ) &
+GATE=$!
+until_true "(m) corsa 2: cancello chiuso" "select exists (select 1 from pg_locks where locktype = 'advisory' and objid = 4242 and granted)"
+bgq race_c "$RIDER1" "select pg_advisory_lock_shared(4242); select public.claim_delivery('$OR2');"
+bgq race_d "$RIDER2" "select pg_advisory_lock_shared(4242); select public.claim_delivery('$OR2');"
+wait "$GATE"; eq "(m) corsa 2: A e B erano entrambi fermi al cancello" "t" "$(sed -n 2p "$TMPD/gate.out")"
+bgwait race_c; RC_C=$RC; ERR_C=$ERR
+bgwait race_d; RC_D=$RC; ERR_D=$ERR
+if { [ "$RC_C" -eq 0 ] && [ "$RC_D" -ne 0 ] && printf '%s' "$ERR_D" | grep -q 'P0001: already_claimed'; } \
+   || { [ "$RC_D" -eq 0 ] && [ "$RC_C" -ne 0 ] && printf '%s' "$ERR_C" | grep -q 'P0001: already_claimed'; }; then
+  pass "(m) corsa 2: esattamente un vincitore, l'altro riceve already_claimed"
+else fail "(m) corsa 2: esattamente un vincitore" "C: rc=$RC_C $ERR_C | D: rc=$RC_D $ERR_D"; fi
+if [ "$RC_C" -eq 0 ]; then WIN=$RIDER1; else WIN=$RIDER2; fi
+sq "select rider_id::text || '|' || (select count(*) from public.rider_events where order_id='$OR2' and kind='claim') from public.orders where id='$OR2'"
+eq_out "(m) corsa 2: ordine al vincitore, un solo evento claim" "$WIN|1"
+
+# rilascio: torna pronto, nessuna notifica al cliente
+sq "select count(*) from public.notifications_outbox where payload->>'order_id'='$OR2'"; OB_BEFORE="$OUT"
+aq authenticated "$CUST" "select public.release_delivery('$OR2');"; err "(m) il cliente non può rilasciare" P0001 forbidden
+aq authenticated "$STAFF_LEC" "select public.release_delivery('$OR2');"; err "(m) lo staff di un'altra sede non può rilasciare" P0001 forbidden
+aq authenticated "$STAFF_LEQ" "select public.release_delivery('$OR2');"; ok_rc "(m) lo staff della sede sblocca la consegna"
+sq "select status || '|' || coalesce(rider_id::text, 'null') || '|' || ((select count(*) from public.notifications_outbox where payload->>'order_id'='$OR2') - $OB_BEFORE) from public.orders where id='$OR2'"
+eq_out "(m) rilascio: di nuovo pronto, senza rider, nessuna notifica" "pronto|null|0"
+sq "select string_agg(kind || ':' || right(actor_id::text,2), ',' order by kind) from public.rider_events where order_id='$OR2'"
+eq_out "(m) registro: claim del vincitore e release dello staff" "claim:${WIN: -2},release:e1"
+
+# --- corsa 3: presa in carico aperta contro end_shift dello stesso rider -> delivery_in_progress
+bgq race_e "$RIDER2" "begin;
+select public.claim_delivery('$OR2');
+$(hold_until_waiting race_f)
+commit;"
+until_true "(m) corsa 3: la presa di rider 2 è in corso" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_e' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgq race_f "$RIDER2" "select public.end_shift();"
+bgwait race_e; eq_last "(m) corsa 3: end_shift ha aspettato la presa in carico" t
+bgwait race_f; err "(m) corsa 3: poi end_shift vede la consegna in corso" P0001 delivery_in_progress
+aq authenticated "$RIDER2" "select public.complete_delivery('$OR2', 'pos');"; ok_rc "(m) rider 2 consegna: pagato con POS"
+sq "select status || '|' || paid_with from public.orders where id='$OR2'"; eq_out "(m) secondo ordine completato con POS" "completato|pos"
+
+# --- corsa 4: end_shift aperto contro una presa in carico dello stesso rider -> not_in_shift
+KR3=e2e00000-0000-4000-8000-000000000b03
+po_rider "$CUST2" "$KR3"; ok_rc "(m) terzo ordine in consegna"; OR3="$OUT"
+to_ready "$OR3"; ok_rc "(m) terzo ordine pronto"
+bgq race_g "$RIDER2" "begin;
+select public.end_shift();
+$(hold_until_waiting race_h)
+commit;"
+until_true "(m) corsa 4: la chiusura del turno di rider 2 è in corso" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_g' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgq race_h "$RIDER2" "select public.claim_delivery('$OR3');"
+bgwait race_g; eq_last "(m) corsa 4: la presa ha aspettato la chiusura del turno" t
+bgwait race_h; err "(m) corsa 4: poi la presa trova il turno chiuso" P0001 not_in_shift
+sq "select status || '|' || coalesce(rider_id::text, 'null') from public.orders where id='$OR3'"; eq_out "(m) corsa 4: il terzo ordine resta libero" "pronto|null"
+aq authenticated "$RIDER1" "select public.claim_delivery('$OR3');"; ok_rc "(m) rider 1 (in turno) prende il terzo ordine"
+
+# coda: nessun dato personale nei payload del flusso rider
+sq "select count(*) from public.notifications_outbox where payload->>'order_id' in ('$OR1','$OR2','$OR3') and payload::text ~* '(9990001|Rider 5|Interno|citofono|resto|Anna|Verdi|@)'"
+eq_out "(m) nessun dato personale nelle notifiche del flusso rider" 0
+
+# --------------------------------------------------------------------------------------------
 echo
 echo "Risultato: $PASS asserzioni riuscite, $FAIL fallite"
 [ "$FAIL" -eq 0 ]
