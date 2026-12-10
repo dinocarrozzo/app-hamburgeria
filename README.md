@@ -24,7 +24,8 @@ supabase/
                      # + set_orders_enabled + realtime, 0005 fedeltà, 0006 novità e token push,
                      # 0007 coda notifiche, cron e funzioni del mittente, 0008 amministrazione menu,
                      # 0009 ruolo rider, 0010 turni dei rider, 0011 consegne dei rider,
-                     # 0012 percorso staff delle consegne (Fase 1b)
+                     # 0012 percorso staff delle consegne, 0013 posizione del rider in tempo reale,
+                     # 0014 report di fine turno (Fase 1b)
   seed.sql           # dati iniziali (sedi, menu, regola fedeltà, premio): idempotente
   tests/             # test pgTAP (support/bootstrap.sql = stub di Supabase, solo per i test)
   functions/         # Edge Function send-push (Deno) + _shared
@@ -137,11 +138,13 @@ Strumenti sul proprio computer: Node, `npm i -g supabase@2` (la 3.x scrive `conf
 
 **Prima** di caricare le migrazioni, dalla Dashboard → *Database → Extensions* attiva **`pg_cron`** e
 **`pg_net`**. La migrazione `0007_push.sql` pianifica i job solo se `pg_cron` è già disponibile in quel
-momento (se te ne accorgi dopo: `select public.schedule_push_jobs();` dallo SQL editor, vedi punto 5).
+momento, e così `0013_rider_location.sql` per la pulizia delle posizioni dei rider (se te ne accorgi
+dopo: `select public.schedule_push_jobs(); select public.schedule_rider_location_jobs();` dallo SQL
+editor, vedi punto 5).
 
 ```
 supabase link --project-ref <ref>
-supabase db push            # chiede la password del database; applica 0001…0012 in ordine
+supabase db push            # chiede la password del database; applica 0001…0014 in ordine
 ```
 
 Poi il **seed, una volta sola**, dallo SQL editor della Dashboard (incolla il contenuto di
@@ -180,6 +183,7 @@ alter database postgres set "app.settings.functions_url" = 'https://<ref>.supaba
 alter database postgres set "app.settings.webhook_secret" = '<stesso valore di WEBHOOK_SECRET>';
 alter database postgres set "app.settings.unseen_reminder_minutes" = '5';   -- facoltativa: 1..1440, predefinita 5
 select public.schedule_push_jobs();
+select public.schedule_rider_location_jobs();
 ```
 
 - Le impostazioni si leggono a ogni esecuzione dei job e valgono per le **nuove connessioni**: i job
@@ -188,6 +192,9 @@ select public.schedule_push_jobs();
   non viene riciclata; il job del minuto recupera comunque. `schedule_push_jobs()` serve la prima volta e **dopo aver attivato `pg_cron`/`pg_net` in un
   secondo momento**; è idempotente (ripianifica i quattro job `enqueue-unseen-order-reminders`,
   `push-outbox-drain`, `cron-run-details-cleanup`, `push-outbox-cleanup`) e restituisce `job pianificati: 4`.
+  `schedule_rider_location_jobs()` (0013) fa lo stesso per il job `rider-locations-cleanup` (ogni 15
+  minuti cancella le posizioni dei rider più vecchie di 6 ore e quelle rimaste orfane) e restituisce
+  `job pianificati: 1`.
 - Senza `functions_url` o `webhook_secret` non succede nulla e non c'è alcun errore: le notifiche
   restano in coda finché non li imposti.
 - **Se `alter database` non è consentito** (progetti recenti: *permission denied to set parameter*)
@@ -249,6 +256,12 @@ select schemaname, tablename from pg_publication_tables where pubname = 'supabas
 
 Se `orders` manca, `select public.add_orders_to_realtime_publication();` (con ruolo postgres). Il
 pannello ha comunque un polling di riserva ogni 30 secondi.
+
+La migrazione `0013` aggiunge allo stesso modo `public.rider_locations` (posizione del rider, una riga
+per consegna in corso; il cliente si abbona filtrando per `order_id`, la RLS decide chi riceve gli
+eventi). Se manca: `select public.add_rider_locations_to_realtime_publication();`. Su staging verificare
+che il cliente riceva gli aggiornamenti della propria consegna e nessun altro (RLS con JWT veri) e che
+la cancellazione della riga a consegna conclusa arrivi come evento DELETE.
 
 ## 8. Utenti staff e admin
 
@@ -476,4 +489,6 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - **Rinvii `order_unseen`:** si fermano dopo 6 per ordine (poi nessun altro avviso per quell'ordine). Gli ordini programmati con sede chiusa notificano `new_order` all'arrivo. Gli admin con un token staff ricevono gli avvisi di **tutte** le sedi.
 - **Interruttore dei token push:** vedi la sezione sulle notifiche; i token cancellati per errore si ri-registrano al primo avvio dell'app (decisions §13).
 - **Token push:** il token è del dispositivo e passa a chi lo registra per ultimo; chi conosce il token del tablet di un collega può spostarlo a sé (rischio accettato, decisions §9.1). Se l'uscita dall'app avviene con la sessione già scaduta, il token resta legato all'ultimo utente finché qualcuno non accede sul dispositivo.
+- **Posizione dei rider (0013):** si salva solo per una consegna `in_consegna` del rider assegnato, con il turno aperto, al massimo ogni 3 secondi (gli invii più rapidi sono ignorati senza errore); la riga sparisce a consegna conclusa, annullata o rilasciata. L'avviso «il rider è vicino» (`rider_near`, sotto 300 m) parte una sola volta per presa in carico e solo se l'ordine ha le coordinate di destinazione; dopo un rilascio e una nuova presa può ripartire. Nessuna app la invia ancora (Fase 3) e `send-push` non ha ancora il testo `rider_near` (Blocco C).
+- **Report di turno (0014):** le consegne annullate sono elencate ma escluse dai totali; quelle completate dallo staff dal pannello finiscono in «non indicato»; una consegna rilasciata non compare nel turno di chi l'aveva presa. Il rider legge l'elenco (nomi e indirizzi) solo fino a 12 ore dalla fine del turno, i totali sempre.
 - **Altro:** nessuna integrazione iPratico; i rinvii non sono raggruppati; il test di concorrenza sul riscatto dello stesso premio è solo manuale (checklist).
