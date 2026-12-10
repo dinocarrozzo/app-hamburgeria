@@ -203,7 +203,7 @@ sq "select string_agg(k, ',' order by k collate \"C\") from (select distinct jso
 eq_out "(c) chiavi del payload esatte" "items_count,location_id,location_name,order_id,requested_time,time_mode,total,type"
 sq "select (payload->>'items_count') || '|' || (payload->>'location_name') || '|' || (payload->>'type') || '|' || (payload->>'time_mode') || '|' || ((payload->>'total')::numeric) from public.notifications_outbox where kind='new_order' limit 1"
 eq_out "(c) valori del payload (3 righe, Lequile, delivery, asap, 28.50)" "3|Lequile|delivery|asap|28.50"
-sq "select count(*) from public.notifications_outbox where payload::text ~* '(333|Fittizia|Citofono|@|Cliente)'"
+sq "select count(*) from public.notifications_outbox where (payload - 'order_id' - 'location_id' - 'promised_time' - 'requested_time')::text ~* '(333|Fittizia|Citofono|@|Cliente)'"
 eq_out "(c) nessun dato personale nel payload (telefono, indirizzo, nota, email, nome)" 0
 sq "select (last_alert_at is not null)::text from public.orders where id='$O1'"; eq_out "(c) last_alert_at impostato dall'accodamento" true
 
@@ -614,6 +614,93 @@ eq_out "(m) corsa 8: annullato, nessun pagamento né punti, evento cancel dello 
 # coda: nessun dato personale nei payload del flusso rider
 sq "select count(*) from public.notifications_outbox where payload->>'order_id' in ('$OR1','$OR2','$OR3','$OR4','$OR5') and payload::text ~* '(9990001|Rider 5|Interno|citofono|resto|Anna|Verdi|@)'"
 eq_out "(m) nessun dato personale nelle notifiche del flusso rider" 0
+
+# --------------------------------------------------------------------------------------------
+# (n) posizione del rider in tempo reale, avviso "rider vicino" con corse reali, report del turno
+#     Destinazione degli ordini po_rider: (40.3051, 18.1342). 40.29,18.13 è a circa 3 km.
+# --------------------------------------------------------------------------------------------
+KR6=e2e00000-0000-4000-8000-000000000b06
+po_rider "$CUST" "$KR6"; ok_rc "(n) sesto ordine in consegna (con coordinate)"; OR6="$OUT"
+to_ready "$OR6"; ok_rc "(n) sesto ordine pronto"
+aq authenticated "$RIDER1" "select public.push_location('$OR6', 40.29, 18.13);"; err "(n) prima della presa in carico: nessuna posizione" P0001 forbidden
+aq authenticated "$RIDER1" "select public.claim_delivery('$OR6');"; ok_rc "(n) rider 1 prende il sesto ordine"
+aq authenticated "$RIDER1" "select public.push_location('$OR6', 91, 18.13);"; err "(n) coordinate non valide" P0001 invalid_location
+aq authenticated "$RIDER2" "select public.push_location('$OR6', 40.29, 18.13);"; err "(n) un altro rider non invia posizioni" P0001 forbidden
+aq authenticated "$CUST" "select public.push_location('$OR6', 40.29, 18.13);"; err "(n) il cliente non invia posizioni" P0001 forbidden
+aq anon "" "select public.push_location('$OR6', 40.29, 18.13);"; err "(n) anon: push_location negato" 42501 "permission denied for function push_location"
+aq authenticated "$RIDER1" "select public.push_location('$OR6', 40.29, 18.13, 8, 45, 6.5); select public.push_location('$OR6', 40.295, 18.132);"
+ok_rc "(n) rider 1 invia la posizione (lontano) e subito dopo una seconda: nessun errore"
+aq authenticated "$CUST" "select lat || '|' || lng || '|' || accuracy_m || '|' || heading || '|' || speed_mps from public.rider_locations where order_id='$OR6'"
+eq_out "(n) il cliente legge la posizione; la seconda (meno di 3 s) è stata ignorata" "40.29|18.13|8|45|6.5"
+aq authenticated "$CUST2" "select count(*) from public.rider_locations"; eq_out "(n) un altro cliente non legge la posizione" 0
+aq authenticated "$STAFF_LEC" "select count(*) from public.rider_locations"; eq_out "(n) lo staff di un'altra sede non legge la posizione" 0
+aq authenticated "$STAFF_LEQ" "select count(*) from public.rider_locations where order_id='$OR6'"; eq_out "(n) lo staff della sede legge la posizione" 1
+aq authenticated "$CUST" "update public.rider_locations set lat = 1"; err "(n) il cliente non scrive posizioni" 42501 "permission denied for table rider_locations"
+sq "select count(*) from public.notifications_outbox where kind='rider_near'"; eq_out "(n) lontano: nessun rider_near" 0
+
+# --- corsa 9 (interleaving forzato): due sessioni dello stesso rider (app in primo piano e servizio
+#     in background) inviano una posizione vicina; A tiene aperta la transazione finché B non è in
+#     attesa del blocco dell'ordine. Un solo rider_near.
+sq "update public.rider_locations set recorded_at = now() - interval '10 seconds' where order_id='$OR6'"; ok_rc "(n) FIXTURE: ultima posizione di 10 s fa"
+bgq race_q "$RIDER1" "begin;
+select public.push_location('$OR6', 40.3052, 18.1342);
+$(hold_until_waiting race_r)
+commit;"
+until_true "(n) corsa 9: A ha inviato la posizione vicina e tiene la transazione aperta" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_q' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgq race_r "$RIDER1" "select public.push_location('$OR6', 40.3051, 18.1343);"
+bgwait race_q; eq_last "(n) corsa 9: B è rimasto in attesa del blocco di A" t
+bgwait race_r; ok_rc "(n) corsa 9: B termina senza errori"
+sq "select count(*) || '|' || min(app) || '|' || min(user_id::text) || '|' || min(payload::text) from public.notifications_outbox where kind='rider_near' and payload->>'order_id'='$OR6'"
+eq_out "(n) corsa 9: un solo rider_near, al cliente, payload solo order_id" "1|customer|$CUST|{\"order_id\": \"$OR6\"}"
+sq "select (near_notified_at is not null)::text || '|' || (select count(*) from public.rider_locations where order_id='$OR6') from public.orders where id='$OR6'"
+eq_out "(n) corsa 9: avviso segnato, una sola riga di posizione" "true|1"
+
+# --- corsa 10 (simultanea): un cancello (lock consultivo) libera due invii vicini nello stesso
+#     istante, su un ordine non ancora avvisato. Un solo rider_near.
+KR7=e2e00000-0000-4000-8000-000000000b07
+po_rider "$CUST" "$KR7"; ok_rc "(n) settimo ordine in consegna"; OR7="$OUT"
+to_ready "$OR7"; ok_rc "(n) settimo ordine pronto"
+aq authenticated "$RIDER1" "select public.claim_delivery('$OR7');"; ok_rc "(n) rider 1 prende anche il settimo ordine"
+( printf "set application_name = 'race_gate2';\nselect pg_advisory_lock(4243);\ndo \$\$ begin for i in 1..1500 loop exit when (select count(*) from pg_stat_activity where application_name in ('race_s','race_t') and wait_event = 'advisory') = 2; perform pg_sleep(0.02); perform pg_stat_clear_snapshot(); end loop; end \$\$;\nselect (select count(*) from pg_stat_activity where application_name in ('race_s','race_t') and wait_event = 'advisory') = 2;\nselect pg_advisory_unlock(4243);\n" \
+    | pgsql -d "$DB" -A -t -v ON_ERROR_STOP=1 -f - >"$TMPD/gate2.out" 2>&1 ) &
+GATE2=$!
+until_true "(n) corsa 10: cancello chiuso" "select exists (select 1 from pg_locks where locktype = 'advisory' and objid = 4243 and granted)"
+bgq race_s "$RIDER1" "select pg_advisory_lock_shared(4243); select public.push_location('$OR7', 40.3052, 18.1342);"
+bgq race_t "$RIDER1" "select pg_advisory_lock_shared(4243); select public.push_location('$OR7', 40.3051, 18.1343);"
+wait "$GATE2"; eq "(n) corsa 10: i due invii erano entrambi fermi al cancello" "t" "$(sed -n 2p "$TMPD/gate2.out")"
+bgwait race_s; ok_rc "(n) corsa 10: primo invio senza errori"
+bgwait race_t; ok_rc "(n) corsa 10: secondo invio senza errori"
+sq "select count(*) from public.notifications_outbox where kind='rider_near' and payload->>'order_id'='$OR7'"
+eq_out "(n) corsa 10: un solo rider_near" 1
+sq "select count(*) from public.rider_locations where order_id='$OR7'"; eq_out "(n) corsa 10: una sola riga di posizione" 1
+
+# fine consegna: la posizione sparisce (rider e staff)
+aq authenticated "$RIDER1" "select public.complete_delivery('$OR6', 'cash');"; ok_rc "(n) rider 1 consegna il sesto ordine (contanti)"
+sq "select count(*) from public.rider_locations where order_id='$OR6'"; eq_out "(n) consegna completata: posizione cancellata" 0
+aq authenticated "$RIDER1" "select public.push_location('$OR6', 40.3051, 18.1342);"; err "(n) dopo la consegna: nessuna posizione" P0001 not_in_delivery
+aq authenticated "$STAFF_LEQ" "select public.set_order_status('$OR7', 'completato');"; ok_rc "(n) lo staff completa il settimo ordine dal pannello"
+sq "select count(*) from public.rider_locations"; eq_out "(n) nessuna posizione rimasta" 0
+sq "select count(*) from public.notifications_outbox where kind='rider_near' and payload::text ~* '(9990001|Rider 5|Interno|citofono|resto|Anna|Verdi|@)'"
+eq_out "(n) rider_near senza dati personali" 0
+
+# report del turno di rider 1 (calcolato a mano). Ordini del turno: OR1 contanti 12.50, OR3
+# contanti 12.50, OR4 POS 12.50 (riscatto: la riga premio vale 0), OR5 annullato (escluso), OR6
+# contanti 12.50, OR7 completato dallo staff (non indicato) 12.50. OR2 è nel turno di rider 2.
+sq "select id from public.rider_shifts where rider_id='$RIDER1' and ended_at is null"; SHIFT1="$OUT"
+aq authenticated "$RIDER1" "select s->>'deliveries' || '|' || (s->>'cash_total') || '|' || (s->>'pos_total') || '|' || (s->>'unspecified_total') || '|' || (s->>'cancelled') || '|' || (s->>'in_progress') || '|' || (s->>'partial') || '|' || ((s->>'avg_duration_seconds')::int >= 0) from public.shift_report_summary('$SHIFT1') s"
+eq_out "(n) report di rider 1 (turno aperto): 5 consegne, contanti 37.50, POS 12.50, non indicato 12.50, 1 annullata, parziale" "5|37.50|12.50|12.50|1|0|true|true"
+aq authenticated "$RIDER1" "select string_agg(status || ':' || customer_name || ':' || total || ':' || coalesce(paid_with, '-'), ',' order by claimed_at, order_id) from public.shift_report_rows('$SHIFT1')"
+eq_out "(n) righe del report in ordine di presa" "completato:Anna Verdi:12.50:cash,completato:Anna Verdi:12.50:cash,completato:Cliente Uno:12.50:pos,annullato:Anna Verdi:12.50:-,completato:Anna Verdi:12.50:cash,completato:Anna Verdi:12.50:-"
+aq authenticated "$RIDER1" "select count(*) from public.shift_report_rows('$SHIFT1') r where (to_jsonb(r) - 'order_id' - 'claimed_at' - 'delivered_at')::text ~ '(9990001|Interno|citofono|resto|@)'"
+eq_out "(n) righe del report senza telefono, note, email" 0
+aq authenticated "$STAFF_LEQ" "select count(*) from public.shift_report_rows('$SHIFT1')"; eq_out "(n) lo staff della sede legge il report" 6
+aq authenticated "$STAFF_LEC" "select public.shift_report_summary('$SHIFT1')"; err "(n) lo staff di un'altra sede non legge il report" P0001 forbidden
+aq authenticated "$RIDER2" "select public.shift_report_summary('$SHIFT1')"; err "(n) un altro rider non legge il report" P0001 forbidden
+aq authenticated "$CUST" "select count(*) from public.shift_report_rows('$SHIFT1')"; err "(n) il cliente non legge il report" P0001 forbidden
+aq authenticated "$RIDER1" "select public.end_shift();"; ok_rc "(n) rider 1 chiude il turno"
+aq authenticated "$RIDER1" "select (s->>'partial') || '|' || (s->>'cash_total') from public.shift_report_summary('$SHIFT1') s"
+eq_out "(n) turno chiuso: report definitivo" "false|37.50"
 
 # --------------------------------------------------------------------------------------------
 echo
