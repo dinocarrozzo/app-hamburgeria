@@ -261,7 +261,10 @@ La migrazione `0013` aggiunge allo stesso modo `public.rider_locations` (posizio
 per consegna in corso; il cliente si abbona filtrando per `order_id`, la RLS decide chi riceve gli
 eventi). Se manca: `select public.add_rider_locations_to_realtime_publication();`. Su staging verificare
 che il cliente riceva gli aggiornamenti della propria consegna e nessun altro (RLS con JWT veri) e che
-la cancellazione della riga a consegna conclusa arrivi come evento DELETE.
+la cancellazione della riga a consegna conclusa arrivi come evento DELETE. Attenzione: gli eventi DELETE
+della Realtime **non sono filtrati dalla RLS** (contengono solo la chiave, `order_id`, nessuna posizione);
+l'app clienti deve dedurre la fine della consegna dall'UPDATE di `orders`, non dal DELETE di
+`rider_locations`.
 
 ## 8. Utenti staff e admin
 
@@ -489,6 +492,8 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - **Rinvii `order_unseen`:** si fermano dopo 6 per ordine (poi nessun altro avviso per quell'ordine). Gli ordini programmati con sede chiusa notificano `new_order` all'arrivo. Gli admin con un token staff ricevono gli avvisi di **tutte** le sedi.
 - **Interruttore dei token push:** vedi la sezione sulle notifiche; i token cancellati per errore si ri-registrano al primo avvio dell'app (decisions §13).
 - **Token push:** il token è del dispositivo e passa a chi lo registra per ultimo; chi conosce il token del tablet di un collega può spostarlo a sé (rischio accettato, decisions §9.1). Se l'uscita dall'app avviene con la sessione già scaduta, il token resta legato all'ultimo utente finché qualcuno non accede sul dispositivo.
-- **Posizione dei rider (0013):** si salva solo per una consegna `in_consegna` del rider assegnato, con il turno aperto, al massimo ogni 3 secondi (gli invii più rapidi sono ignorati senza errore); la riga sparisce a consegna conclusa, annullata o rilasciata. L'avviso «il rider è vicino» (`rider_near`, sotto 300 m) parte una sola volta per presa in carico e solo se l'ordine ha le coordinate di destinazione; dopo un rilascio e una nuova presa può ripartire. Nessuna app la invia ancora (Fase 3) e `send-push` non ha ancora il testo `rider_near` (Blocco C).
-- **Report di turno (0014):** le consegne annullate sono elencate ma escluse dai totali; quelle completate dallo staff dal pannello finiscono in «non indicato»; una consegna rilasciata non compare nel turno di chi l'aveva presa. Il rider legge l'elenco (nomi e indirizzi) solo fino a 12 ore dalla fine del turno, i totali sempre.
+- **Posizione dei rider (0013):** si salva solo per una consegna `in_consegna` del rider assegnato, con il turno aperto, al massimo ogni 3 secondi (gli invii più rapidi sono ignorati senza errore); la riga sparisce a consegna conclusa, annullata o rilasciata. L'avviso «il rider è vicino» (`rider_near`, sotto 300 m) parte una sola volta per presa in carico e solo se l'ordine ha le coordinate di destinazione; dopo un rilascio e una nuova presa può ripartire. Le coordinate (0,0) (GPS che fallisce) sono ignorate senza errore; l'avviso non parte se l'accuratezza dichiarata supera 150 m. Nessuna app la invia ancora (Fase 3).
+- **Rilascio insieme al Blocco C:** `send-push` non ha ancora il testo `rider_near` (Blocco C) e oggi consuma quelle righe senza inviare nulla: le migrazioni 0013–0014 vanno in produzione **insieme** al Blocco C.
+- **Consegne simultanee (giri):** non sono limitate, per scelta. Rischio residuo: se l'app del rider inviasse la posizione per tutte le consegne in corso, il cliente A vedrebbe il rider mentre consegna a B. Mitigazione prevista: in Fase 3 l'app rider invia la posizione solo per la consegna corrente (la prossima in navigazione); in Fase 2 l'app clienti mostra la mappa solo quando il rider è in consegna per quell'ordine.
+- **Report di turno (0014):** le consegne annullate sono elencate ma escluse dai totali; quelle completate dallo staff dal pannello finiscono in «non indicato»; una consegna rilasciata non compare nel turno di chi l'aveva presa. Il rider legge l'elenco (nomi e indirizzi) solo fino a 12 ore dalla fine del turno e, riga per riga, solo le consegne in corso o prese da meno di 12 ore (come la RLS di `orders`), i totali sempre. Una consegna completata o annullata dallo staff dopo la cancellazione del rider resta nel turno.
 - **Altro:** nessuna integrazione iPratico; i rinvii non sono raggruppati; il test di concorrenza sul riscatto dello stesso premio è solo manuale (checklist).

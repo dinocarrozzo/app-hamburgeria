@@ -41,7 +41,7 @@ Piano: `docs/superpowers/plans/2026-12-10-fase1b-rider-promo.md`. Ramo `fase1b-r
 | Blocco | Stato |
 |---|---|
 | A Ruolo rider, turni, consegne | implementato, in revisione dopo il round di correzioni (migrazioni 0009–0012; pgTAP 09_rider_shifts 112 e 10_rider_deliveries 261 asserzioni, suite 11/11; e2e-sql 208 asserzioni con 8 corse reali a due sessioni; mutazioni SQL 53/54 rilevate (1 equivalente motivata) + 6 e2e; Flutter apps/admin 564 test; scelte in decisions §15 e §15.1; Blocco B ora 0013–0014) |
-| B Posizione e report di turno | implementato, da rivedere (migrazioni 0013–0014; pgTAP 11_rider_location 191 e 12_shift_report 63 asserzioni, suite 13/13; e2e-sql 253 asserzioni con 2 corse reali su push_location; mutazioni 0013 33/38 e 0014 26/29 rilevate, le altre equivalenti motivate; scelte in decisions §16) |
+| B Posizione e report di turno | implementato, in revisione dopo il round di correzioni (migrazioni 0013–0014, ritocchi a 0010 e 0012; pgTAP 09 113, 11_rider_location 203 e 12_shift_report 80 asserzioni, suite 13/13; e2e-sql 263 asserzioni con 3 corse reali su push_location; mutazioni 0013 39/48, 0014 26/29, correzioni 7/7, e2e 4/4, le altre equivalenti motivate; scelte in decisions §16 e §16.1; **B e C vanno in produzione insieme**) |
 | C Promozioni + invio | da fare |
 | D Pagine del pannello | da fare |
 | Revisione finale Fase 1b | da fare |
