@@ -644,13 +644,21 @@ sq "select count(*) from public.notifications_outbox where kind='rider_near'"; e
 sq "update public.rider_locations set recorded_at = now() - interval '10 seconds' where order_id='$OR6'"; ok_rc "(n) FIXTURE: ultima posizione di 10 s fa"
 bgq race_q "$RIDER1" "begin;
 select public.push_location('$OR6', 40.3052, 18.1342);
+select 'T=' || extract(epoch from now());
 $(hold_until_waiting race_r)
 commit;"
 until_true "(n) corsa 9: A ha inviato la posizione vicina e tiene la transazione aperta" \
   "select exists (select 1 from pg_stat_activity where application_name = 'race_q' and state = 'active' and query ~ 'pg_sleep|for i in')"
-bgq race_r "$RIDER1" "select public.push_location('$OR6', 40.3051, 18.1343);"
-bgwait race_q; eq_last "(n) corsa 9: B è rimasto in attesa del blocco di A" t
-bgwait race_r; ok_rc "(n) corsa 9: B termina senza errori"
+bgq race_r "$RIDER1" "begin; select public.push_location('$OR6', 40.3051, 18.1343); select 'T=' || extract(epoch from now()); commit;"
+bgwait race_q; eq_last "(n) corsa 9: B è rimasto in attesa del blocco di A" t; T_A="$(printf '%s\n' "$OUT" | sed -n 's/^T=//p')"
+bgwait race_r; ok_rc "(n) corsa 9: B termina senza errori"; T_B="$(printf '%s\n' "$OUT" | sed -n 's/^T=//p')"
+# limite di frequenza ricontrollato SOTTO blocco: B ha letto la riga vecchia (10 s) senza blocchi,
+# quindi passa il primo controllo; dopo il blocco vede la posizione di A. Atteso (calcolato dagli
+# istanti di inizio delle due transazioni): B ignorata se iniziata meno di 3 s dopo A (il caso
+# normale), salvata altrimenti (macchina molto lenta).
+if awk -v a="$T_A" -v b="$T_B" 'BEGIN { exit !(b - a < 3) }'; then EXP_POS="40.3052,18.1342"; else EXP_POS="40.3051,18.1343"; fi
+sq "select lat || ',' || lng from public.rider_locations where order_id='$OR6'"
+eq_out "(n) corsa 9: limite dei 3 s ricontrollato sotto blocco (B a $(awk -v a="$T_A" -v b="$T_B" 'BEGIN { printf "%.2f", b - a }') s da A)" "$EXP_POS"
 sq "select count(*) || '|' || min(app) || '|' || min(user_id::text) || '|' || min(payload::text) from public.notifications_outbox where kind='rider_near' and payload->>'order_id'='$OR6'"
 eq_out "(n) corsa 9: un solo rider_near, al cliente, payload solo order_id" "1|customer|$CUST|{\"order_id\": \"$OR6\"}"
 sq "select (near_notified_at is not null)::text || '|' || (select count(*) from public.rider_locations where order_id='$OR6') from public.orders where id='$OR6'"
@@ -701,6 +709,29 @@ aq authenticated "$CUST" "select count(*) from public.shift_report_rows('$SHIFT1
 aq authenticated "$RIDER1" "select public.end_shift();"; ok_rc "(n) rider 1 chiude il turno"
 aq authenticated "$RIDER1" "select (s->>'partial') || '|' || (s->>'cash_total') from public.shift_report_summary('$SHIFT1') s"
 eq_out "(n) turno chiuso: report definitivo" "false|37.50"
+
+# --- corsa 11: la prima transazione dura oltre 3 s (pg_sleep PRIMA dell'invio: now() è l'inizio
+#     della transazione). La seconda supera quindi il limite di frequenza e si ferma solo sulla
+#     rilettura di near_notified_at sotto blocco: un solo rider_near, due posizioni salvate.
+KR8=e2e00000-0000-4000-8000-000000000b08
+po_rider "$CUST" "$KR8"; ok_rc "(n) ottavo ordine in consegna"; OR8="$OUT"
+to_ready "$OR8"; ok_rc "(n) ottavo ordine pronto"
+aq authenticated "$RIDER1" "select public.start_shift() is not null; select public.claim_delivery('$OR8');"; ok_rc "(n) rider 1 riapre il turno e prende l'ottavo ordine"
+bgq race_u "$RIDER1" "begin;
+select pg_sleep(3.2);
+select public.push_location('$OR8', 40.3052, 18.1342);
+$(hold_until_waiting race_v)
+commit;"
+until_true "(n) corsa 11: A (transazione iniziata da oltre 3 s) ha inviato e tiene il blocco" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_u' and state = 'active' and query ~ 'for i in')"
+bgq race_v "$RIDER1" "select public.push_location('$OR8', 40.3051, 18.1343);"
+bgwait race_u; eq_last "(n) corsa 11: B è rimasto in attesa del blocco di A" t
+bgwait race_v; ok_rc "(n) corsa 11: B termina senza errori"
+sq "select count(*) from public.notifications_outbox where kind='rider_near' and payload->>'order_id'='$OR8'"
+eq_out "(n) corsa 11: un solo rider_near (B ha riletto near_notified_at sotto blocco)" 1
+sq "select lat || ',' || lng from public.rider_locations where order_id='$OR8'"
+eq_out "(n) corsa 11: la posizione di B (oltre 3 s dopo l'inizio di A) è stata salvata" "40.3051,18.1343"
+aq authenticated "$RIDER1" "select public.complete_delivery('$OR8', 'cash'); select public.end_shift();"; ok_rc "(n) rider 1 consegna l'ottavo ordine e chiude il turno"
 
 # --------------------------------------------------------------------------------------------
 echo

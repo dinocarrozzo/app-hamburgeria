@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(191);
+select plan(203);
 
 -- ===========================================================================
 -- Posizione del rider in tempo reale (0013): rider_locations, push_location, avviso "rider
@@ -130,9 +130,11 @@ select is((select proacl::text from pg_proc where oid = f::regprocedure), '{post
   from unnest(array['public.haversine_m(double precision,double precision,double precision,double precision)', 'public.clear_rider_location()',
                     'public.cleanup_rider_locations()', 'public.schedule_rider_location_jobs()', 'public.schedule_rider_location_jobs_cron()',
                     'public.add_rider_locations_to_realtime_publication()']) f;
-select ok((select prosrc ~* 'from\s+public\.orders\s+o\s+where\s+o\.id\s*=\s*p_order_id\s+for\s+update'
+select ok((select prosrc ~* 'from\s+public\.orders\s+o\s+where\s+o\.id\s*=\s*p_order_id\s+for\s+no\s+key\s+update'
              from pg_proc where oid = 'public.push_location(uuid,double precision,double precision,real,real,real)'::regprocedure),
-  'push_location: SELECT ... FOR UPDATE della riga dell''ordine (sorgente; la corsa reale è in e2e-sql.sh)');
+  'push_location: SELECT ... FOR NO KEY UPDATE della riga dell''ordine (sorgente; le corse reali sono in e2e-sql.sh)');
+select ok((select prosrc !~* 'for\s+update' from pg_proc where oid = 'public.push_location(uuid,double precision,double precision,real,real,real)'::regprocedure),
+  'push_location: nessun FOR UPDATE (non blocca i FOR KEY SHARE delle chiavi esterne)');
 select is((select tgenabled::text || ':' || (pg_get_triggerdef(t.oid) ~ 'AFTER UPDATE OF status, rider_id ON public.orders FOR EACH ROW')::text
              from pg_trigger t where tgrelid = 'public.orders'::regclass and tgname = 'orders_clear_rider_location'), 'O:true',
   'trigger orders_clear_rider_location (after update of status, rider_id, per riga) attivo');
@@ -240,6 +242,13 @@ select is(test_h.nloc(), 0::bigint, 'nessuna posizione salvata dai tentativi res
 -- ===========================================================================
 select lives_ok(format('select public.push_location(%L, 40.29, 18.13, 12.5, 90, 5.5)', test_h.oid(1)), 'r1: prima posizione dell''ordine 1');
 select is(test_h.loc(1), '40.29|18.13|12.5|90|5.5|a1|0', 'posizione salvata con accuratezza, direzione, velocità, rider e ora');
+-- con una posizione recente gli altri ricevono comunque forbidden (il controllo senza blocchi
+-- del limite di frequenza guarda solo la riga del chiamante)
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
+select throws_ok(format('select public.push_location(%L, 40.3, 18.1)', test_h.oid(1)), 'P0001', 'forbidden', 'posizione recente: un altro rider -> ancora forbidden');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select throws_ok(format('select public.push_location(%L, 40.3, 18.1)', test_h.oid(1)), 'P0001', 'forbidden', 'posizione recente: il cliente -> ancora forbidden');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select lives_ok(format('select public.push_location(%L, 40.28, 18.12)', test_h.oid(1)), 'seconda posizione subito dopo: nessun errore');
 select is(test_h.loc(1), '40.29|18.13|12.5|90|5.5|a1|0', 'seconda posizione dopo 0 s: ignorata');
 reset role;
@@ -258,6 +267,15 @@ select is(test_h.nloc(), 1::bigint, 'una sola riga per ordine');
 select lives_ok(format('select public.push_location(%L, -90, 180, 0, 360, 100)', test_h.oid(2)), 'r1: posizione dell''ordine 2 con valori estremi ammessi');
 select is(test_h.loc(2), '-90|180|0|360|100|a1|0', 'ordine 2: posizione salvata');
 select is(test_h.nloc(), 2::bigint, 'due consegne in corso: due righe');
+-- (0,0): valore tipico di un GPS che fallisce, ignorato senza errore (anche dopo 3 s)
+reset role;
+select test_h.age(1, 3);
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select lives_ok(format('select public.push_location(%L, 0, 0, 5)', test_h.oid(1)), 'posizione (0,0): nessun errore');
+select is(test_h.loc(1), '40.28|18.12|-|-|-|a1|3', 'posizione (0,0): ignorata, resta l''ultima buona');
+select lives_ok(format('select public.push_location(%L, 0, 18.12)', test_h.oid(1)), 'latitudine 0 con longitudine diversa da 0: accettata');
+select is(test_h.loc(1), '0|18.12|-|-|-|a1|0', 'solo la coppia (0,0) è ignorata');
 
 -- ===========================================================================
 -- "Il rider è vicino": sotto 300 m, una sola volta, solo con coordinate di destinazione
@@ -274,7 +292,14 @@ reset role;
 select test_h.age(1, 3);
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
-select lives_ok(format('select public.push_location(%L, 40.30779, 18.1342)', test_h.oid(1)), 'posizione a 299.11 m');
+select lives_ok(format('select public.push_location(%L, 40.30779, 18.1342, 150.5)', test_h.oid(1)), 'posizione a 299.11 m con accuratezza 150.5 m');
+select is(test_h.near(1) || test_h.near_at(1), array['null'], 'accuratezza oltre 150 m: nessun avviso (posizione imprecisa)');
+select is(test_h.loc(1), '40.30779|18.1342|150.5|-|-|a1|0', 'la posizione imprecisa è comunque salvata');
+reset role;
+select test_h.age(1, 3);
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select lives_ok(format('select public.push_location(%L, 40.30779, 18.1342, 150)', test_h.oid(1)), 'posizione a 299.11 m con accuratezza 150 m');
 select is(test_h.near(1), array['customer:c1:{"order_id": "' || test_h.oid(1) || '"}'],
   'a 299.11 m: un avviso rider_near al cliente (app customer), payload solo {order_id}');
 select is(test_h.near_at(1), 'true', 'near_notified_at = adesso');
@@ -282,7 +307,7 @@ reset role;
 select test_h.age(1, 3);
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
-select lives_ok(format('select public.push_location(%L, 40.3051, 18.1342)', test_h.oid(1)), 'posizione sulla destinazione');
+select lives_ok(format('select public.push_location(%L, 40.3051, 18.1342)', test_h.oid(1)), 'posizione sulla destinazione (accuratezza assente)');
 select is(cardinality(test_h.near(1)), 1, 'ancora un solo avviso (near_notified_at già impostato)');
 select is(test_h.loc(1), '40.3051|18.1342|-|-|-|a1|0', 'la posizione è comunque aggiornata');
 -- ordine senza coordinate di destinazione: mai un avviso
@@ -370,6 +395,11 @@ select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(3)), 'r2 p
 select lives_ok(format('select public.push_location(%L, 40.3051, 18.1342)', test_h.oid(3)), 'r2: posizione sulla destinazione dell''ordine 3');
 select is(test_h.near(3), array['customer:c1:{"order_id": "' || test_h.oid(3) || '"}'], 'ordine 3 (mai avvisato prima): un avviso con il nuovo rider');
 select is(test_h.loc(3), '40.3051|18.1342|-|-|-|a2|0', 'posizione dell''ordine 3 con rider r2');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select is((select count(*) from public.rider_locations where order_id = test_h.oid(3)), 0::bigint,
+  'l''ex rider (r1, che l''aveva rilasciata) non legge la posizione del nuovo rider');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
+select is((select count(*) from public.rider_locations where order_id = test_h.oid(3)), 1::bigint, 'il cliente legge la posizione del nuovo rider');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select lives_ok(format('select public.set_order_status(%L, ''completato'')', test_h.oid(3)), 'lo staff completa l''ordine 3 dal pannello');
 select is(test_h.has_loc(3), false, 'completato dallo staff: posizione cancellata');

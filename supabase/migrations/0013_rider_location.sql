@@ -5,7 +5,7 @@
 --
 -- Regole comuni (decisions.md §1, §15, §16): security definer con search_path vuoto; errori P0001
 -- con il codice nudo; EXECUTE solo ad authenticated per le RPC, a nessun client per le interne;
--- blocco FOR UPDATE della riga dell'ordine come primo accesso al database.
+-- blocco FOR NO KEY UPDATE della riga dell'ordine come primo accesso al database.
 -- Nessun tracciamento fuori consegna: una posizione si salva solo per un ordine 'in_consegna' del
 -- rider chiamante, con il turno della consegna aperto, e sparisce quando la consegna finisce.
 
@@ -69,12 +69,21 @@ revoke all on function public.haversine_m(double precision, double precision, do
 -- leggere il database); order_not_found; forbidden (non è il rider assegnato: anche cliente,
 -- staff e admin); not_in_delivery (ordine non 'in_consegna'); not_in_shift (il turno della
 -- consegna non è più aperto).
--- Limite di frequenza: se l'ultima posizione dell'ordine ha meno di 3 secondi la chiamata è
--- IGNORATA senza errore (niente salvataggio, niente avviso). Altrimenti upsert della riga.
+-- Ignorate SENZA errore (niente salvataggio, niente avviso):
+--   - la coppia (0,0), valore tipico di un GPS che fallisce (mai una posizione reale nell'area
+--     servita): non sovrascrive l'ultima posizione buona;
+--   - le posizioni a meno di 3 secondi dall'ultima dell'ordine (limite di frequenza). Il limite si
+--     guarda una prima volta SENZA blocchi, solo sulla riga del chiamante (rider_id = chiamante:
+--     esiste solo per il rider assegnato), così un'app che invia a raffica non prende il blocco
+--     dell'ordine; poi, sotto blocco, si ricontrolla tutto.
+-- Altrimenti upsert della riga.
 -- "Il rider è vicino": solo se l'ordine ha le coordinate di destinazione, near_notified_at è
--- nullo e la distanza è sotto 300 m -> near_notified_at = now() e UNA riga 'rider_near' in coda
--- per il cliente (app 'customer', payload {order_id}, nessun dato personale).
--- Concorrenza: SELECT … FOR UPDATE della riga dell'ordine come primo accesso: due invii
+-- nullo, la posizione è abbastanza precisa (accuracy_m nulla o <= 150 m) e la distanza è sotto
+-- 300 m -> near_notified_at = now() e UNA riga 'rider_near' in coda per il cliente (app
+-- 'customer', payload {order_id}, nessun dato personale).
+-- Concorrenza: SELECT … FOR NO KEY UPDATE della riga dell'ordine come primo accesso sotto blocco
+-- (basta: si scontra con gli altri invii e con il blocco esclusivo di complete/release/cancel, ma
+-- non con i FOR KEY SHARE delle chiavi esterne, es. insert in rider_events). Due invii
 -- simultanei si serializzano (il secondo rilegge near_notified_at già impostato e la posizione
 -- appena scritta), e un completamento/rilascio/annullo concorrente non lascia una posizione
 -- orfana (chi arriva dopo trova l'ordine non più in consegna). Il turno non si blocca: finché
@@ -103,7 +112,16 @@ begin
      or not coalesce(p_speed_mps between 0 and 100, p_speed_mps is null) then
     raise exception using errcode = 'P0001', message = 'invalid_location';
   end if;
-  select * into v_order from public.orders o where o.id = p_order_id for update;
+  -- (0,0): GPS senza posizione -> ignorata
+  if p_lat = 0 and p_lng = 0 then
+    return;
+  end if;
+  -- limite di frequenza senza blocchi (solo sulla riga del chiamante); ricontrollato sotto blocco
+  if exists (select 1 from public.rider_locations l
+              where l.order_id = p_order_id and l.rider_id = v_uid and l.recorded_at > now() - interval '3 seconds') then
+    return;
+  end if;
+  select * into v_order from public.orders o where o.id = p_order_id for no key update;
   if not found then
     raise exception using errcode = 'P0001', message = 'order_not_found';
   end if;
@@ -132,6 +150,7 @@ begin
 
   -- avviso "il rider è vicino": una sola volta per presa in carico (release lo riazzera)
   if v_order.dest_lat is not null and v_order.dest_lng is not null and v_order.near_notified_at is null
+     and coalesce(p_accuracy_m <= 150, true)
      and public.haversine_m(p_lat, p_lng, v_order.dest_lat, v_order.dest_lng) < 300 then
     update public.orders set near_notified_at = now() where id = p_order_id;
     insert into public.notifications_outbox (user_id, kind, payload)
