@@ -23,7 +23,8 @@ supabase/
   migrations/        # 0001 menu, 0002 profili/ruoli, 0003 ordini + place_order, 0004 workflow ordini
                      # + set_orders_enabled + realtime, 0005 fedeltà, 0006 novità e token push,
                      # 0007 coda notifiche, cron e funzioni del mittente, 0008 amministrazione menu,
-                     # 0009 ruolo rider, 0010 turni dei rider, 0011 consegne dei rider (Fase 1b)
+                     # 0009 ruolo rider, 0010 turni dei rider, 0011 consegne dei rider,
+                     # 0012 percorso staff delle consegne (Fase 1b)
   seed.sql           # dati iniziali (sedi, menu, regola fedeltà, premio): idempotente
   tests/             # test pgTAP (support/bootstrap.sql = stub di Supabase, solo per i test)
   functions/         # Edge Function send-push (Deno) + _shared
@@ -140,7 +141,7 @@ momento (se te ne accorgi dopo: `select public.schedule_push_jobs();` dallo SQL 
 
 ```
 supabase link --project-ref <ref>
-supabase db push            # chiede la password del database; applica 0001…0011 in ordine
+supabase db push            # chiede la password del database; applica 0001…0012 in ordine
 ```
 
 Poi il **seed, una volta sola**, dallo SQL editor della Dashboard (incolla il contenuto di
@@ -441,6 +442,7 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] Il filtro `.or(...)` di PostgREST usato dal pannello sugli ordini (non finali o creati nelle ultime 24 h) restituisce le righe giuste, sia come staff sia come admin.
 - [ ] RLS con **JWT veri** (accedi come utenti reali nella web app o via REST): lo staff di Lequile non vede gli ordini di Lecce; un cliente vede solo i propri; un cliente che chiama `accept_order`, `save_product` o `set_orders_enabled` riceve `forbidden`; `anon` non legge ordini né profili.
 - [ ] Grant di `service_role`: con la service role key `claim_outbox_batch`, `finish_outbox`, `enqueue_unseen_order_reminders` e le `select` su `orders`/`profiles`/`push_tokens` funzionano (sui progetti nuovi l'auto-esposizione delle tabelle può essere disattivata).
+- [ ] `supabase db push` applica **ogni file in una transazione propria**: `0009_rider_role.sql` aggiunge il valore `rider` all'enum e `0010` lo usa (in un'unica transazione fallirebbe con `unsafe use of new value`).
 - [ ] `handle_new_user`: un utente creato dalla Dashboard (*Add user*) ottiene il profilo `customer` con email e nome.
 - [ ] Due sessioni che riscattano **lo stesso premio** nello stesso istante (due client con lo stesso utente e punti per uno solo): una sola riesce, l'altra riceve `insufficient_points`.
 - [ ] Il seed non fa danni se rieseguito (`select count(*) from public.products;` invariato).

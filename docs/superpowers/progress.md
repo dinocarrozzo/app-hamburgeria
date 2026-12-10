@@ -40,7 +40,7 @@ Piano: `docs/superpowers/plans/2026-12-10-fase1b-rider-promo.md`. Ramo `fase1b-r
 
 | Blocco | Stato |
 |---|---|
-| A Ruolo rider, turni, consegne | implementato, in revisione (migrazioni 0009–0011; pgTAP 09_rider_shifts 111 e 10_rider_deliveries 222 asserzioni, suite 11/11; e2e-sql 183 asserzioni con corse reali a due sessioni; 39+4 mutazioni tutte rilevate; scelte in decisions §15) |
+| A Ruolo rider, turni, consegne | implementato, in revisione dopo il round di correzioni (migrazioni 0009–0012; pgTAP 09_rider_shifts 112 e 10_rider_deliveries 261 asserzioni, suite 11/11; e2e-sql 208 asserzioni con 8 corse reali a due sessioni; mutazioni SQL 53/54 rilevate (1 equivalente motivata) + 6 e2e; Flutter apps/admin 564 test; scelte in decisions §15 e §15.1; Blocco B ora 0013–0014) |
 | B Posizione e report di turno | da fare |
 | C Promozioni + invio | da fare |
 | D Pagine del pannello | da fare |
