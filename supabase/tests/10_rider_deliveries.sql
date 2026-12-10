@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare i blocchi di riga
-select plan(259);
+select plan(261);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti, 0007 categorie,
@@ -610,6 +610,11 @@ select is((select coalesce(rider_id::text, 'null') || '|' || (ended_at = now()) 
   'null|true', 'account cancellato: il turno aperto resta (senza rider) ma viene chiuso adesso');
 select is(test_h.rs(14), 'in_consegna|-|-|true|-|-', 'account cancellato: consegna in corso senza rider');
 set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
+select is((select count(*) from public.orders where id = test_h.oid(14)), 0::bigint,
+  'un altro rider non legge la consegna in corso rimasta senza rider');
+select is((select count(*) from public.order_items where order_id = test_h.oid(14)), 0::bigint,
+  'un altro rider non legge le righe della consegna rimasta senza rider');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select lives_ok(format('select public.release_delivery(%L)', test_h.oid(14)), 'lo staff rilascia la consegna del rider cancellato');
 select is(test_h.st(14), 'pronto', 'consegna di nuovo pronta per un altro rider');
