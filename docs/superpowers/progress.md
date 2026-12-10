@@ -34,3 +34,14 @@ Il committente dorme e ha chiesto di proseguire da solo e riferire al ritorno. P
 - Design rider/posizione/promozioni/report scritto: `docs/superpowers/specs/2026-12-10-rider-promozioni-design.md` (da approvare; nessun codice).
 - Guida per il titolare per la prova su ambienti veri: `docs/PROVA-SU-AMBIENTI-VERI.md` (Supabase + Firebase + tablet).
 - Ordine: prova su ambienti veri → Fase 1b backend/pannello (rider, promozioni, report) → Fase 2 app clienti → Fase 3 app rider → Fase 4 pubblicazione.
+
+## Fase 1b (rider, posizione, report, promozioni) — approvata il 2026-12-10
+Piano: `docs/superpowers/plans/2026-12-10-fase1b-rider-promo.md`. Ramo `fase1b-rider-promo`.
+
+| Blocco | Stato |
+|---|---|
+| A Ruolo rider, turni, consegne | in corso |
+| B Posizione e report di turno | da fare |
+| C Promozioni + invio | da fare |
+| D Pagine del pannello | da fare |
+| Revisione finale Fase 1b | da fare |
