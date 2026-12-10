@@ -138,18 +138,19 @@ select is((select count(*) from pg_class where oid in ('public.loyalty_rules'::r
 -- Le tre funzioni ridefinite: stessa firma (nessun overload nuovo), stessi attributi e grant di 0003/0004.
 -- Valori attesi: quelli prodotti da 0003/0004 (letti dal catalogo prima di 0005) e, in modo relazionale,
 -- uguali a quelli di funzioni sorelle che 0005 non tocca (cancel_order, queue_order_notification).
+-- (0011 ha poi cambiato la firma di place_order: i riferimenti usano quella nuova a 15 parametri.)
 select is((select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname = f), 1::bigint, f || ': una sola funzione (nessun overload)')
   from unnest(array['place_order', 'set_order_status', 'apply_order_cancel']) f;
-select is((select pronargdefaults::int from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)'::regprocedure),
-  1, 'place_order: firma invariata, p_reward_id con default');
-select is((select prorettype::regtype::text from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)'::regprocedure),
+select is((select pronargdefaults::int from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)'::regprocedure),
+  5, 'place_order: p_reward_id e i 4 parametri aggiunti da 0011 (nome, note, coordinate) con default');
+select is((select prorettype::regtype::text from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)'::regprocedure),
   'uuid', 'place_order restituisce uuid');
 select is((select proacl::text from pg_proc where oid = f::regprocedure), a, f || ': proacl come prima di 0005')
-  from (values ('public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)', '{postgres=X/postgres,authenticated=X/postgres}'),
+  from (values ('public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)', '{postgres=X/postgres,authenticated=X/postgres}'),
                ('public.set_order_status(uuid,public.order_status)', '{postgres=X/postgres,authenticated=X/postgres}'),
                ('public.apply_order_cancel(uuid)', '{postgres=X/postgres}')) v(f, a);
 select is((select proacl from pg_proc where oid = f::regprocedure), (select proacl from pg_proc where oid = s::regprocedure), f || ': proacl uguale a ' || s)
-  from (values ('public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)', 'public.cancel_order(uuid)'),
+  from (values ('public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)', 'public.cancel_order(uuid)'),
                ('public.set_order_status(uuid,public.order_status)', 'public.cancel_order(uuid)'),
                ('public.apply_order_cancel(uuid)', 'public.queue_order_notification(uuid,text)')) v(f, s);
 select is((select prosecdef::text || '|' || proconfig::text || '|' || provolatile::text || '|' || proowner::regrole::text || '|' || proparallel::text || '|' || proisstrict::text || '|' || prolang::text
@@ -157,7 +158,7 @@ select is((select prosecdef::text || '|' || proconfig::text || '|' || provolatil
           (select prosecdef::text || '|' || proconfig::text || '|' || provolatile::text || '|' || proowner::regrole::text || '|' || proparallel::text || '|' || proisstrict::text || '|' || prolang::text
              from pg_proc where oid = 'public.cancel_order(uuid)'::regprocedure),
   f || ': prosecdef/proconfig/volatilità/owner/parallel/strict/linguaggio come cancel_order (0004)')
-  from unnest(array['public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)',
+  from unnest(array['public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)',
     'public.set_order_status(uuid,public.order_status)', 'public.apply_order_cancel(uuid)']) f;
 select is((select prosecdef::text || '|' || proconfig::text || '|' || provolatile::text from pg_proc where oid = 'public.cancel_order(uuid)'::regprocedure),
   'true|{"search_path=\"\""}|v', 'riferimento: cancel_order security definer, search_path vuoto, volatile');
@@ -193,7 +194,7 @@ select is((select count(*) from pg_policies where schemaname = 'public' and tabl
 select ok((select regexp_instr(test_h.src(f), 'from\s+public\.profiles\s[^;]*for\s+update') > 0
               and regexp_instr(test_h.src(f), 'public\.loyalty_ledger') > regexp_instr(test_h.src(f), 'from\s+public\.profiles\s[^;]*for\s+update')),
   'place_order: blocco del profilo prima di ogni accesso a loyalty_ledger')
-  from (values ('public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)')) v(f);
+  from (values ('public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)')) v(f);
 
 -- ===========================================================================
 -- Vincoli (superutente)

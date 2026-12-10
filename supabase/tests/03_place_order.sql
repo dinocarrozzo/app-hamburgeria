@@ -110,15 +110,15 @@ grant execute on all functions in schema test_h to authenticated, anon;
 select has_table('public', t, 'tabella ' || t) from unnest(array['orders','order_items','notifications_outbox']) t;
 select is((select count(*) from pg_class where oid in ('public.orders'::regclass, 'public.order_items'::regclass, 'public.notifications_outbox'::regclass) and relrowsecurity),
   3::bigint, 'RLS abilitata su orders, order_items, notifications_outbox');
-select is((select prosecdef from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)'::regprocedure),
+select is((select prosecdef from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)'::regprocedure),
   true, 'place_order security definer');
-select ok((select 'search_path=""' = any(proconfig) from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)'::regprocedure),
+select ok((select 'search_path=""' = any(proconfig) from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)'::regprocedure),
   'place_order search_path vuoto');
-select ok(not exists (select 1 from pg_proc, aclexplode(proacl) a where pg_proc.oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)'::regprocedure
-  and a.grantee = 0) and (select proacl is not null from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)'::regprocedure),
+select ok(not exists (select 1 from pg_proc, aclexplode(proacl) a where pg_proc.oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)'::regprocedure
+  and a.grantee = 0) and (select proacl is not null from pg_proc where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)'::regprocedure),
   'place_order: nessun EXECUTE a PUBLIC');
-select ok(not has_function_privilege('anon', 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)', 'execute'), 'anon senza EXECUTE su place_order');
-select ok(has_function_privilege('authenticated', 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)', 'execute'), 'authenticated con EXECUTE su place_order');
+select ok(not has_function_privilege('anon', 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)', 'execute'), 'anon senza EXECUTE su place_order');
+select ok(has_function_privilege('authenticated', 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)', 'execute'), 'authenticated con EXECUTE su place_order');
 select ok(not has_function_privilege('anon', 'public.opening_hours_contains(jsonb,timestamptz)', 'execute')
       and not has_function_privilege('authenticated', 'public.opening_hours_contains(jsonb,timestamptz)', 'execute')
       and not exists (select 1 from pg_proc, aclexplode(proacl) a where pg_proc.oid = 'public.opening_hours_contains(jsonb,timestamptz)'::regprocedure and a.grantee = 0)
@@ -134,7 +134,7 @@ select ok(not has_table_privilege('anon', 'public.orders', 'select,insert,update
       and not has_table_privilege('anon', 'public.order_items', 'select,insert,update,delete'),
   'anon senza privilegi su orders e order_items');
 select ok((select prosrc ~* 'from\s+public\.profiles\s.*for\s+update' from pg_proc
-  where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid)'::regprocedure),
+  where oid = 'public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)'::regprocedure),
   'place_order contiene il blocco FOR UPDATE della riga del profilo (sorgente)');
 select is((select count(*) from pg_policies where schemaname = 'public' and tablename in ('orders','order_items') and cmd <> 'SELECT'), 0::bigint,
   'nessuna policy di scrittura su orders/order_items');

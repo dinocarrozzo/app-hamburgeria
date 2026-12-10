@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare i blocchi di riga (FOR UPDATE)
-select * from no_plan();
+select plan(111);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi.
@@ -139,7 +139,8 @@ select is(test_h.n_open(), 0::bigint, 'nessun turno creato dai tentativi negati'
 
 -- rider r1 apre il turno
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
-select is(public.start_shift(), test_h.open_shift('00000000-0000-0000-0001-0000000000a1'), 'rider r1: start_shift restituisce l''id del turno aperto');
+create temp table r1_first on commit drop as select public.start_shift() as id;
+select is((select id from r1_first), test_h.open_shift('00000000-0000-0000-0001-0000000000a1'), 'rider r1: start_shift restituisce l''id del turno aperto');
 select is(test_h.shift_row(test_h.open_shift('00000000-0000-0000-0001-0000000000a1')),
   '00000000-0000-0000-0001-0000000000a1|00000000-0000-0000-0002-000000000001|true|null', 'turno r1: rider, sede del profilo, iniziato ora, aperto');
 reset role;
@@ -199,8 +200,12 @@ select lives_ok($$select public.end_shift()$$, 'rider r1: end_shift');
 select is(test_h.shift_row((select id from r1_shift)),
   '00000000-0000-0000-0001-0000000000a1|00000000-0000-0000-0002-000000000001|true|true', 'turno r1 chiuso adesso');
 reset role;
-select is((select 'For Update' = any(r.modes) from pgrowlocks('public.rider_shifts') r join public.rider_shifts s on s.ctid = r.locked_row
-            where s.id = (select id from r1_shift)), true, 'end_shift blocca la riga del turno con SELECT ... FOR UPDATE');
+-- Il FOR UPDATE del turno non è osservabile con pgrowlocks dopo l'UPDATE di una riga inserita nella
+-- stessa transazione (resta solo "For Key Share"): si verifica il sorgente; il comportamento fra due
+-- sessioni (claim_delivery in attesa di end_shift) è provato in scripts/e2e-sql.sh.
+select ok((select prosrc ~* 'from\s+public\.rider_shifts\s[^;]*ended_at\s+is\s+null\s+for\s+update' from pg_proc where oid = f::regprocedure),
+  f || ': SELECT ... FOR UPDATE del turno aperto (sorgente)')
+  from unnest(array['public.end_shift()', 'public.close_shift(uuid)']) f;
 select is(test_h.open_shift('00000000-0000-0000-0001-0000000000a2') is not null, true, 'end_shift di r1 non tocca il turno di r2');
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
