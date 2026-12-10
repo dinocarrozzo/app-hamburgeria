@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare i blocchi di riga (FOR UPDATE)
-select plan(111);
+select * from no_plan();
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi.
@@ -206,6 +206,9 @@ reset role;
 select ok((select prosrc ~* 'from\s+public\.rider_shifts\s[^;]*ended_at\s+is\s+null\s+for\s+update' from pg_proc where oid = f::regprocedure),
   f || ': SELECT ... FOR UPDATE del turno aperto (sorgente)')
   from unnest(array['public.end_shift()', 'public.close_shift(uuid)']) f;
+select ok((select regexp_instr(prosrc, 'staff_location\(\)\s*=\s*v_location') between 1 and regexp_instr(prosrc, 'for\s+update') from pg_proc
+            where oid = 'public.close_shift(uuid)'::regprocedure),
+  'close_shift: controlla la sede del turno prima di bloccarlo');
 select is(test_h.open_shift('00000000-0000-0000-0001-0000000000a2') is not null, true, 'end_shift di r1 non tocca il turno di r2');
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';

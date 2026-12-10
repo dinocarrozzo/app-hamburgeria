@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare i blocchi di riga
-select plan(222);
+select * from no_plan();
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti, 0007 categorie,
@@ -149,6 +149,17 @@ select is((select proacl::text from pg_proc where oid = f::regprocedure), '{post
                     'public.available_deliveries()', 'public.claim_delivery(uuid)', 'public.release_delivery(uuid)', 'public.complete_delivery(uuid,text)']) f;
 select is((select prorettype::regtype::text from pg_proc where oid = f::regprocedure), 'void', f || ' restituisce void')
   from unnest(array['public.claim_delivery(uuid)', 'public.release_delivery(uuid)', 'public.complete_delivery(uuid,text)']) f;
+-- blocco FOR UPDATE della riga dell'ordine (sorgente: dentro una sola transazione pgrowlocks non
+-- distingue i blocchi già presi; il comportamento fra sessioni è provato in scripts/e2e-sql.sh)
+select ok((select prosrc ~* 'from\s+public\.orders\s+o\s+where\s+o\.id\s*=\s*p_order_id\s+for\s+update' from pg_proc where oid = f::regprocedure),
+  f || ': SELECT ... FOR UPDATE della riga dell''ordine (sorgente)')
+  from unnest(array['public.claim_delivery(uuid)', 'public.release_delivery(uuid)', 'public.complete_delivery(uuid,text)',
+                    'public.set_order_status(uuid,public.order_status)', 'public.apply_order_cancel(uuid)']) f;
+select is((select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname = f), 1::bigint, f || ': una sola funzione (nessun overload)')
+  from unnest(array['set_order_status', 'apply_order_cancel']) f;
+select is((select proacl::text from pg_proc where oid = f::regprocedure), a, f || ': ACL invariate')
+  from (values ('public.set_order_status(uuid,public.order_status)', '{postgres=X/postgres,authenticated=X/postgres}'),
+               ('public.apply_order_cancel(uuid)', '{postgres=X/postgres}')) v(f, a);
 select is((select pg_get_function_result('public.available_deliveries()'::regprocedure)),
   'TABLE(id uuid, customer_name text, address text, requested_time timestamp with time zone, promised_time timestamp with time zone, items_count integer, total numeric, dest_lat double precision, dest_lng double precision, created_at timestamp with time zone)',
   'available_deliveries: colonne esatte (nessun telefono, email, nota, address_notes)');
@@ -440,14 +451,26 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
 select lives_ok(format('select public.release_delivery(%L)', test_h.oid(12)), 'l''admin rilascia la consegna di r2');
 select is(test_h.ev(12), array['claim:a2:a2:true', 'release:a2:ad:true'], 'evento release con autore l''admin');
 select is(test_h.rs(11) || '#' || test_h.rs(12), 'pronto|-|-|-|-|-#pronto|-|-|-|-|-', 'ordini 11 e 12 di nuovo pronti');
--- consegna messa in_consegna dallo staff senza rider: niente da rilasciare
+-- consegna messa in_consegna dallo staff senza rider (clic sbagliato nel pannello): nessun rider
+-- può prenderla né rilasciarla; staff della sede e admin possono riportarla a 'pronto'
 reset role;
 update public.orders set status = 'in_consegna' where id = test_h.oid(14); -- FIXTURE: percorso staff senza rider
 set local role authenticated;
-set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
-select throws_ok(format('select public.release_delivery(%L)', test_h.oid(14)), 'P0001', 'invalid_transition', 'in_consegna senza rider -> invalid_transition');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select throws_ok(format('select public.claim_delivery(%L)', test_h.oid(14)), 'P0001', 'invalid_transition', 'in_consegna senza rider: claim -> invalid_transition');
+select throws_ok(format('select public.release_delivery(%L)', test_h.oid(14)), 'P0001', 'forbidden', 'in_consegna senza rider: un rider non può rilasciarla');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e2';
+select throws_ok(format('select public.release_delivery(%L)', test_h.oid(14)), 'P0001', 'forbidden', 'in_consegna senza rider: staff di un''altra sede -> forbidden');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select lives_ok(format('select public.release_delivery(%L)', test_h.oid(14)), 'in_consegna senza rider: lo staff della sede la riporta a pronto');
+select is(test_h.rs(14) || '#' || array_to_string(test_h.ev(14), ','), 'pronto|-|-|-|-|-#release:-:e1:true', 'ordine 14 di nuovo pronto; evento release senza rider, autore lo staff');
+reset role;
+update public.orders set status = 'in_consegna' where id = test_h.oid(14); -- FIXTURE: di nuovo in consegna senza rider
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select lives_ok(format('select public.release_delivery(%L)', test_h.oid(14)), 'in_consegna senza rider: anche l''admin la riporta a pronto');
+select is(test_h.st(14), 'pronto', 'ordine 14 pronto');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 
 -- ===========================================================================
 -- complete_delivery
@@ -485,15 +508,10 @@ select is(test_h.points(1), 8, 'punti accreditati come con set_order_status: flo
 select is(test_h.ob(1), array['order_status:completato:customer:c1', 'order_status:in_consegna:customer:c1', 'order_status:in_consegna:customer:c1'],
   'notifiche: due presa in carico (claim, riclaim) e un completato; nessuna per il rilascio');
 select is(test_h.ev(1), array['claim:a1:a1:true', 'claim:a1:a1:true', 'complete:a1:a1:true', 'release:a1:a1:true'], 'eventi: claim, release, claim, complete');
-reset role;
-select is((select 'For Update' = any(r.modes) from pgrowlocks('public.orders') r join public.orders o on o.ctid = r.locked_row where o.id = test_h.oid(1)), true,
-  'complete_delivery blocca la riga dell''ordine (FOR UPDATE)');
-set local role authenticated;
-set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select throws_ok(format('select public.complete_delivery(%L, ''cash'')', test_h.oid(1)), 'P0001', 'invalid_transition', 'secondo completamento -> invalid_transition');
 select throws_ok(format('select public.release_delivery(%L)', test_h.oid(1)), 'P0001', 'invalid_transition', 'rilascio di una consegna completata -> invalid_transition');
 select is(test_h.points(1), 8, 'nessun accredito doppio');
-select is((select count(*) from public.orders where id = test_h.oid(1)), 1::bigint, 'r1 legge ancora la consegna completata (report)');
+select is((select count(*) from public.orders where id = test_h.oid(1)), 1::bigint, 'r1 legge ancora la consegna appena completata (finestra di 12 ore)');
 select lives_ok($$select public.end_shift()$$, 'r1 a consegna completata può chiudere il turno');
 select lives_ok($$select public.start_shift()$$, 'r1 riapre il turno');
 
@@ -511,17 +529,90 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select throws_ok(format('select public.complete_delivery(%L, ''cash'')', test_h.oid(12)), 'P0001', 'invalid_transition', 'ordine annullato: complete -> invalid_transition');
 select throws_ok(format('select public.release_delivery(%L)', test_h.oid(12)), 'P0001', 'invalid_transition', 'ordine annullato: release -> invalid_transition');
 select is(test_h.points(12), 0, 'ordine annullato: nessun punto');
+select is(test_h.ev(12), array['cancel:a1:e1:true', 'claim:a1:a1:true', 'claim:a2:a2:true', 'release:a2:ad:true'],
+  'annullo dello staff durante la consegna: evento cancel con rider r1 e autore lo staff');
+select is(test_h.rs(12), 'annullato|a1|true|true|-|-', 'ordine annullato: il rider resta sull''ordine (vede l''annullo)');
 select lives_ok($$select public.end_shift()$$, 'consegna annullata: r1 può chiudere il turno');
 
--- percorso staff: set_order_status completato su consegna presa da un rider lascia paid_with null
+-- annullo (set_order_status 'annullato') di una consegna senza rider: nessun evento
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select lives_ok(format('select public.set_order_status(%L, ''annullato'')', test_h.oid(11)), 'lo staff annulla l''ordine 11 (pronto, senza rider)');
+select is(test_h.ev(11), array['claim:a2:a2:true', 'release:a2:e1:true'], 'annullo senza rider: nessun evento cancel');
+
+-- percorso staff: set_order_status completato su consegna presa da un rider: delivered_at ed
+-- evento 'complete' con l'autore; paid_with resta null ("non indicato")
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
 select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(2)), 'r2 prende l''ordine 2');
+create temp table outbox_before_staff on commit drop as select test_h.n_outbox() as n;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select lives_ok(format('select public.set_order_status(%L, ''completato'')', test_h.oid(2)), 'lo staff completa dal pannello la consegna di r2');
-select is(test_h.rs(2), 'completato|a2|true|true|-|-', 'percorso staff: paid_with e delivered_at non indicati');
+select is(test_h.rs(2), 'completato|a2|true|true|true|-', 'percorso staff: consegnato adesso, paid_with non indicato');
+select is(test_h.ev(2), array['claim:a2:a2:true', 'complete:a2:e1:true'], 'percorso staff: evento complete con rider r2 e autore lo staff');
 select is(test_h.points(2), 8, 'percorso staff: punti accreditati come prima');
+select is(test_h.n_outbox() - (select n from outbox_before_staff), 1::bigint, 'percorso staff: una sola notifica, come prima');
+-- asporto completato dallo staff: nessun evento, nessun delivered_at
+select lives_ok(format('select public.set_order_status(%L, ''completato'')', test_h.oid(3)), 'lo staff completa l''asporto 3');
+select is(test_h.rs(3) || '#' || cardinality(test_h.ev(3)), 'completato|-|-|-|-|-#0', 'asporto: nessun delivered_at, nessun evento');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
 select throws_ok(format('select public.complete_delivery(%L, ''pos'')', test_h.oid(2)), 'P0001', 'invalid_transition', 'già completato dallo staff: complete -> invalid_transition');
+
+-- ===========================================================================
+-- Privacy: il rider legge i dati completi solo della consegna in corso e per 12 ore dalla presa
+-- ===========================================================================
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select lives_ok($$select public.start_shift()$$, 'r1 riapre il turno');
+reset role;
+-- ordine 15 (Lecce) spostato a Lequile come fixture, poi preso da r1
+update public.orders set location_id = '00000000-0000-0000-0002-000000000001' where id = test_h.oid(15);
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(15)), 'r1 prende l''ordine 15');
+select is((select array_agg(id order by id) from public.orders),
+  (select array_agg(x order by x) from unnest(array[test_h.oid(1), test_h.oid(12), test_h.oid(13), test_h.oid(15)]) x),
+  'r1 legge: in corso (15), completate (1, 13) e annullata (12) prese da meno di 12 ore');
+reset role;
+-- FIXTURE: le prese di r1 risalgono a 13 ore fa (completate, annullata e quella in corso)
+update public.orders set rider_claimed_at = now() - interval '13 hours'
+ where rider_id = '00000000-0000-0000-0001-0000000000a1';
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select is((select array_agg(id) from public.orders), array[test_h.oid(15)], 'dopo 12 ore: r1 legge solo la consegna ancora in corso');
+select is((select count(*) from public.order_items), 2::bigint, 'dopo 12 ore: righe solo della consegna in corso');
+reset role;
+update public.orders set rider_claimed_at = now() - interval '11 hours 59 minutes' where id = test_h.oid(1); -- FIXTURE: dentro la finestra
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select is((select count(*) from public.orders where id = test_h.oid(1)), 1::bigint, 'presa 11h59m fa: ancora leggibile');
+-- ruolo perso: le consegne fuori finestra restano illeggibili; quella in corso resta leggibile
+-- (un rider retrocesso a metà consegna deve poterla concludere)
+reset role;
+update public.profiles set role = 'customer' where id = '00000000-0000-0000-0001-0000000000a1';
+update public.orders set rider_claimed_at = now() - interval '13 hours' where id = test_h.oid(1);
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select is((select array_agg(id) from public.orders), array[test_h.oid(15)], 'rider retrocesso: legge solo la consegna in corso');
+select lives_ok(format('select public.complete_delivery(%L, ''cash'')', test_h.oid(15)), 'rider retrocesso: può concludere la consegna in corso');
+select is((select count(*) from public.orders), 0::bigint, 'rider retrocesso, consegna conclusa (presa 13 ore fa): nessun ordine leggibile');
+select is((select count(*) from public.order_items), 0::bigint, 'rider retrocesso: nessuna riga leggibile');
+reset role;
+
+-- ===========================================================================
+-- Account del rider cancellato: turno chiuso in automatico, consegna rilasciabile dallo staff
+-- ===========================================================================
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a4';
+select lives_ok($$select public.start_shift()$$, 'r4 apre il turno');
+select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(14)), 'r4 prende l''ordine 14');
+reset role;
+create temp table r4_shift on commit drop as select test_h.open_shift('00000000-0000-0000-0001-0000000000a4') as id;
+delete from auth.users where id = '00000000-0000-0000-0001-0000000000a4';
+select is((select coalesce(rider_id::text, 'null') || '|' || (ended_at = now()) from public.rider_shifts where id = (select id from r4_shift)),
+  'null|true', 'account cancellato: il turno aperto resta (senza rider) ma viene chiuso adesso');
+select is(test_h.rs(14), 'in_consegna|-|-|true|-|-', 'account cancellato: consegna in corso senza rider');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select lives_ok(format('select public.release_delivery(%L)', test_h.oid(14)), 'lo staff rilascia la consegna del rider cancellato');
+select is(test_h.st(14), 'pronto', 'consegna di nuovo pronta per un altro rider');
 reset role;
 
 select * from finish();
