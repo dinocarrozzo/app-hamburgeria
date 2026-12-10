@@ -45,6 +45,23 @@ create table public.rider_shifts (
 create unique index rider_shifts_one_open on public.rider_shifts (rider_id) where ended_at is null;
 create index rider_shifts_location_id_idx on public.rider_shifts (location_id, started_at);
 
+-- Account del rider cancellato: la FK mette rider_id a null (UPDATE che attiva i trigger di riga);
+-- un turno ancora aperto si chiude adesso, altrimenti resterebbe aperto per sempre (nessuno
+-- potrebbe più chiuderlo con close_shift). Le sue consegne in corso restano con rider_id null e
+-- lo staff le riporta a 'pronto' con release_delivery. Interna: nessun client la esegue.
+create function public.close_orphan_rider_shift() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if new.rider_id is null and old.rider_id is not null and new.ended_at is null then
+    new.ended_at := now();
+  end if;
+  return new;
+end $$;
+revoke all on function public.close_orphan_rider_shift() from public, anon, authenticated, service_role;
+create trigger rider_shifts_close_orphan
+  before update of rider_id on public.rider_shifts
+  for each row execute function public.close_orphan_rider_shift();
+
 -- RLS: il rider legge i propri turni, staff della sede e admin quelli della sede / tutti.
 -- Nessuna scrittura diretta: solo le funzioni.
 alter table public.rider_shifts enable row level security;
@@ -110,10 +127,13 @@ end $$;
 -- not_authenticated; forbidden; no_open_shift; delivery_in_progress.
 -- Senza turno aperto l'autorizzazione si valuta sulla sede del profilo del rider, così lo staff
 -- di un'altra sede riceve sempre forbidden (non scopre se il turno esiste).
+-- La sede si verifica PRIMA di bloccare (lo staff di un'altra sede non prende mai il blocco del
+-- turno di un rider altrui); la sede di un turno non cambia, quindi resta valida dopo il blocco.
 create function public.close_shift(p_rider_id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   v_shift public.rider_shifts%rowtype;
+  v_location uuid;
 begin
   if auth.uid() is null then
     raise exception using errcode = 'P0001', message = 'not_authenticated';
@@ -121,16 +141,16 @@ begin
   if not (public.is_admin() or public.staff_location() is not null) then
     raise exception using errcode = 'P0001', message = 'forbidden';
   end if;
+  -- sede del turno aperto, o in mancanza quella del profilo del rider (lettura senza blocco)
+  v_location := coalesce(
+    (select s.location_id from public.rider_shifts s where s.rider_id = p_rider_id and s.ended_at is null),
+    (select p.location_id from public.profiles p where p.id = p_rider_id));
+  if not (public.is_admin() or coalesce(public.staff_location() = v_location, false)) then
+    raise exception using errcode = 'P0001', message = 'forbidden';
+  end if;
   select * into v_shift from public.rider_shifts s where s.rider_id = p_rider_id and s.ended_at is null for update;
   if not found then
-    if not (public.is_admin()
-            or coalesce(public.staff_location() = (select p.location_id from public.profiles p where p.id = p_rider_id), false)) then
-      raise exception using errcode = 'P0001', message = 'forbidden';
-    end if;
     raise exception using errcode = 'P0001', message = 'no_open_shift';
-  end if;
-  if not (public.is_admin() or coalesce(public.staff_location() = v_shift.location_id, false)) then
-    raise exception using errcode = 'P0001', message = 'forbidden';
   end if;
   if exists (select 1 from public.orders o where o.rider_shift_id = v_shift.id and o.status = 'in_consegna') then
     raise exception using errcode = 'P0001', message = 'delivery_in_progress';

@@ -39,14 +39,16 @@ create index orders_ready_delivery_idx on public.orders (location_id)
   where type = 'delivery' and status = 'pronto' and rider_id is null;
 
 -- ---------------------------------------------------------------------------
--- Registro delle azioni sulle consegne (audit): presa, rilascio, consegna, con autore e ora.
+-- Registro delle azioni sulle consegne (audit): presa, rilascio, consegna, annullo, con autore e
+-- ora. 'complete' e 'cancel' li scrivono anche set_order_status / apply_order_cancel (0012) quando lo
+-- staff chiude o annulla una consegna presa da un rider.
 -- Solo lettura per staff della sede e admin; scritto solo dalle funzioni.
 -- ---------------------------------------------------------------------------
 create table public.rider_events (
   id uuid primary key default gen_random_uuid(),
   order_id uuid not null references public.orders(id) on delete cascade,
   rider_id uuid references auth.users(id) on delete set null,
-  kind text not null check (kind in ('claim', 'release', 'complete')),
+  kind text not null check (kind in ('claim', 'release', 'complete', 'cancel')),
   at timestamptz not null default now(),
   actor_id uuid references auth.users(id) on delete set null
 );
@@ -63,13 +65,20 @@ create policy rider_events_select on public.rider_events for select to authentic
 
 -- ---------------------------------------------------------------------------
 -- RLS del rider: legge SOLO gli ordini a lui assegnati (e le relative righe), con i dati
--- completi. Gli ordini liberi li vede solo tramite available_deliveries (dati minimi).
--- Policy separate da quelle di 0003 (le policy permissive si sommano).
+-- completi, e solo finché servono: consegna in corso, oppure presa da meno di 12 ore (così via
+-- realtime vede il completamento o l'annullo). Minimizzazione: dopo la finestra nessun accesso ai
+-- dati personali, anche per chi perde il ruolo; il report del turno (Blocco B) passa da una RPC
+-- security definer senza telefono, email e note. Nessun controllo di ruolo: un rider retrocesso a
+-- metà consegna deve poterla concludere. Gli ordini liberi li vede solo tramite
+-- available_deliveries (dati minimi). Policy separate da quelle di 0003 (si sommano).
 -- ---------------------------------------------------------------------------
 create policy orders_select_rider on public.orders for select to authenticated
-  using (rider_id = auth.uid());
+  using (rider_id = auth.uid()
+         and (status = 'in_consegna' or rider_claimed_at > now() - interval '12 hours'));
 create policy order_items_select_rider on public.order_items for select to authenticated
-  using (exists (select 1 from public.orders o where o.id = order_items.order_id and o.rider_id = auth.uid()));
+  using (exists (select 1 from public.orders o
+                  where o.id = order_items.order_id and o.rider_id = auth.uid()
+                    and (o.status = 'in_consegna' or o.rider_claimed_at > now() - interval '12 hours')));
 
 -- ---------------------------------------------------------------------------
 -- place_order: firma nuova (4 parametri in coda con default). Il corpo è quello VIVO di 0005
@@ -525,8 +534,9 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- Rilascia una consegna presa (il rider assegnato, lo staff della sede o l'admin): solo se
--- 'in_consegna' con un rider. Torna 'pronto', azzera rider, turno, presa e near_notified_at;
+-- Rilascia una consegna (il rider assegnato, lo staff della sede o l'admin): solo se
+-- 'in_consegna'. Una consegna 'in_consegna' senza rider (messa così dallo staff, o rider cancellato)
+-- la possono rilasciare solo staff e admin (evento con rider null). Torna 'pronto', azzera rider, turno, presa e near_notified_at;
 -- evento 'release' (rider = chi l'aveva, autore = chiamante). NESSUNA notifica al cliente: il
 -- rilascio è un fatto interno, il cliente vedrà la nuova presa in carico.
 -- Errori: not_authenticated; order_not_found; forbidden; invalid_transition.
@@ -549,7 +559,7 @@ begin
           or coalesce(public.staff_location() = v_order.location_id, false)) then
     raise exception using errcode = 'P0001', message = 'forbidden';
   end if;
-  if v_order.status <> 'in_consegna' or v_order.rider_id is null then
+  if v_order.status <> 'in_consegna' then
     raise exception using errcode = 'P0001', message = 'invalid_transition';
   end if;
   update public.orders
