@@ -23,6 +23,7 @@ interface Fakes {
   onDelete?: () => void;
   /** Stato per order_id (default 'nuovo'); null = ordine inesistente. */
   status: Record<string, string | null | Error>;
+  failResult?: (id: string) => boolean | Error;
 }
 function setup(over: Partial<Fakes> = {}, depOver: Partial<Deps> = {}) {
   const f: Fakes = { batches: [], tokens: {}, finishResult: () => true, outcomes: () => ({ kind: 'ok' }), status: {}, ...over };
@@ -31,7 +32,8 @@ function setup(over: Partial<Fakes> = {}, depOver: Partial<Deps> = {}) {
     finishes: [] as Array<{ id: string; attempts: number; ok: boolean; error: string | null; retryIn: number }>,
     deleted: [] as string[][],
     sent: [] as FcmMessage[],
-    tokensFor: [] as Array<[string, string]>,
+    tokensFor: [] as Array<[string, string, boolean]>,
+    fails: [] as Array<{ id: string; attempts: number; error: string }>,
     createFcm: 0,
     statusReads: [] as string[],
   };
@@ -46,8 +48,13 @@ function setup(over: Partial<Fakes> = {}, depOver: Partial<Deps> = {}) {
       const r = f.finishResult(id);
       return r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
     },
-    tokensFor: (u, a) => {
-      log.tokensFor.push([u, a]);
+    failPermanently: (id, attempts, error) => {
+      log.fails.push({ id, attempts, error });
+      const r = f.failResult ? f.failResult(id) : true;
+      return r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
+    },
+    tokensFor: (u, a, marketingOnly) => {
+      log.tokensFor.push([u, a, marketingOnly]);
       const t = f.tokens[u] ?? ['tok-' + u];
       return t instanceof Error ? Promise.reject(t) : Promise.resolve(t);
     },
@@ -121,7 +128,7 @@ for (const [label, sa] of [['assente', undefined], ['vuoto', ''], ['non JSON', '
 Deno.test('claim che fallisce al primo giro -> 500 claim_failed senza dettagli', async () => {
   const h = createHandler({
     env: (k) => ({ WEBHOOK_SECRET: SECRET, FIREBASE_SERVICE_ACCOUNT: SA } as Record<string, string>)[k],
-    repo: { claim: () => Promise.reject(new Error('db password=hunter2')), finish: () => Promise.resolve(true), tokensFor: () => Promise.resolve([]), deleteTokens: () => Promise.resolve(), orderStatus: () => Promise.resolve('nuovo') },
+    repo: { claim: () => Promise.reject(new Error('db password=hunter2')), finish: () => Promise.resolve(true), failPermanently: () => Promise.resolve(true), tokensFor: () => Promise.resolve([]), deleteTokens: () => Promise.resolve(), orderStatus: () => Promise.resolve('nuovo') },
     createFcm: () => ({ getAccessToken: () => Promise.resolve(''), send: () => Promise.resolve({ kind: 'ok' }) }),
     now: () => 0,
   });
@@ -140,7 +147,7 @@ Deno.test('percorso felice: righe -> messaggi -> finish ok con il gettone attemp
   assertEquals(s.log.claims, [25, 25]);
   assertEquals(s.log.sent.map((m) => m.token), ['tok-u-1', 'tok-u-2']);
   assertEquals(s.log.sent[0].notification.title, 'Nuovo ordine — Centro');
-  assertEquals(s.log.tokensFor, [['u-1', 'staff'], ['u-2', 'staff']]);
+  assertEquals(s.log.tokensFor, [['u-1', 'staff', false], ['u-2', 'staff', false]]);
   assertEquals(s.log.finishes, [
     { id: '1', attempts: 1, ok: true, error: null, retryIn: 0 },
     { id: '2', attempts: 3, ok: true, error: null, retryIn: 0 },
@@ -159,11 +166,50 @@ Deno.test('user_id nullo -> finish ok, nessuna ricerca token', async () => {
   assertEquals(s.log.tokensFor.length, 0);
   assertEquals(s.log.finishes, [{ id: '1', attempts: 1, ok: true, error: null, retryIn: 0 }]);
 });
-Deno.test('kind sconosciuto (messaggio nullo) -> finish ok, niente invio', async () => {
-  const s = setup({ batches: [[row('1', { kind: 'boh' })]] });
-  await (await call(s.handler)).body?.cancel();
+Deno.test('kind sconosciuto -> errore definitivo con motivo (fail_outbox), niente invio né token', async () => {
+  const s = setup({ batches: [[row('1', { kind: 'boh', attempts: 2 })]] });
+  const body = await (await call(s.handler)).json();
   assertEquals(s.log.sent.length, 0);
+  assertEquals(s.log.tokensFor.length, 0);
+  assertEquals(s.log.finishes, []);
+  assertEquals(s.log.fails, [{ id: '1', attempts: 2, error: 'permanent: unknown kind boh' }]);
+  assertEquals([body.sent, body.failed, body.rejected], [0, 1, 1]);
+});
+Deno.test('app sbagliata o payload non valido -> errore definitivo con motivo', async () => {
+  const s = setup({ batches: [[row('1', { app: 'customer' }), row('2', { kind: 'order_status', app: 'customer', payload: {} })]] });
+  const body = await (await call(s.handler)).json();
+  assertEquals(s.log.sent.length, 0);
+  assertEquals(s.log.fails.map((f) => f.error), ['permanent: app customer not allowed for new_order', 'permanent: invalid payload']);
+  assertEquals(body.rejected, 2);
+});
+Deno.test('errore definitivo: fail_outbox false (presa persa) -> leaseLost; se lancia due volte la riga resta presa', async () => {
+  const s = setup({ batches: [[row('1', { kind: 'boh' }), row('2', { kind: 'boh' })]], failResult: (id) => (id === '1' ? false : new Error('x')) });
+  const body = await (await call(s.handler)).json();
+  assertEquals(s.log.fails.map((f) => f.id), ['1', '2', '2']);
+  assertEquals([body.leaseLost, body.failed, body.rejected], [1, 0, undefined]);
+});
+Deno.test('stato senza notifica (order_status accettato) -> ancora finish ok senza invio (non è un errore)', async () => {
+  const s = setup({ batches: [[row('1', { kind: 'order_status', app: 'customer', payload: { order_id: OID, status: 'accettato' } })]] });
+  const body = await (await call(s.handler)).json();
+  assertEquals(s.log.sent.length, 0);
+  assertEquals(s.log.fails, []);
   assertEquals(s.log.finishes[0].ok, true);
+  assertEquals(body.sent, 1);
+});
+Deno.test('campaign_promotion: solo i token con consenso marketing', async () => {
+  const s = setup({ batches: [[row('1', { kind: 'campaign_promotion', app: 'customer', payload: { campaign_id: 'c1', title: 'T', body: 'B', image_url: null, deep_link: null } })]] });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.tokensFor, [['u-1', 'customer', true]]);
+  assertEquals(s.log.sent.map((m) => m.android.notification.channel_id), ['promotions']);
+});
+Deno.test('campaign_info e altri tipi: tutti i token dell\'app', async () => {
+  const s = setup({ batches: [[
+    row('1', { kind: 'campaign_info', app: 'customer', payload: { campaign_id: 'c1', title: 'T', body: 'B', image_url: null, deep_link: null } }),
+    row('2', { kind: 'rider_near', app: 'customer', payload: { order_id: OID } }),
+  ]] });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.tokensFor, [['u-1', 'customer', false], ['u-2', 'customer', false]]);
+  assertEquals(s.log.statusReads, []);
 });
 Deno.test('più token: successo parziale -> ok e token non validi cancellati', async () => {
   const s = setup({
@@ -402,6 +448,33 @@ for (const kind of ['new_order', 'order_unseen']) {
     assertEquals([body.retried, body.skipped], [1, undefined]);
   });
 }
+// delivery_available: obsoleto se l'ordine non è più 'pronto' (preso, annullato) o se la riga ha oltre 10 minuti
+const avail = (over: Partial<OutboxRow> = {}) => row('1', { kind: 'delivery_available', app: 'rider', payload: { order_id: OID, location_id: 'l1' }, ...over });
+for (const st of ['in_consegna', 'annullato', 'completato', null]) {
+  Deno.test(`delivery_available: ordine ${st ?? 'inesistente'} -> saltato, nessun invio`, async () => {
+    const s = setup({ batches: [[avail({ created_at: ago(1) })]], status: { [OID]: st } }, { now: () => T0 });
+    const body = await (await call(s.handler)).json();
+    assertEquals(s.log.sent.length, 0);
+    assertEquals([body.sent, body.skipped], [0, 1]);
+  });
+}
+Deno.test('delivery_available: ordine pronto e riga fresca -> inviato ai token rider', async () => {
+  const s = setup({ batches: [[avail({ created_at: ago(9) })]], status: { [OID]: 'pronto' } }, { now: () => T0 });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.statusReads, [OID]);
+  assertEquals(s.log.tokensFor, [['u-1', 'rider', false]]);
+  assertEquals(s.log.sent.map((m) => m.notification.title), ['Nuova consegna disponibile']);
+});
+Deno.test('delivery_available: oltre 10 minuti -> saltato senza lettura', async () => {
+  const s = setup({ batches: [[avail({ created_at: ago(11) })]], status: { [OID]: 'pronto' } }, { now: () => T0 });
+  const body = await (await call(s.handler)).json();
+  assertEquals([s.log.statusReads.length, s.log.sent.length, body.skipped], [0, 0, 1]);
+});
+Deno.test('delivery_cancelled: nessun controllo di stato (l\'ordine è annullato per definizione)', async () => {
+  const s = setup({ batches: [[row('1', { kind: 'delivery_cancelled', app: 'rider', created_at: ago(60), payload: { order_id: OID } })]], status: { [OID]: 'annullato' } }, { now: () => T0 });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals([s.log.statusReads.length, s.log.sent.length], [0, 1]);
+});
 Deno.test('riga staff esattamente a 10 minuti -> ancora inviata (soglia: oltre 10 minuti)', async () => {
   const s = setup({ batches: [[row('1', { created_at: ago(10) })]] }, { now: () => T0 });
   await (await call(s.handler)).body?.cancel();

@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { buildMessage } from './push_templates.ts';
+import { buildMessage, rejectReason } from './push_templates.ts';
 
 const OID = '11111111-2222-3333-4444-555555555555';
 const clock = (iso: string) => () => new Date(iso);
@@ -104,7 +104,7 @@ Deno.test('order_time_changed', () => {
 const statuses: Array<[string, string, string]> = [
   ['in_preparazione', 'Stiamo preparando il tuo ordine', 'Ti avviseremo appena è pronto'],
   ['pronto', 'Il tuo ordine è pronto', "Apri l'app per i dettagli"],
-  ['in_consegna', 'Il tuo ordine è in consegna', 'È stato affidato al rider: arriverà a breve'],
+  ['in_consegna', 'Il tuo ordine è in consegna', 'Consegnato al rider per la consegna: arriverà a breve'],
   ['completato', 'Buon appetito!', 'Il tuo ordine è completato'],
   ['annullato', 'Ordine annullato', 'Il tuo ordine è stato annullato'],
 ];
@@ -166,4 +166,120 @@ Deno.test('il token è quello passato e non compare nel testo', () => {
 
 Deno.test('senza clock iniettato usa l orologio reale (non lancia)', () => {
   assert(buildMessage(newOrder({ time_mode: 'scheduled', requested_time: '2000-01-01T10:00:00Z' }), 'T'));
+});
+
+// ---- Blocco C: rider_near, consegne per i rider, campagne, tipi sconosciuti ----
+const CID = '99999999-8888-7777-6666-555555555555';
+const camp = (kind: string, over: Record<string, unknown> = {}) => ({
+  kind, app: 'customer',
+  payload: {
+    campaign_id: CID, title: 'Doppio burger', body: 'A 9 euro fino a domenica',
+    image_url: 'https://abc.supabase.co/storage/v1/object/public/promo-images/doppio.jpg',
+    deep_link: `hamburgeria://product/${OID}`, ...over,
+  },
+});
+
+Deno.test('rider_near: testo, canale orders, solo order_id nei dati', () => {
+  const m = buildMessage({ kind: 'rider_near', app: 'customer', payload: { order_id: OID } }, 'TOK', NOW)!;
+  assertEquals(m, {
+    token: 'TOK',
+    notification: { title: 'Il rider è vicino', body: 'Il tuo ordine sta per arrivare' },
+    data: { kind: 'rider_near', order_id: OID },
+    android: { priority: 'HIGH', ttl: '3600s', collapse_key: `order_${OID}`, notification: { channel_id: 'orders', tag: `order_${OID}` } },
+  });
+});
+Deno.test('delivery_available: rider, canale deliveries, alta priorità, 10 minuti', () => {
+  const m = buildMessage({ kind: 'delivery_available', app: 'rider', payload: { order_id: OID, location_id: 'loc-1' } }, 'TOK', NOW)!;
+  assertEquals(m, {
+    token: 'TOK',
+    notification: { title: 'Nuova consegna disponibile', body: "Un ordine è pronto da consegnare: aprilo nell'app per prenderlo" },
+    data: { kind: 'delivery_available', order_id: OID, location_id: 'loc-1' },
+    android: { priority: 'HIGH', ttl: '600s', collapse_key: `order_${OID}`, notification: { channel_id: 'deliveries', tag: `order_${OID}` } },
+  });
+});
+Deno.test('delivery_cancelled: rider, canale deliveries', () => {
+  const m = buildMessage({ kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID } }, 'TOK', NOW)!;
+  assertEquals(m.notification, { title: 'Consegna annullata', body: "Un ordine che stai consegnando è stato annullato: controlla l'app" });
+  assertEquals(m.data, { kind: 'delivery_cancelled', order_id: OID });
+  assertEquals(m.android, { priority: 'HIGH', ttl: '3600s', collapse_key: `order_${OID}`, notification: { channel_id: 'deliveries', tag: `order_${OID}` } });
+});
+for (const kind of ['campaign_promotion', 'campaign_info']) {
+  Deno.test(`${kind}: titolo e testo dalla campagna, immagine e collegamento, canale promotions`, () => {
+    const m = buildMessage(camp(kind), 'TOK', NOW)!;
+    assertEquals(m, {
+      token: 'TOK',
+      notification: { title: 'Doppio burger', body: 'A 9 euro fino a domenica', image: 'https://abc.supabase.co/storage/v1/object/public/promo-images/doppio.jpg' },
+      data: {
+        kind, campaign_id: CID, deep_link: `hamburgeria://product/${OID}`,
+        image_url: 'https://abc.supabase.co/storage/v1/object/public/promo-images/doppio.jpg',
+      },
+      android: { priority: 'NORMAL', ttl: '86400s', collapse_key: `campaign_${CID}`, notification: { channel_id: 'promotions', tag: `campaign_${CID}` } },
+    });
+  });
+  Deno.test(`${kind}: senza immagine né collegamento`, () => {
+    const m = buildMessage(camp(kind, { image_url: null, deep_link: null }), 'TOK', NOW)!;
+    assertEquals(m.notification, { title: 'Doppio burger', body: 'A 9 euro fino a domenica' });
+    assertEquals(m.data, { kind, campaign_id: CID });
+  });
+}
+
+Deno.test('rejectReason: tipi noti con app e payload giusti -> null', () => {
+  const ok = [
+    { kind: 'new_order', app: 'staff', payload: { order_id: OID } },
+    { kind: 'order_unseen', app: 'staff', payload: { order_id: OID } },
+    ...['order_accepted', 'order_time_changed', 'order_status', 'rider_near'].map((kind) => ({ kind, app: 'customer', payload: { order_id: OID } })),
+    { kind: 'delivery_available', app: 'rider', payload: { order_id: OID } },
+    { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID } },
+    camp('campaign_promotion'), camp('campaign_info'), camp('campaign_info', { image_url: null, deep_link: null }),
+    camp('campaign_info', { deep_link: 'hamburgeria://menu' }), camp('campaign_info', { deep_link: `hamburgeria://menu?location=${OID}` }),
+  ];
+  for (const r of ok) assertEquals(rejectReason(r), null, `${r.kind}/${r.app}`);
+});
+Deno.test('rejectReason: tipo sconosciuto -> motivo (troncato)', () => {
+  assertEquals(rejectReason({ kind: 'boh', app: 'customer', payload: { order_id: OID } }), 'unknown kind boh');
+  assertEquals(rejectReason({ kind: 'x'.repeat(100), app: 'customer', payload: {} }), `unknown kind ${'x'.repeat(40)}`);
+});
+Deno.test('rejectReason: app sbagliata per il tipo', () => {
+  assertEquals(rejectReason({ kind: 'new_order', app: 'customer', payload: { order_id: OID } }), 'app customer not allowed for new_order');
+  assertEquals(rejectReason({ kind: 'rider_near', app: 'rider', payload: { order_id: OID } }), 'app rider not allowed for rider_near');
+  assertEquals(rejectReason({ kind: 'delivery_available', app: 'staff', payload: { order_id: OID } }), 'app staff not allowed for delivery_available');
+  assertEquals(rejectReason({ ...camp('campaign_promotion'), app: 'staff' }), 'app staff not allowed for campaign_promotion');
+});
+Deno.test('rejectReason: payload non valido', () => {
+  for (const r of [
+    { kind: 'order_status', app: 'customer', payload: {} },
+    { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: 5 } },
+    { kind: 'rider_near', app: 'customer', payload: null as unknown as Record<string, unknown> },
+    camp('campaign_info', { campaign_id: undefined }),
+    camp('campaign_info', { title: '' }),
+    camp('campaign_info', { body: 3 }),
+    camp('campaign_info', { image_url: 'http://abc/x.png' }),
+    camp('campaign_info', { image_url: 5 }),
+    camp('campaign_info', { deep_link: 'https://evil.example' }),
+    camp('campaign_info', { deep_link: 'hamburgeria://admin' }),
+  ]) assertEquals(rejectReason(r), 'invalid payload', JSON.stringify(r.payload));
+});
+Deno.test('kind × app (Blocco C): rider_near solo clienti, consegne solo rider, campagne solo clienti', () => {
+  for (const app of ['staff', 'rider']) assertEquals(buildMessage({ kind: 'rider_near', app, payload: { order_id: OID } }, 'T', NOW), null);
+  for (const app of ['staff', 'customer']) {
+    assertEquals(buildMessage({ kind: 'delivery_available', app, payload: { order_id: OID } }, 'T', NOW), null);
+    assertEquals(buildMessage({ kind: 'delivery_cancelled', app, payload: { order_id: OID } }, 'T', NOW), null);
+  }
+  for (const app of ['staff', 'rider']) assertEquals(buildMessage({ ...camp('campaign_info'), app }, 'T', NOW), null);
+});
+Deno.test('Blocco C: dati solo stringhe, nessun dato personale nei messaggi', () => {
+  const pii = { customer_name: 'Mario Rossi', phone: '+39333', email: 'm@x.it', address: 'Via Roma 1', address_notes: 'citofono' };
+  const rows = [
+    { kind: 'rider_near', app: 'customer', payload: { order_id: OID, ...pii } },
+    { kind: 'delivery_available', app: 'rider', payload: { order_id: OID, location_id: 'l', ...pii } },
+    { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID, ...pii } },
+    camp('campaign_promotion', pii), camp('campaign_info', pii),
+  ];
+  for (const r of rows) {
+    const m = buildMessage(r, 'T', NOW)!;
+    assert(m, r.kind);
+    for (const v of Object.values(m.data)) assertEquals(typeof v, 'string');
+    const dump = JSON.stringify(m);
+    for (const v of Object.values(pii)) assertEquals(dump.includes(v), false, `PII ${v} in ${r.kind}`);
+  }
 });
