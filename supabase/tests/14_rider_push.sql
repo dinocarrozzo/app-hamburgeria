@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(125);
+select plan(126);
 
 -- ===========================================================================
 -- Notifiche ai rider e ritocchi della coda (0016): delivery_available quando una consegna diventa
@@ -260,6 +260,12 @@ select is(public.fail_outbox('00000000-0000-0000-0008-000000000002', 0, 'permane
 select is(public.fail_outbox('00000000-0000-0000-0008-000000000001', 1, 'permanent: unknown kind boh' || repeat('x', 600)), true, 'gettone giusto: true');
 select is(public.fail_outbox('00000000-0000-0000-0008-000000000001', 1, 'di nuovo'), false, 'seconda chiusura: false');
 reset role;
+-- difesa: una riga già fallita ma ancora bloccata (stato non prodotto dal codice) non si richiude né perde l'errore
+update public.notifications_outbox set locked_until = now() + interval '1 minute' where id = '00000000-0000-0000-0008-000000000001';
+set local role service_role;
+select is(public.fail_outbox('00000000-0000-0000-0008-000000000001', 1, 'di nuovo'), false, 'riga già fallita (anche se bloccata): false');
+reset role;
+update public.notifications_outbox set locked_until = null where id = '00000000-0000-0000-0008-000000000001';
 select is((select (failed_at = now())::text || '|' || coalesce(locked_until::text, 'null') || '|' || coalesce(sent_at::text, 'null') || '|' || char_length(last_error) || '|' || left(last_error, 28) || '|' || attempts
              from public.notifications_outbox where id = '00000000-0000-0000-0008-000000000001'),
   'true|null|null|500|permanent: unknown kind bohx|1', 'riga fallita subito (failed_at), sbloccata, errore troncato a 500, nessun altro tentativo');

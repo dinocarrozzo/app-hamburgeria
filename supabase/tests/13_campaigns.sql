@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(357);
+select plan(363);
 
 -- ===========================================================================
 -- Promozioni e avvisi ai clienti (0015): campaigns, consent_log, anteprima, invio con limite
@@ -206,6 +206,7 @@ select is(public.campaign_image_url_ok(u), e, 'immagine (bucket non configurato)
     ('https://abc.supabase.co/storage/v1/object/public/promo-images/a.png?x=1', false),
     ('https://abc.supabase.co/storage/v1/object/public/promo-images/a.png#x', false),
     ('https://abc.supabase.co/storage/v1/object/public/promo-images//a.png', false),
+    ('https://abc.supabase.co/storage/v1/object/public/promo-images/a//b.png', false),
     ('https://user@abc.supabase.co/storage/v1/object/public/promo-images/a.png', false),
     ('javascript:alert(1)', false),
     ('', false),
@@ -452,6 +453,19 @@ select is(public.send_campaign(test_h.cid('Info Lequile')),
   'Info Lequile: nessun destinatario -> inviata vuota (nessun errore)');
 reset role;
 select is(test_h.rcp('Promo Lecce') || '|' || test_h.camp('Info Lequile'), 'c5|sent|0|0|false|false', 'Promo Lecce a c5; Info Lequile sent con 0 destinatari');
+-- soglia: basta UN cliente già raggiunto; force senza già raggiunti non registra il superamento
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+insert into public.campaigns (kind, title, body, segment) values
+  ('promotion', 'Promo Lecce 2', 'Ancora Lecce', '{"type":"all","location_id":"00000000-0000-0000-0002-000000000002"}'),
+  ('promotion', 'Promo vuota', 'Nessuno', '{"type":"all","location_id":"00000000-0000-0000-0002-000000000001"}');
+select is(test_h.err(format('select public.send_campaign(%L)', test_h.cid('Promo Lecce 2'))),
+  'frequency_limit_exceeded|{"recipients": 1, "already_received_24h": 1}', 'Promo Lecce 2: un solo cliente già raggiunto basta per il limite');
+select is(public.send_campaign(test_h.cid('Promo vuota'), true),
+  jsonb_build_object('status', 'sent', 'recipients', 0, 'already_received_24h', 0, 'enqueued', 0, 'limit_overridden', false),
+  'Promo vuota con force ma nessun già raggiunto: limit_overridden false');
+reset role;
+select is(test_h.camp('Promo vuota'), 'sent|0|0|false|true', 'Promo vuota: force memorizzato, limit_overridden false sulla riga');
 
 -- il consenso è per dispositivo: la promozione va solo a chi ha almeno un token con consenso
 update public.push_tokens set marketing_consent = false where token = 'tok-c3b';
@@ -649,6 +663,7 @@ select is(test_h.nrows($$delete from storage.objects$$), 0::bigint, 'staff: non 
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('promo-images', 'c.png')$$, '42501', null, 'cliente: non carica immagini');
 select is(test_h.nrows($$update storage.objects set name = 'x.png'$$), 0::bigint, 'cliente: non modifica immagini');
+select is((select count(*) from storage.objects), 0::bigint, 'cliente: non elenca le immagini (si leggono solo dall''URL pubblico)');
 reset role;
 set local role anon;
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('promo-images', 'd.png')$$, '42501', null, 'anon: non carica immagini');
@@ -661,6 +676,13 @@ create table storage.objects (id uuid primary key default gen_random_uuid(), buc
 select is(public.setup_promo_images_storage(), 'bucket promo-images pronto', 'storage senza colonne dei limiti: bucket creato');
 select is((select id || '|' || public from storage.buckets), 'promo-images|true', 'bucket creato pubblico');
 drop schema storage cascade;
+
+-- tetto del lotto: 1000 anche se si chiede di più (1000 clienti in più: oltre 1000 destinatari)
+insert into auth.users (id, email) select ('00000000-0000-0000-0006-' || lpad(g::text, 12, '0'))::uuid, 'n' || g || '@x.it' from generate_series(1, 1000) g;
+insert into public.push_tokens (user_id, token, platform, app, marketing_consent)
+select ('00000000-0000-0000-0006-' || lpad(g::text, 12, '0'))::uuid, 'tok-n' || g, 'android', 'customer', false from generate_series(1, 1000) g;
+insert into public.campaigns (kind, title, body, status, send_started_at) values ('info', 'Lotti 4', 'A lotti', 'sending', now());
+select is(public.enqueue_campaign_batch(test_h.cid('Lotti 4'), 100000), 1000, 'lotto oltre 1000 richiesto: accodati 1000');
 
 select * from finish();
 rollback;
