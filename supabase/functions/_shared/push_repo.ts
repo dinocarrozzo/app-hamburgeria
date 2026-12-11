@@ -1,4 +1,4 @@
-// Accesso ai dati per send-push. Solo service_role (grant espliciti dalla migrazione 0007).
+// Accesso ai dati per send-push. Solo service_role (grant minimi: 0007 e 0016 — push_tokens, coda, id/stato degli ordini).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 export interface OutboxRow {
@@ -16,7 +16,10 @@ export interface OutboxRow {
 export interface PushRepo {
   claim(limit: number): Promise<OutboxRow[]>;
   finish(id: string, attempts: number, ok: boolean, error: string | null, retryInSeconds: number): Promise<boolean>;
-  tokensFor(userId: string, app: string): Promise<string[]>;
+  /** Token dell'utente per l'app; marketingOnly: solo quelli con consenso marketing (promozioni). */
+  tokensFor(userId: string, app: string, marketingOnly: boolean): Promise<string[]>;
+  /** Chiude la riga come fallita subito (fail_outbox), con lo stesso gettone di finish. */
+  failPermanently(id: string, attempts: number, error: string): Promise<boolean>;
   deleteTokens(tokens: string[]): Promise<void>;
   /** Stato dell'ordine, o null se l'ordine non esiste. Lancia se la lettura fallisce. */
   orderStatus(orderId: string): Promise<string | null>;
@@ -54,8 +57,15 @@ export function createSupabasePushRepo(env: (k: string) => string | undefined): 
       if (e) throw new Error(`finish_outbox: ${e.code ?? 'errore'}`);
       return data === true;
     },
-    async tokensFor(userId, app) {
-      const { data, error } = await db().from('push_tokens').select('token').eq('user_id', userId).eq('app', app);
+    async failPermanently(id, attempts, error) {
+      const { data, error: e } = await db().rpc('fail_outbox', { p_id: id, p_attempts: attempts, p_error: error });
+      if (e) throw new Error(`fail_outbox: ${e.code ?? 'errore'}`);
+      return data === true;
+    },
+    async tokensFor(userId, app, marketingOnly) {
+      let q = db().from('push_tokens').select('token').eq('user_id', userId).eq('app', app);
+      if (marketingOnly) q = q.eq('marketing_consent', true);
+      const { data, error } = await q;
       if (error) throw new Error(`push_tokens: ${error.code ?? 'errore'}`);
       return ((data ?? []) as Array<{ token: string }>).map((r) => r.token);
     },

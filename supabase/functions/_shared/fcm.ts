@@ -9,7 +9,7 @@ export interface ServiceAccount {
 
 export interface FcmMessage {
   token: string;
-  notification: { title: string; body: string };
+  notification: { title: string; body: string; image?: string };
   data: Record<string, string>;
   android: {
     priority: 'HIGH' | 'NORMAL';

@@ -11,6 +11,47 @@ export interface TemplateRow {
 const TZ = 'Europe/Rome';
 const STAFF_TTL = '600s';
 const CUSTOMER_TTL = '3600s';
+const RIDER_AVAILABLE_TTL = '600s';
+const RIDER_TTL = '3600s';
+const PROMO_TTL = '86400s';
+
+/** App ammessa per ogni tipo emesso dal database. Un tipo fuori elenco è un errore definitivo. */
+const KIND_APP: Record<string, string> = {
+  new_order: 'staff',
+  order_unseen: 'staff',
+  order_accepted: 'customer',
+  order_time_changed: 'customer',
+  order_status: 'customer',
+  rider_near: 'customer',
+  delivery_available: 'rider',
+  delivery_cancelled: 'rider',
+  campaign_promotion: 'customer',
+  campaign_info: 'customer',
+};
+const CAMPAIGN_KINDS = new Set(['campaign_promotion', 'campaign_info']);
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+// Stesso elenco chiuso del database (0015, campaign_deep_link_ok): difesa in profondità.
+const DEEP_LINK = new RegExp(`^hamburgeria://((promo|news|product)/${UUID}|menu(\\?location=${UUID})?)$`);
+
+const optional = (v: unknown, ok: (s: string) => boolean) => v === null || v === undefined || (typeof v === 'string' && ok(v));
+
+/**
+ * Motivo per cui una riga non potrà MAI essere consegnata (tipo sconosciuto, app sbagliata per il tipo,
+ * payload senza i campi necessari), oppure null. send-push chiude queste righe come fallite subito
+ * (fail_outbox) invece di segnarle inviate in silenzio.
+ */
+export function rejectReason(row: TemplateRow): string | null {
+  const app = KIND_APP[row.kind];
+  if (!app) return `unknown kind ${String(row.kind).slice(0, 40)}`;
+  if (row.app !== app) return `app ${String(row.app).slice(0, 20)} not allowed for ${row.kind}`;
+  const p = (row.payload && typeof row.payload === 'object' ? row.payload : {}) as Record<string, unknown>;
+  if (CAMPAIGN_KINDS.has(row.kind)) {
+    const ok = !!str(p.campaign_id) && !!str(p.title) && !!str(p.body) &&
+      optional(p.image_url, (u) => u.startsWith('https://')) && optional(p.deep_link, (d) => DEEP_LINK.test(d));
+    return ok ? null : 'invalid payload';
+  }
+  return str(p.order_id) ? null : 'invalid payload';
+}
 
 const fmt = new Intl.DateTimeFormat('en-GB', {
   timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -49,17 +90,17 @@ function build(
   title: string,
   body: string,
   data: Record<string, string | undefined>,
-  opts: { channel: string; sound?: string; ttl: string; orderId: string },
+  opts: { channel: string; sound?: string; ttl: string; orderId?: string; tag?: string; priority?: 'HIGH' | 'NORMAL'; image?: string },
 ): FcmMessage {
   const clean: Record<string, string> = {};
   for (const [k, v] of Object.entries(data)) if (v !== undefined) clean[k] = v;
-  const tag = `order_${opts.orderId}`;
+  const tag = opts.tag ?? `order_${opts.orderId}`;
   return {
     token,
-    notification: { title, body },
+    notification: { title, body, ...(opts.image ? { image: opts.image } : {}) },
     data: clean,
     android: {
-      priority: 'HIGH',
+      priority: opts.priority ?? 'HIGH',
       ttl: opts.ttl,
       collapse_key: tag,
       notification: { channel_id: opts.channel, ...(opts.sound ? { sound: opts.sound } : {}), tag },
@@ -70,7 +111,7 @@ function build(
 const CUSTOMER_STATUS: Record<string, [string, string]> = {
   in_preparazione: ['Stiamo preparando il tuo ordine', 'Ti avviseremo appena è pronto'],
   pronto: ['Il tuo ordine è pronto', "Apri l'app per i dettagli"],
-  in_consegna: ['Il tuo ordine è in consegna', 'È stato affidato al rider: arriverà a breve'],
+  in_consegna: ['Il tuo ordine è in consegna', 'Consegnato al rider per la consegna: arriverà a breve'],
   completato: ['Buon appetito!', 'Il tuo ordine è completato'],
   annullato: ['Ordine annullato', 'Il tuo ordine è stato annullato'],
 };
@@ -78,6 +119,17 @@ const CUSTOMER_STATUS: Record<string, [string, string]> = {
 /** null: tipo sconosciuto, app non pertinente al tipo, order_id mancante o stato senza notifica. */
 export function buildMessage(row: TemplateRow, token: string, now: () => Date = () => new Date()): FcmMessage | null {
   const p = row.payload ?? {};
+
+  if (CAMPAIGN_KINDS.has(row.kind)) {
+    if (row.app !== 'customer' || rejectReason(row)) return null;
+    // Titolo e testo li scrive l'admin (nessun dato del cliente: il payload è uguale per tutti).
+    const id = str(p.campaign_id)!;
+    const image = str(p.image_url);
+    return build(token, str(p.title)!, str(p.body)!, { kind: row.kind, campaign_id: id, deep_link: str(p.deep_link), image_url: image }, {
+      channel: 'promotions', ttl: PROMO_TTL, tag: `campaign_${id}`, priority: 'NORMAL', image,
+    });
+  }
+
   const orderId = str(p.order_id);
   if (!orderId) return null;
 
@@ -123,6 +175,24 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
     }
     const t = status ? CUSTOMER_STATUS[status] : undefined;
     return t ? build(token, t[0], t[1], data, opts) : null;
+  }
+
+  if (row.kind === 'rider_near') {
+    if (row.app !== 'customer') return null;
+    return build(token, 'Il rider è vicino', 'Il tuo ordine sta per arrivare', { kind: row.kind, order_id: orderId }, {
+      channel: 'orders', ttl: CUSTOMER_TTL, orderId,
+    });
+  }
+
+  if (row.kind === 'delivery_available') {
+    if (row.app !== 'rider') return null;
+    return build(token, 'Nuova consegna disponibile', "Un ordine è pronto da consegnare: aprilo nell'app per prenderlo",
+      { kind: row.kind, order_id: orderId, location_id: str(p.location_id) }, { channel: 'deliveries', ttl: RIDER_AVAILABLE_TTL, orderId });
+  }
+  if (row.kind === 'delivery_cancelled') {
+    if (row.app !== 'rider') return null;
+    return build(token, 'Consegna annullata', "Un ordine che stai consegnando è stato annullato: controlla l'app",
+      { kind: row.kind, order_id: orderId }, { channel: 'deliveries', ttl: RIDER_TTL, orderId });
   }
   return null;
 }

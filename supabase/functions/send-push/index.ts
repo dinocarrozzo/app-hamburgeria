@@ -2,7 +2,7 @@
 // Chiamata dal database (trigger/cron via pg_net) con l'header x-webhook-secret.
 import { guardRequest } from '../_shared/webhook_guard.ts';
 import { createFcmClient, type FcmClient, type FcmMessage, loadServiceAccount, type SendOutcome, type ServiceAccount } from '../_shared/fcm.ts';
-import { buildMessage } from '../_shared/push_templates.ts';
+import { buildMessage, rejectReason } from '../_shared/push_templates.ts';
 import { createSupabasePushRepo, type OutboxRow, type PushRepo } from '../_shared/push_repo.ts';
 
 export interface Deps {
@@ -37,12 +37,14 @@ type RowResult =
   | { kind: 'ok'; invalidTokens: string[]; attempted: number; onlyInvalid?: boolean }
   | { kind: 'skipped' }
   | { kind: 'retry'; invalidTokens: string[]; attempted: number; error: string; retryIn: number }
-  | { kind: 'fail'; invalidTokens: string[]; attempted: number; error: string };
+  | { kind: 'fail'; invalidTokens: string[]; attempted: number; error: string }
+  // Riga che non potrà mai essere consegnata (tipo sconosciuto, app/payload incoerenti): fallita subito.
+  | { kind: 'invalid'; error: string };
 
 const cap = (s: string) => s.slice(0, 200);
 
-/** Avvisi per lo staff: perdono senso se l'ordine non è più 'nuovo' o se sono vecchi. */
-const STAFF_ALERT_KINDS = new Set(['new_order', 'order_unseen']);
+/** Avvisi che perdono senso se l'ordine non è più nello stato atteso o se sono vecchi (staff: 'nuovo'; rider: 'pronto'). */
+const STALE_CHECK: Record<string, string> = { new_order: 'nuovo', order_unseen: 'nuovo', delivery_available: 'pronto' };
 const STALE_AFTER_MS = 10 * 60_000;
 /** Interruttore: almeno 4 token tentati nel lotto e più della metà non validi -> non si cancella nulla. */
 const BREAKER_MIN_ATTEMPTS = 4;
@@ -55,20 +57,24 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
 
   async function deliver(row: OutboxRow, fcm: FcmClient): Promise<RowResult> {
     const nothing: RowResult = { kind: 'ok', invalidTokens: [], attempted: 0 };
+    const reason = rejectReason(row);
+    if (reason) return { kind: 'invalid', error: cap(`permanent: ${reason}`) };
     if (!row.user_id) return nothing;
 
-    if (STAFF_ALERT_KINDS.has(row.kind)) {
+    const expected = STALE_CHECK[row.kind];
+    if (expected) {
       const created = row.created_at ? Date.parse(row.created_at) : NaN;
       if (Number.isFinite(created) && deps.now() - created > STALE_AFTER_MS) return { kind: 'skipped' };
       const orderId = row.payload?.order_id;
       if (typeof orderId === 'string') {
         // Se la lettura fallisce l'eccezione porta al ritento: un ordine forse nuovo non si scarta.
         const status = await deps.repo.orderStatus(orderId);
-        if (status !== 'nuovo') return { kind: 'skipped' };
+        if (status !== expected) return { kind: 'skipped' };
       }
     }
 
-    const tokens = [...new Set(await deps.repo.tokensFor(row.user_id, row.app))];
+    // Le promozioni vanno solo ai dispositivi con consenso marketing (il consenso è per token).
+    const tokens = [...new Set(await deps.repo.tokensFor(row.user_id, row.app, row.kind === 'campaign_promotion'))];
     if (tokens.length === 0) return nothing;
 
     const jobs: Array<{ token: string; message: FcmMessage }> = [];
@@ -116,6 +122,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
 
     const counts = { claimed: 0, sent: 0, retried: 0, failed: 0, leaseLost: 0, invalidTokens: 0 };
     let skipped = 0;
+    let rejected = 0;
     let deleteFailures = 0;
     let circuitOpen = false;
     let tokensAttempted = 0;
@@ -126,7 +133,9 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     // Chiude una riga: lo stesso finish una sola volta in più se il primo lancia; mai convertito in ritento.
     async function finishRow(row: OutboxRow, result: RowResult): Promise<void> {
       const finishOnce = () =>
-        result.kind === 'ok' || result.kind === 'skipped'
+        result.kind === 'invalid'
+          ? deps.repo.failPermanently(row.id, row.attempts, result.error)
+          : result.kind === 'ok' || result.kind === 'skipped'
           ? deps.repo.finish(row.id, row.attempts, true, null, 0)
           : result.kind === 'retry'
           ? deps.repo.finish(row.id, row.attempts, false, result.error, result.retryIn)
@@ -143,6 +152,10 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       }
       if (!closed) counts.leaseLost++;
       else if (result.kind === 'skipped') skipped++;
+      else if (result.kind === 'invalid') {
+        counts.failed++;
+        rejected++;
+      }
       else if (result.kind === 'ok') counts.sent++;
       else if (result.kind === 'retry') counts.retried++;
       else counts.failed++;
@@ -179,7 +192,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
             error: cap(`transient: exception ${e instanceof Error ? e.name : 'unknown'}`),
           };
         }
-        if (result.kind !== 'skipped') {
+        if (result.kind !== 'skipped' && result.kind !== 'invalid') {
           batchInvalid.push(...result.invalidTokens);
           batchAttempted += result.attempted;
         }
@@ -218,6 +231,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     }
     const extra = {
       ...(skipped > 0 ? { skipped } : {}),
+      ...(rejected > 0 ? { rejected } : {}),
       ...(deleteFailures > 0 ? { tokenDeleteFailures: deleteFailures } : {}),
       ...(circuitOpen ? { circuitOpen: true, tokensAttempted } : {}),
     };
