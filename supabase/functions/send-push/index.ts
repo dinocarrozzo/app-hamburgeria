@@ -54,6 +54,8 @@ const BREAKER_RETRY_S = 300;
 export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
   const budgetMs = deps.budgetMs ?? 20_000;
   const batchSize = deps.batchSize ?? 25;
+  // Immagini delle campagne: solo sotto PROMO_IMAGES_BASE_URL (stessa regola del database); senza, ignorate.
+  const pushConfig = { promoImagesBase: deps.env('PROMO_IMAGES_BASE_URL') };
 
   async function deliver(row: OutboxRow, fcm: FcmClient): Promise<RowResult> {
     const nothing: RowResult = { kind: 'ok', invalidTokens: [], attempted: 0 };
@@ -79,7 +81,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
 
     const jobs: Array<{ token: string; message: FcmMessage }> = [];
     for (const token of tokens) {
-      const message = buildMessage(row, token);
+      const message = buildMessage(row, token, undefined, pushConfig);
       if (!message) return nothing; // niente da inviare per questo tipo/stato
       jobs.push({ token, message });
     }

@@ -14,6 +14,16 @@ const CUSTOMER_TTL = '3600s';
 const RIDER_AVAILABLE_TTL = '600s';
 const RIDER_TTL = '3600s';
 const PROMO_TTL = '86400s';
+/** Limite di FCM per il messaggio (byte). */
+export const FCM_MAX_BYTES = 4096;
+/** Margine sotto il limite: oltre, la campagna parte senza immagine. */
+const FCM_SAFE_BYTES = 4000;
+
+/** Configurazione dalle variabili d'ambiente della funzione. */
+export interface PushConfig {
+  /** PROMO_IMAGES_BASE_URL: URL pubblico del bucket promo-images (come app.settings.promo_images_base_url). */
+  promoImagesBase?: string;
+}
 
 /** App ammessa per ogni tipo emesso dal database. Un tipo fuori elenco è un errore definitivo. */
 const KIND_APP: Record<string, string> = {
@@ -25,6 +35,7 @@ const KIND_APP: Record<string, string> = {
   rider_near: 'customer',
   delivery_available: 'rider',
   delivery_cancelled: 'rider',
+  delivery_released: 'rider',
   campaign_promotion: 'customer',
   campaign_info: 'customer',
 };
@@ -34,6 +45,25 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const DEEP_LINK = new RegExp(`^hamburgeria://((promo|news|product)/${UUID}|menu(\\?location=${UUID})?)$`);
 
 const optional = (v: unknown, ok: (s: string) => boolean) => v === null || v === undefined || (typeof v === 'string' && ok(v));
+const IMAGE_FILE = /^[A-Za-z0-9_-][A-Za-z0-9._/-]*$/;
+
+/**
+ * Stessa regola di campaign_image_url_ok (0015): base obbligatoria e https, URL sotto la base, nome
+ * di file prudente, niente '..' né '//', al massimo 2048 caratteri. Fuori regola l'immagine si ignora.
+ */
+export function imageAllowed(url: string, base: string | undefined): boolean {
+  const b = base?.trim();
+  if (!b || !b.startsWith('https://') || url.length > 2048) return false;
+  const prefix = `${b.replace(/\/+$/, '')}/`;
+  if (!url.startsWith(prefix)) return false;
+  const file = url.slice(prefix.length);
+  return IMAGE_FILE.test(file) && !file.includes('..') && !file.includes('//');
+}
+
+/** Dimensione in byte (UTF-8) di ciò che FCM conta: notifica, dati e opzioni Android. */
+export function fcmPayloadBytes(m: FcmMessage): number {
+  return new TextEncoder().encode(JSON.stringify({ notification: m.notification, data: m.data, android: m.android })).length;
+}
 
 /**
  * Motivo per cui una riga non potrà MAI essere consegnata (tipo sconosciuto, app sbagliata per il tipo,
@@ -47,7 +77,7 @@ export function rejectReason(row: TemplateRow): string | null {
   const p = (row.payload && typeof row.payload === 'object' ? row.payload : {}) as Record<string, unknown>;
   if (CAMPAIGN_KINDS.has(row.kind)) {
     const ok = !!str(p.campaign_id) && !!str(p.title) && !!str(p.body) &&
-      optional(p.image_url, (u) => u.startsWith('https://')) && optional(p.deep_link, (d) => DEEP_LINK.test(d));
+      optional(p.image_url, () => true) && optional(p.deep_link, (d) => DEEP_LINK.test(d));
     return ok ? null : 'invalid payload';
   }
   return str(p.order_id) ? null : 'invalid payload';
@@ -117,17 +147,23 @@ const CUSTOMER_STATUS: Record<string, [string, string]> = {
 };
 
 /** null: tipo sconosciuto, app non pertinente al tipo, order_id mancante o stato senza notifica. */
-export function buildMessage(row: TemplateRow, token: string, now: () => Date = () => new Date()): FcmMessage | null {
+export function buildMessage(row: TemplateRow, token: string, now: () => Date = () => new Date(), cfg: PushConfig = {}): FcmMessage | null {
   const p = row.payload ?? {};
 
   if (CAMPAIGN_KINDS.has(row.kind)) {
     if (row.app !== 'customer' || rejectReason(row)) return null;
     // Titolo e testo li scrive l'admin (nessun dato del cliente: il payload è uguale per tutti).
+    // Canali distinti: chi spegne le promozioni in Android riceve ancora gli avvisi di servizio.
     const id = str(p.campaign_id)!;
-    const image = str(p.image_url);
-    return build(token, str(p.title)!, str(p.body)!, { kind: row.kind, campaign_id: id, deep_link: str(p.deep_link), image_url: image }, {
-      channel: 'promotions', ttl: PROMO_TTL, tag: `campaign_${id}`, priority: 'NORMAL', image,
-    });
+    const url = str(p.image_url);
+    const image = url && imageAllowed(url, cfg.promoImagesBase) ? url : undefined;
+    const make = (img?: string) =>
+      build(token, str(p.title)!, str(p.body)!, { kind: row.kind, campaign_id: id, deep_link: str(p.deep_link) }, {
+        channel: row.kind === 'campaign_info' ? 'info' : 'promotions', ttl: PROMO_TTL, tag: `campaign_${id}`, priority: 'NORMAL', image: img,
+      });
+    const m = make(image);
+    // FCM rifiuta i messaggi oltre 4 KB: con testi lunghi a più byte l'immagine si sacrifica.
+    return image && fcmPayloadBytes(m) > FCM_SAFE_BYTES ? make() : m;
   }
 
   const orderId = str(p.order_id);
@@ -188,6 +224,11 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
     if (row.app !== 'rider') return null;
     return build(token, 'Nuova consegna disponibile', "Un ordine è pronto da consegnare: aprilo nell'app per prenderlo",
       { kind: row.kind, order_id: orderId, location_id: str(p.location_id) }, { channel: 'deliveries', ttl: RIDER_AVAILABLE_TTL, orderId });
+  }
+  if (row.kind === 'delivery_released') {
+    if (row.app !== 'rider') return null;
+    return build(token, 'Consegna riassegnata', "La consegna è stata riassegnata: non portarla, controlla l'app",
+      { kind: row.kind, order_id: orderId }, { channel: 'deliveries', ttl: RIDER_TTL, orderId });
   }
   if (row.kind === 'delivery_cancelled') {
     if (row.app !== 'rider') return null;
