@@ -734,6 +734,103 @@ eq_out "(n) corsa 11: la posizione di B (oltre 3 s dopo l'inizio di A) è stata 
 aq authenticated "$RIDER1" "select public.complete_delivery('$OR8', 'cash'); select public.end_shift();"; ok_rc "(n) rider 1 consegna l'ottavo ordine e chiude il turno"
 
 # --------------------------------------------------------------------------------------------
+# (o) promozioni e avvisi (Blocco C): consenso e registro, autorizzazioni, anteprima, limite
+#     morbido con e senza "Invia comunque", invio programmato (cron simulato), privilegi di
+#     service_role, notifiche ai rider (solo in turno, sede giusta, nessun doppione, annullo)
+# --------------------------------------------------------------------------------------------
+CUST3=e2e00000-0000-4000-8000-0000000000c3
+RIDER3=e2e00000-0000-4000-8000-0000000000b3
+sq "
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('$CUST3', 'cliente3@e2e.invalid', '{\"full_name\":\"Lucia Bianchi\",\"phone\":\"3330003333\"}'),
+  ('$RIDER3', 'rider3@e2e.invalid', '{}');
+update public.profiles set role='rider', location_id='$LECCE' where id='$RIDER3';"
+ok_rc "(o) fixture: un terzo cliente e un rider di Lecce"
+aq authenticated "$CUST"  "select public.register_push_token('e2e-fcm-token-cliente','android','customer', true);"; ok_rc "(o) il cliente dà il consenso marketing"
+aq authenticated "$CUST3" "select public.register_push_token('e2e-fcm-token-cliente3','ios','customer', true);"; ok_rc "(o) il terzo cliente registra un token con consenso"
+aq authenticated "$CUST2" "select public.register_push_token('e2e-fcm-token-cliente2','android','customer');"; ok_rc "(o) il secondo cliente registra un token senza consenso"
+aq authenticated "$CUST"  "select public.register_push_token('e2e-fcm-token-cliente','android','customer', null);
+  select public.register_push_token('e2e-fcm-token-cliente','android','customer', false);
+  select public.register_push_token('e2e-fcm-token-cliente','android','customer', true);"; ok_rc "(o) il cliente rinnova, ritira e ridà il consenso"
+sq "select coalesce(string_agg(granted::text, ',' order by created_at), '') from public.consent_log where user_id='$CUST'"
+eq_out "(o) registro del cliente: concesso, ritirato, concesso (il rinnovo senza cambiamento non scrive)" "true,false,true"
+sq "select (select count(*) from public.consent_log where user_id='$CUST2') || '|' || (select count(*) from public.consent_log where user_id='$CUST3')"
+eq_out "(o) registro: nessuna riga per chi non ha dato il consenso, una per il terzo cliente" "0|1"
+aq authenticated "$CUST" "select count(*) from public.consent_log;"; eq_out "(o) il cliente legge solo le proprie 3 righe del registro" 3
+aq authenticated "$CUST" "insert into public.consent_log (user_id, granted) values ('$CUST', true);"
+err "(o) il cliente non scrive nel registro" 42501 "permission denied for table consent_log"
+
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body, deep_link) values ('promotion', 'Menu della settimana', 'Panino del giorno a prezzo speciale', 'hamburgeria://menu?location=$LEQUILE') returning id;"
+ok_rc "(o) l'admin crea una promozione"; PROMO1="$OUT"
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body, image_url) values ('promotion', 'x', 'y', 'https://evil.example/x.png');"
+err "(o) immagine fuori dal bucket respinta" P0001 invalid_image_url
+aq authenticated "$STAFF_LEQ" "select public.preview_campaign('$PROMO1');"; err "(o) lo staff non vede l'anteprima" P0001 forbidden
+aq authenticated "$STAFF_LEQ" "insert into public.campaigns (kind, title, body) values ('info', 'Staff', 'x');"; err "(o) lo staff non crea campagne" 42501 "new row violates row-level security policy for table \"campaigns\""
+aq authenticated "$CUST" "select public.send_campaign('$PROMO1', true);"; err "(o) il cliente non invia campagne" P0001 forbidden
+aq authenticated "$CUST" "select count(*) from public.campaigns;"; eq_out "(o) il cliente non legge le campagne" 0
+aq authenticated "$RIDER1" "select public.send_campaign('$PROMO1');"; err "(o) il rider non invia campagne" P0001 forbidden
+aq anon "" "select public.send_campaign('$PROMO1');"; err "(o) anon non invia campagne" 42501 "permission denied for function send_campaign"
+aq authenticated "" "select public.send_campaign('$PROMO1');"; err "(o) senza sessione: not_authenticated" P0001 not_authenticated
+aq authenticated "$ADMIN" "select public.preview_campaign('$PROMO1');"; eq_out "(o) anteprima: 2 destinatari (con consenso), nessuno già raggiunto" '{"recipients": 2, "already_received_24h": 0}'
+aq authenticated "$ADMIN" "select public.send_campaign('$PROMO1');"
+eq_out "(o) invio: 2 righe, campagna inviata" '{"status": "sent", "enqueued": 2, "recipients": 2, "limit_overridden": false, "already_received_24h": 0}'
+sq "select string_agg(user_id::text || ':' || app || ':' || kind, ',' order by user_id) from public.notifications_outbox where payload->>'campaign_id'='$PROMO1'"
+eq_out "(o) righe campaign_promotion (app customer) al cliente e al terzo cliente, non al secondo" "$CUST:customer:campaign_promotion,$CUST3:customer:campaign_promotion"
+sq "select payload::text from public.notifications_outbox where payload->>'campaign_id'='$PROMO1' limit 1"
+eq_out "(o) payload esatto, senza dati personali" "{\"body\": \"Panino del giorno a prezzo speciale\", \"title\": \"Menu della settimana\", \"deep_link\": \"hamburgeria://menu?location=$LEQUILE\", \"image_url\": null, \"campaign_id\": \"$PROMO1\"}"
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body) values ('promotion', 'Seconda', 'Patatine in omaggio') returning id;"; ok_rc "(o) seconda promozione"; PROMO2="$OUT"
+aq authenticated "$ADMIN" "select public.send_campaign('$PROMO2');"
+err "(o) seconda promozione lo stesso giorno: frequency_limit_exceeded" P0001 frequency_limit_exceeded
+if printf '%s' "$ERR" | grep -q 'DETAIL:  {"recipients": 2, "already_received_24h": 2}'; then pass "(o) i conteggi sono nel DETAIL"; else fail "(o) i conteggi sono nel DETAIL" "$ERR"; fi
+sq "select status || '|' || (select count(*) from public.notifications_outbox where payload->>'campaign_id'='$PROMO2') from public.campaigns where id='$PROMO2'"
+eq_out "(o) limite superato: resta bozza, nessuna riga" "draft|0"
+aq authenticated "$ADMIN" "select (r->>'enqueued') || '|' || (r->>'limit_overridden') from public.send_campaign('$PROMO2', true) r;"
+eq_out "(o) Invia comunque: 2 righe e limit_overridden" "2|true"
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body) values ('info', 'Chiusura', 'Lunedì siamo chiusi') returning id;"; INFO1="$OUT"
+aq authenticated "$ADMIN" "select (r->>'recipients') || '|' || (r->>'enqueued') from public.send_campaign('$INFO1') r;"
+eq_out "(o) avviso informativo: nessun limite, 3 clienti con notifiche (anche senza consenso)" "3|3"
+# invio programmato: il cron (simulato chiamando run_campaign_batches) lo avvia all'orario
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body, scheduled_at) values ('info', 'Domani', 'Nuovi orari', now() + interval '1 day') returning id;"; INFO2="$OUT"
+aq authenticated "$ADMIN" "select r->>'status' from public.send_campaign('$INFO2') r;"; eq_out "(o) invio programmato: scheduled" scheduled
+sq "select public.run_campaign_batches()"; eq_out "(o) prima dell'orario il cron non invia" 0
+sq "update public.campaigns set scheduled_at = now() - interval '1 minute' where id='$INFO2'; select public.run_campaign_batches()"
+eq_last "(o) all'orario il cron accoda 3 righe" 3
+sq "select status || '|' || recipients_count from public.campaigns where id='$INFO2'"; eq_out "(o) campagna programmata inviata" "sent|3"
+sq "select count(*) from public.notifications_outbox where kind like 'campaign_%' and payload::text ~* '(@|333|Anna|Verdi|Lucia|Bianchi|e2e00000)'"
+eq_out "(o) nessun dato personale nei payload delle campagne" 0
+# service_role: solo ciò che serve a send-push
+aq service_role "" "select count(*) > 0 from public.orders where status = 'completato';"; eq_out "(o) service_role legge lo stato degli ordini" t
+aq service_role "" "select phone from public.orders limit 1;"; err "(o) service_role non legge il telefono" 42501 "permission denied for table orders"
+aq service_role "" "select count(*) from public.campaigns;"; err "(o) service_role non legge le campagne" 42501 "permission denied for table campaigns"
+aq service_role "" "select count(*) from public.profiles;"; err "(o) service_role non legge i profili" 42501 "permission denied for table profiles"
+
+# notifiche ai rider: rider 1 (Lequile, token), rider 2 (Lequile, senza token), rider 3 (Lecce, token)
+aq authenticated "$RIDER3" "select public.register_push_token('e2e-fcm-token-rider3','android','rider');"; ok_rc "(o) rider 3 registra un token"
+for r in "$RIDER1" "$RIDER2" "$RIDER3"; do aq authenticated "$r" "select public.start_shift() is not null;"; eq_out "(o) rider in turno" t; done
+KO1=e2e00000-0000-4000-8000-000000000c01
+po_rider "$CUST" "$KO1"; ok_rc "(o) nuovo ordine in consegna"; OO1="$OUT"
+sq "select count(*) from public.notifications_outbox where kind='delivery_available' and payload->>'order_id'='$OO1'"; eq_out "(o) ordine nuovo: nessun avviso ai rider" 0
+to_ready "$OO1"; ok_rc "(o) lo staff porta l'ordine a pronto"
+sq "select string_agg(user_id::text || ':' || app, ',') from public.notifications_outbox where kind='delivery_available' and payload->>'order_id'='$OO1'"
+eq_out "(o) delivery_available solo a rider 1 (in turno a Lequile con token; non rider 2 senza token, non rider 3 di Lecce)" "$RIDER1:rider"
+sq "select payload::text from public.notifications_outbox where kind='delivery_available' and payload->>'order_id'='$OO1'"
+eq_out "(o) payload delivery_available: solo ordine e sede" "{\"order_id\": \"$OO1\", \"location_id\": \"$LEQUILE\"}"
+aq authenticated "$RIDER1" "select public.claim_delivery('$OO1'); select public.release_delivery('$OO1');"; ok_rc "(o) rider 1 prende e rilascia (torna pronto)"
+sq "select count(*) from public.notifications_outbox where kind='delivery_available' and payload->>'order_id'='$OO1'"; eq_out "(o) nessun doppione dopo il rilascio" 1
+aq authenticated "$RIDER1" "select public.claim_delivery('$OO1');"; ok_rc "(o) rider 1 riprende la consegna"
+aq authenticated "$STAFF_LEQ" "select public.set_order_status('$OO1', 'annullato');"; ok_rc "(o) lo staff annulla la consegna in corso"
+sq "select string_agg(user_id::text || ':' || app || ':' || payload::text, ',') from public.notifications_outbox where kind='delivery_cancelled' and payload->>'order_id'='$OO1'"
+eq_out "(o) delivery_cancelled al rider 1 con il solo order_id" "$RIDER1:rider:{\"order_id\": \"$OO1\"}"
+sq "select count(*) from public.notifications_outbox where kind in ('delivery_available','delivery_cancelled') and (app <> 'rider' or payload::text ~* '(@|333|Anna|Verdi|Via |Interno|citofono|resto)')"
+eq_out "(o) avvisi ai rider: solo app rider, nessun dato personale (tutto lo scenario)" 0
+for r in "$RIDER1" "$RIDER2" "$RIDER3"; do aq authenticated "$r" "select public.end_shift();"; ok_rc "(o) il rider chiude il turno"; done
+KO2=e2e00000-0000-4000-8000-000000000c02
+po_rider "$CUST" "$KO2"; ok_rc "(o) un altro ordine"; OO2="$OUT"
+to_ready "$OO2"; ok_rc "(o) pronto con nessun rider in turno"
+sq "select count(*) from public.notifications_outbox where kind='delivery_available' and payload->>'order_id'='$OO2'"; eq_out "(o) nessun rider in turno: nessun avviso" 0
+aq authenticated "$STAFF_LEQ" "select public.set_order_status('$OO2', 'annullato');"; ok_rc "(o) lo staff annulla l'ordine pronto"
+
+# --------------------------------------------------------------------------------------------
 echo
 echo "Risultato: $PASS asserzioni riuscite, $FAIL fallite" | tee -a "$E2E_LOG"
 if [ "$FAIL" -ne 0 ]; then
