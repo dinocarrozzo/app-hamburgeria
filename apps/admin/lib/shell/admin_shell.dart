@@ -12,13 +12,30 @@ enum AdminSection {
   orders('Ordini', Icons.receipt_long),
   menu('Menu', Icons.restaurant_menu),
   loyalty('Fedeltà', Icons.card_giftcard),
-  news('Novità', Icons.campaign);
+  news('Novità', Icons.campaign),
+  promotions('Promozioni', Icons.local_offer),
+  riders('Rider', Icons.delivery_dining),
+  map('Mappa', Icons.map);
 
   const AdminSection(this.label, this.icon);
 
   final String label;
   final IconData icon;
 }
+
+/// Sezioni visibili per ruolo: l'admin vede tutto; lo staff ordini, menu, rider e mappa
+/// della propria sede (mai Fedeltà, Novità, Promozioni). Gli altri ruoli non arrivano qui
+/// (AuthGate), ma per sicurezza non vedono nulla oltre a Ordini.
+List<AdminSection> sectionsForRole(AppRole role) => switch (role) {
+      AppRole.admin => AdminSection.values,
+      AppRole.staff => const [
+          AdminSection.orders,
+          AdminSection.menu,
+          AdminSection.riders,
+          AdminSection.map,
+        ],
+      _ => const [AdminSection.orders],
+    };
 
 class AdminShell extends ConsumerStatefulWidget {
   const AdminShell({super.key, required this.profile, this.pages = const {}});
@@ -37,9 +54,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
   bool _loggingOut = false;
   StreamSubscription<String>? _openOrderSub;
 
-  List<AdminSection> _sectionsFor(AppRole role) => role == AppRole.admin
-      ? AdminSection.values
-      : const [AdminSection.orders, AdminSection.menu];
+  List<AdminSection> _sectionsFor(AppRole role) => sectionsForRole(role);
 
   @override
   void initState() {
@@ -126,17 +141,28 @@ class _AdminShellState extends ConsumerState<AdminShell> {
             Expanded(
               child: Row(
                 children: [
-                  NavigationRail(
-                    selectedIndex: _index,
-                    labelType: NavigationRailLabelType.all,
-                    onDestinationSelected: (i) => setState(() {
-                      _index = i;
-                      _visited.add(_sections[i]);
-                    }),
-                    destinations: [
-                      for (final s in _sections)
-                        NavigationRailDestination(icon: Icon(s.icon), label: Text(s.label)),
-                    ],
+                  // Con molte sezioni su uno schermo basso il menu scorre (niente trabocco).
+                  LayoutBuilder(
+                    key: const ValueKey('shell-rail'),
+                    builder: (context, constraints) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                        child: IntrinsicHeight(
+                          child: NavigationRail(
+                            selectedIndex: _index,
+                            labelType: NavigationRailLabelType.all,
+                            onDestinationSelected: (i) => setState(() {
+                              _index = i;
+                              _visited.add(_sections[i]);
+                            }),
+                            destinations: [
+                              for (final s in _sections)
+                                NavigationRailDestination(icon: Icon(s.icon), label: Text(s.label)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                   const VerticalDivider(width: 1),
                   Expanded(

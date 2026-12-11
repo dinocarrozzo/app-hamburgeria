@@ -101,6 +101,56 @@ void main() {
     expect(find.text('PAGINA NOVITA'), findsOneWidget);
   });
 
+  testWidgets('staff: vede Rider e Mappa (della sua sede) ma non Promozioni', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpShell(tester, profile: staffProfile, pages: {
+      AdminSection.promotions: (_) => const Text('PAGINA PROMO'),
+      AdminSection.riders: (_) => const Text('PAGINA RIDER'),
+      AdminSection.map: (_) => const Text('PAGINA MAPPA'),
+    });
+    expect(find.text('Promozioni'), findsNothing);
+    expect(find.text('PAGINA PROMO', skipOffstage: false), findsNothing);
+    expect(
+        [for (final d in tester.widget<NavigationRail>(find.byType(NavigationRail)).destinations) (d.label as Text).data],
+        ['Ordini', 'Menu', 'Rider', 'Mappa']);
+    await tester.tap(find.text('Rider'));
+    await tester.pump();
+    expect(find.text('PAGINA RIDER'), findsOneWidget);
+    await tester.tap(find.text('Mappa'));
+    await tester.pump();
+    expect(find.text('PAGINA MAPPA'), findsOneWidget);
+  });
+
+  testWidgets('admin: tutte le sezioni, Promozioni compresa', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpShell(tester, profile: adminProfile, pages: {
+      AdminSection.promotions: (_) => const Text('PAGINA PROMO'),
+    });
+    expect(
+        [for (final d in tester.widget<NavigationRail>(find.byType(NavigationRail)).destinations) (d.label as Text).data],
+        ['Ordini', 'Menu', 'Fedeltà', 'Novità', 'Promozioni', 'Rider', 'Mappa']);
+    await tester.tap(find.text('Promozioni'));
+    await tester.pump();
+    expect(find.text('PAGINA PROMO'), findsOneWidget);
+  });
+
+  testWidgets('schermo basso: il menu laterale scorre invece di traboccare', (tester) async {
+    tester.view.physicalSize = const Size(1000, 420);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpShell(tester, profile: adminProfile);
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(find.text('Mappa'), 50,
+        scrollable: find.descendant(of: find.byKey(const ValueKey('shell-rail')), matching: find.byType(Scrollable)));
+    await tester.tap(find.text('Mappa'));
+    await tester.pump();
+    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 6);
+  });
+
   testWidgets('sezione senza pagina: "In arrivo"', (tester) async {
     await pumpShell(tester);
     expect(find.text('In arrivo'), findsOneWidget);
