@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(376);
+select plan(377);
 
 -- ===========================================================================
 -- Promozioni e avvisi ai clienti (0015): campaigns, consent_log, anteprima, invio con limite
@@ -202,6 +202,8 @@ select is(public.campaign_image_url_ok('https://abc.supabase.co/storage/v1/objec
 reset app.settings.promo_images_base_url;
 select is(public.campaign_image_url_ok('https://abc.supabase.co/storage/v1/object/public/promo-images/a.png'), false, 'immagine: impostazione assente = immagini respinte');
 select is(public.campaign_image_url_ok('https://evil.example/storage/v1/object/public/promo-images/a.png'), false, 'immagine: senza impostazione un host qualunque è respinto');
+set local app.settings.promo_images_base_url = 'http://abc.supabase.co/storage/v1/object/public/promo-images/';
+select is(public.campaign_image_url_ok('http://abc.supabase.co/storage/v1/object/public/promo-images/a.png'), false, 'immagine: base non https = immagini respinte');
 set local app.settings.promo_images_base_url = 'https://abc.supabase.co/storage/v1/object/public/promo-images/';
 select is(public.campaign_image_url_ok(u), e, 'immagine (bucket configurato) ' || coalesce(u, 'NULL') || ' -> ' || e)
   from (values

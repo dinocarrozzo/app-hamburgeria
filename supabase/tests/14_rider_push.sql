@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(143);
+select plan(146);
 
 -- ===========================================================================
 -- Notifiche ai rider e ritocchi della coda (0016): delivery_available quando una consegna diventa
@@ -214,6 +214,11 @@ update public.orders set status = 'in_consegna', rider_id = '00000000-0000-0000-
 update public.orders set status = 'pronto', rider_id = null where id = test_h.oid(1);
 select is(test_h.rcp(1, 'delivery_released'), 'rider:a1,rider:a2,rider:a5', 'correzione da SQL (nessun utente): il rider viene avvisato');
 set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a4';
+select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(1)), 'r4 (senza token rider) prende l''ordine 1');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select lives_ok(format('select public.release_delivery(%L)', test_h.oid(1)), 'lo staff rilascia l''ordine 1 di r4');
+select is(test_h.rcp(1, 'delivery_released'), 'rider:a1,rider:a2,rider:a5', 'r4 senza token rider: nessun delivery_released');
 
 -- turno chiuso: nessun avviso
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a3';
@@ -276,7 +281,7 @@ select is(test_h.rcp(11, 'delivery_cancelled'), 'rider:a1', 'annullo dell''admin
 reset role;
 select is(test_h.nk('delivery_cancelled'), 2::bigint, 'in tutto due delivery_cancelled (ordini 4 e 11)');
 select is((select count(*) from public.notifications_outbox where kind in ('delivery_available', 'delivery_cancelled', 'delivery_released')
-             and (payload::text ~* '(Mario|Rossi|333|Roma|Scala|Suonare|@)' or app <> 'rider')), 0::bigint,
+             and ((payload - 'order_id' - 'location_id')::text ~* '(Mario|Rossi|333|Roma|Scala|Suonare|@)' or app <> 'rider')), 0::bigint,
   'avvisi ai rider: solo app rider, nessun dato personale nei payload');
 -- il cliente continua a ricevere il proprio order_status di annullo
 select is(test_h.rcp(4, 'order_status'), 'customer:c1,customer:c1,customer:c1,customer:c1', 'ordine 4: il cliente ha i suoi order_status (in_preparazione, pronto, in_consegna, annullato)');

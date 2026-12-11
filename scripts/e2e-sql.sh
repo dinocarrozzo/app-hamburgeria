@@ -800,7 +800,7 @@ sq "select public.run_campaign_batches()"; eq_out "(o) prima dell'orario il cron
 sq "update public.campaigns set scheduled_at = now() - interval '1 minute' where id='$INFO2'; select public.run_campaign_batches()"
 eq_last "(o) all'orario il cron accoda 3 righe" 3
 sq "select status || '|' || recipients_count from public.campaigns where id='$INFO2'"; eq_out "(o) campagna programmata inviata" "sent|3"
-sq "select count(*) from public.notifications_outbox where kind like 'campaign_%' and payload::text ~* '(@|333|Anna|Verdi|Lucia|Bianchi|e2e00000)'"
+sq "select count(*) from public.notifications_outbox where kind like 'campaign_%' and (payload - 'campaign_id')::text ~* '(@|333|Anna|Verdi|Lucia|Bianchi|e2e00000)'"
 eq_out "(o) nessun dato personale nei payload delle campagne" 0
 # service_role: solo ciò che serve a send-push
 aq service_role "" "select count(*) > 0 from public.orders where status = 'completato';"; eq_out "(o) service_role legge lo stato degli ordini" t
@@ -830,7 +830,7 @@ aq authenticated "$RIDER1" "select public.claim_delivery('$OO1');"; ok_rc "(o) r
 aq authenticated "$STAFF_LEQ" "select public.set_order_status('$OO1', 'annullato');"; ok_rc "(o) lo staff annulla la consegna in corso"
 sq "select string_agg(user_id::text || ':' || app || ':' || payload::text, ',') from public.notifications_outbox where kind='delivery_cancelled' and payload->>'order_id'='$OO1'"
 eq_out "(o) delivery_cancelled al rider 1 con il solo order_id" "$RIDER1:rider:{\"order_id\": \"$OO1\"}"
-sq "select count(*) from public.notifications_outbox where kind in ('delivery_available','delivery_cancelled') and (app <> 'rider' or payload::text ~* '(@|333|Anna|Verdi|Via |Interno|citofono|resto)')"
+sq "select count(*) from public.notifications_outbox where kind in ('delivery_available','delivery_cancelled','delivery_released') and (app <> 'rider' or (payload - 'order_id' - 'location_id')::text ~* '(@|333|Anna|Verdi|Via |Interno|citofono|resto)')"
 eq_out "(o) avvisi ai rider: solo app rider, nessun dato personale (tutto lo scenario)" 0
 for r in "$RIDER1" "$RIDER2" "$RIDER3"; do aq authenticated "$r" "select public.end_shift();"; ok_rc "(o) il rider chiude il turno"; done
 KO2=e2e00000-0000-4000-8000-000000000c02
