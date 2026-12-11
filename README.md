@@ -108,16 +108,25 @@ Supabase e come impostazioni del database. Nel pannello web va **solo** la chiav
    **I lotti con meno di 4 token tentati non sono protetti dall'interruttore**: lì i token non validi si
    cancellano sempre (si ri-registrano al successivo avvio dell'app). `SENDER_ID_MISMATCH`
    non cancella mai i token.
-4. **Altri tipi (Fase 1b):** `rider_near` («Il rider è vicino», canale `orders`), `delivery_available`
-   e `delivery_cancelled` per l'app dei rider (canale `deliveries`; `delivery_available` si salta se
-   l'ordine non è più `pronto` o se ha più di 10 minuti), `campaign_promotion` e `campaign_info`
-   (canale `promotions`, titolo e testo scritti dall'admin, immagine e collegamento diretto nei dati;
-   le **promozioni vanno solo ai dispositivi con consenso marketing**). Un messaggio che non potrà mai
-   essere consegnato (tipo sconosciuto, app o payload incoerenti) **non** viene segnato come inviato:
-   `send-push` lo chiude subito come fallito con `fail_outbox` e il motivo in `last_error`
+4. **Altri tipi (Fase 1b):** `rider_near` («Il rider è vicino», canale `orders`); per l'app dei rider
+   (canale `deliveries`) `delivery_available` (si salta se l'ordine non è più `pronto` o se ha più di
+   10 minuti), `delivery_cancelled` (consegna annullata) e `delivery_released` («Consegna
+   riassegnata»: lo staff o l'admin ha rilasciato la consegna che il rider stava portando);
+   `campaign_promotion` (canale `promotions`) e `campaign_info` (canale `info`, distinto: chi spegne le
+   promozioni in Android riceve ancora gli avvisi di servizio), con titolo e testo scritti dall'admin e
+   collegamento diretto nei dati. Le **promozioni vanno solo ai dispositivi con consenso marketing**.
+   L'immagine va solo nella notifica e solo se sta sotto il secret `PROMO_IMAGES_BASE_URL` (stessa
+   regola del database; senza il secret le campagne partono senza immagine); se il messaggio
+   supererebbe i 4 KB di FCM parte senza immagine. Un messaggio che non potrà mai essere consegnato
+   (tipo sconosciuto, app o payload incoerenti) **non** viene segnato come inviato: `send-push` lo
+   chiude subito come fallito con `fail_outbox` e il motivo in `last_error`
    (`permanent: unknown kind …`), visibile con
    `select kind, last_error, count(*) from public.notifications_outbox where failed_at is not null group by 1, 2;`.
-   Dopo un aggiornamento di `send-push` queste righe non si rispediscono (sarebbero comunque vecchie).
+   Per questo **`send-push` si aggiorna sempre prima delle migrazioni** (sezione 2). Se è successo il
+   contrario, dopo aver aggiornato la funzione le righe si rimettono in coda dallo SQL editor (ruolo
+   `postgres`), per esempio per quelle dell'ultimo giorno:
+   `update public.notifications_outbox set failed_at = null, attempts = 0, next_attempt_at = now(), locked_until = null, last_error = null where failed_at > now() - interval '1 day' and last_error like 'permanent: unknown kind%';`
+   (le righe di tipo `delivery_available` più vecchie di 10 minuti vengono comunque saltate).
 5. **Autenticazione della funzione:** non usa JWT (`verify_jwt = false` è fissato in
    `supabase/config.toml`, sezione `[functions.send-push]`, perché il database non ha un JWT da
    mandare). Accetta solo `POST` (altrimenti 405) con l'header `x-webhook-secret` uguale al secret
@@ -130,7 +139,8 @@ Supabase e come impostazioni del database. Nel pannello web va **solo** la chiav
 
 # Guida alla pubblicazione (deploy)
 
-Tempo indicativo: mezza giornata. Ordine consigliato: 1 → 11. Tutto ciò che segue è **da provare prima
+Tempo indicativo: mezza giornata. Ordine consigliato: 1, 3, 4, 2, 5 → 11 (**prima la funzione
+`send-push`, poi le migrazioni**: vedi sezione 2). Tutto ciò che segue è **da provare prima
 su un progetto di staging** (creane uno separato, uguale al definitivo) e solo dopo la checklist
 (sezione 11) sul progetto vero.
 
@@ -147,6 +157,12 @@ Strumenti sul proprio computer: Node, `npm i -g supabase@2` (la 3.x scrive `conf
 `config.toml`), `supabase login`.
 
 ## 2. Estensioni, migrazioni e seed
+
+**Ordine di rilascio: prima `supabase functions deploy send-push` (sezioni 3 e 4), poi
+`supabase db push`**, alla prima installazione e a ogni aggiornamento. La `send-push` nuova funziona
+anche con lo schema vecchio; una `send-push` vecchia con le migrazioni nuove chiuderebbe come
+*inviate*, senza spedirle, le righe dei tipi nuovi (perdita silenziosa). Se si sbaglia l'ordine vedi
+la query di recupero in «Notifiche push», punto 4.
 
 **Prima** di caricare le migrazioni, dalla Dashboard → *Database → Extensions* attiva **`pg_cron`** e
 **`pg_net`**. La migrazione `0007_push.sql` pianifica i job solo se `pg_cron` è già disponibile in quel
@@ -174,6 +190,7 @@ Prezzi e prodotti sono segnaposto: si cambiano dal pannello (admin → Menu).
 ```
 supabase secrets set FIREBASE_SERVICE_ACCOUNT="$(cat service-account.json)"   # JSON del punto 6
 supabase secrets set WEBHOOK_SECRET="<stringa-casuale-lunga>"                  # es. `openssl rand -hex 32`
+supabase secrets set PROMO_IMAGES_BASE_URL="https://<ref>.supabase.co/storage/v1/object/public/promo-images"  # uguale a app.settings.promo_images_base_url
 ```
 
 `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sono già forniti da Supabase alle Edge Function. Tieni
@@ -197,8 +214,8 @@ Il database legge l'URL delle funzioni e il segreto da impostazioni (`app.settin
 alter database postgres set "app.settings.functions_url" = 'https://<ref>.supabase.co/functions/v1';
 alter database postgres set "app.settings.webhook_secret" = '<stesso valore di WEBHOOK_SECRET>';
 alter database postgres set "app.settings.unseen_reminder_minutes" = '5';   -- facoltativa: 1..1440, predefinita 5
-alter database postgres set "app.settings.promo_images_base_url" = 'https://<ref>.supabase.co/storage/v1/object/public/promo-images'; -- facoltativa
-alter database postgres set "app.settings.marketing_policy_version" = 'informativa-2026-12'; -- facoltativa: versione dell'informativa in vigore
+alter database postgres set "app.settings.promo_images_base_url" = 'https://<ref>.supabase.co/storage/v1/object/public/promo-images'; -- obbligatoria per le immagini delle campagne
+alter database postgres set "app.settings.marketing_policy_version" = 'informativa-2026-12'; -- da impostare prima di attivare l'app clienti
 select public.schedule_push_jobs();
 select public.schedule_rider_location_jobs();
 select public.schedule_campaign_jobs();
@@ -216,9 +233,11 @@ select public.schedule_campaign_jobs();
   avvia le campagne programmate e accoda i lotti oltre i primi 500 destinatari) e restituisce
   `job pianificati: 1`. **Senza questo job le campagne programmate non partono e quelle con più di 500
   destinatari restano `sending` dopo il primo lotto.**
-- `promo_images_base_url`: se impostata, le campagne accettano solo immagini sotto quel prefisso;
-  altrimenti solo URL `https://<host>/storage/v1/object/public/promo-images/<file>`.
-  `marketing_policy_version` viene copiata in `consent_log` a ogni concessione/ritiro del consenso.
+- `promo_images_base_url` (**obbligatoria per le immagini**, `https`): le campagne accettano solo
+  immagini sotto quel prefisso; **senza, nessuna immagine è accettata** (le campagne senza immagine
+  funzionano). Lo stesso valore va nel secret `PROMO_IMAGES_BASE_URL` di `send-push` (sezione 3).
+  `marketing_policy_version` viene copiata in `consent_log` a ogni concessione/ritiro del consenso:
+  impostala **prima di attivare l'app clienti**, altrimenti il registro ha la versione vuota.
 - Senza `functions_url` o `webhook_secret` non succede nulla e non c'è alcun errore: le notifiche
   restano in coda finché non li imposti.
 - **Se `alter database` non è consentito** (progetti recenti: *permission denied to set parameter*)
@@ -483,7 +502,9 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] RLS con **JWT veri** (accedi come utenti reali nella web app o via REST): lo staff di Lequile non vede gli ordini di Lecce; un cliente vede solo i propri; un cliente che chiama `accept_order`, `save_product` o `set_orders_enabled` riceve `forbidden`; `anon` non legge ordini né profili.
 - [ ] Grant di `service_role` (ridotti al minimo in 0016): con la service role key `claim_outbox_batch`, `finish_outbox`, `fail_outbox`, `enqueue_unseen_order_reminders`, `select token … from push_tokens` (anche con il filtro `marketing_consent`) e `select status from orders` funzionano; `select phone from orders` e `select * from profiles` danno *permission denied*. Nessun altro strumento usa la service role key (Dashboard e SQL editor usano `postgres`).
 - [ ] Bucket `promo-images`: esiste, è pubblico (l'URL pubblico di un'immagine si apre senza accesso), l'admin carica dal pannello, uno staff o un cliente riceve un errore di permesso; dimensione massima 2 MB, solo jpeg/png/webp.
-- [ ] Promozioni: anteprima e invio di una promozione di prova a due dispositivi (uno con consenso e uno senza: arriva solo al primo), seconda promozione nello stesso giorno → avviso «già raggiunti» e «Invia comunque»; un avviso informativo arriva a entrambi; una campagna programmata parte all'orario (job `campaign-batches`).
+- [ ] Promozioni: anteprima e invio di una promozione di prova a due dispositivi (uno con consenso e uno senza: arriva solo al primo), seconda promozione nello stesso giorno → avviso «già raggiunti» e «Invia comunque»; un avviso informativo arriva a entrambi (canale `info`); una campagna programmata parte all'orario (job `campaign-batches`); una promozione con immagine la mostra (secret `PROMO_IMAGES_BASE_URL` e `app.settings.promo_images_base_url` uguali).
+- [ ] Privilegi di default: `select defaclrole::regrole, defaclobjtype, defaclacl from pg_default_acl where defaclnamespace = 'public'::regnamespace;` non mostra `service_role` (se compare per `supabase_admin` il ruolo delle migrazioni non ha potuto toglierlo: le migrazioni future revocano a mano, vedi 0016).
+- [ ] Rilascio forzato: lo staff rilascia una consegna presa da un rider → il rider riceve «Consegna riassegnata»; il rilascio fatto dal rider stesso non manda nulla.
 - [ ] `supabase db push` applica **ogni file in una transazione propria**: `0009_rider_role.sql` aggiunge il valore `rider` all'enum e `0010` lo usa (in un'unica transazione fallirebbe con `unsafe use of new value`).
 - [ ] `handle_new_user`: un utente creato dalla Dashboard (*Add user*) ottiene il profilo `customer` con email e nome.
 - [ ] Due sessioni che riscattano **lo stesso premio** nello stesso istante (due client con lo stesso utente e punti per uno solo): una sola riesce, l'altra riceve `insufficient_points`.
@@ -508,7 +529,7 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 ## 12. Limiti noti e passi successivi
 
 - **Nessuna schermata per le impostazioni di sede** (orari, consegna, preavviso, `orders_supported`): si usa SQL (sezione 10).
-- **Nessuna app per clienti né per rider**: Fase 2 e 3. Le notifiche ai clienti (`order_accepted`, `order_time_changed`, `order_status`, `rider_near`, campagne) e ai rider (`delivery_available`, `delivery_cancelled`) sono già accodate e hanno i testi, ma nessuna app le riceve ancora (canali Android `orders`, `promotions`, `deliveries` da creare nelle app). Le pagine Promozioni del pannello sono del Blocco D.
+- **Nessuna app per clienti né per rider**: Fase 2 e 3. Le notifiche ai clienti (`order_accepted`, `order_time_changed`, `order_status`, `rider_near`, campagne) e ai rider (`delivery_available`, `delivery_cancelled`, `delivery_released`) sono già accodate e hanno i testi, ma nessuna app le riceve ancora. **Promemoria Fase 2 (app clienti):** creare i canali Android `orders`, `promotions` e `info` con gli stessi id di `push_templates.ts` (finché mancano Android usa il canale di riserva di FCM); per iOS aggiungere in `send-push` la configurazione APNs (`apns-expiration` per la scadenza, oggi `android.ttl` vale solo su Android; `mutable-content` ed estensione Notification Service per l'immagine); la versione dell'informativa mostrata dovrà arrivare dall'app. **Promemoria Fase 3 (app rider):** canale `deliveries`. Le pagine Promozioni del pannello sono del Blocco D: dovranno mostrare `skipped_recent` nello storico, avvertire che gli **avvisi informativi sono solo comunicazioni di servizio** (orari, chiusure: niente offerte, che vanno come promozioni con consenso e limite) e segnalare le campagne ferme in `sending`/`scheduled` da troppo tempo.
 - **App Android per i tablet:** le APK (debug e release) si compilano in questo ambiente, ma **nulla è stato provato su un dispositivo** (consegna reale delle push, suono del canale, tocco ad app chiusa, permesso di Android 13, firma con la chiave definitiva): vedi la checklist della sezione 9b. Un tocco su una notifica arrivato a pannello chiuso o prima dell'accesso apre l'ordine al **prossimo accesso di qualunque utente staff/admin entro 2 minuti** (l'avviso è del tablet, non della persona); se l'ordine è di un'altra sede il pannello mostra «Ordine non trovato». Registrazione del token: dopo 5 tentativi falliti (circa 23 minuti) l'app non ritenta più in background; riprova solo quando torna in primo piano, a un nuovo accesso o al riavvio dell'app. Il canale `new_orders` non si può modificare dopo la prima installazione: per cambiare suono serve un nuovo id di canale (app e `push_templates.ts`). L'app usa ancora il token di registrazione FCM (`getToken`, deprecato in `firebase_messaging` 17 a favore degli «installation ID»): `send-push` invia a quel token; il passaggio al nuovo modello richiederà di cambiare insieme app e funzione.
 - **Cancellazione dell'account:** deve anonimizzare gli ordini (Fase 2); oggi cancellare un utente in `auth.users` lascia gli ordini con `user_id` nullo ma **cancella a cascata il suo storico punti** (`loyalty_ledger` e `push_tokens`).
 - **Elementi della specifica non modellati:** rettifica manuale dei punti, sovrapprezzo delle opzioni per sede, indirizzi salvati.
@@ -519,10 +540,10 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - **Interruttore dei token push:** vedi la sezione sulle notifiche; i token cancellati per errore si ri-registrano al primo avvio dell'app (decisions §13).
 - **Token push:** il token è del dispositivo e passa a chi lo registra per ultimo; chi conosce il token del tablet di un collega può spostarlo a sé (rischio accettato, decisions §9.1). Se l'uscita dall'app avviene con la sessione già scaduta, il token resta legato all'ultimo utente finché qualcuno non accede sul dispositivo.
 - **Posizione dei rider (0013):** si salva solo per una consegna `in_consegna` del rider assegnato, con il turno aperto, al massimo ogni 3 secondi (gli invii più rapidi sono ignorati senza errore); la riga sparisce a consegna conclusa, annullata o rilasciata. L'avviso «il rider è vicino» (`rider_near`, sotto 300 m) parte una sola volta per presa in carico e solo se l'ordine ha le coordinate di destinazione; dopo un rilascio e una nuova presa può ripartire. Le coordinate (0,0) (GPS che fallisce) sono ignorate senza errore; l'avviso non parte se l'accuratezza dichiarata supera 150 m. Nessuna app la invia ancora (Fase 3).
-- **Rilascio insieme:** le migrazioni 0013–0016 e la nuova versione di `send-push` vanno in produzione **insieme** (una `send-push` vecchia chiuderebbe come inviate, senza spedirle, le righe `rider_near`, delivery e campagne).
-- **Promozioni (0015):** solo l'admin crea, modifica (solo le bozze), invia e annulla. Limite morbido: una promozione al giorno per cliente (finestra di 24 ore, conta l'accodamento): se qualche destinatario l'ha già ricevuta `send_campaign` risponde `frequency_limit_exceeded` con i conteggi e si procede solo con «Invia comunque» (`p_force`), registrato in `limit_overridden`; gli avvisi informativi non hanno limite. Una campagna **programmata** non forzata, all'orario d'invio, **salta** i clienti già raggiunti nelle 24 ore precedenti (conteggio in `skipped_recent`); forzata li include. Il consenso è per dispositivo: una promozione va a chi ha almeno un dispositivo con consenso e solo a quei dispositivi. Segmento con sede = clienti che hanno ordinato in quella sede. I lotti avanzano per id utente: un cliente registrato durante un invio in corso può restarne fuori. Annullare una campagna in corso ferma i lotti successivi, non quelli già accodati.
-- **Registro dei consensi (`consent_log`):** registra ogni concessione/ritiro del consenso marketing su un dispositivo dell'app clienti (anche con `register_push_token`), con la versione dell'informativa da `app.settings.marketing_policy_version`; non registra il passaggio del dispositivo a un altro utente né la cancellazione del token (logout), che non sono ritiri; con l'account cancellato si cancella anche il registro.
-- **Avvisi ai rider (0016):** `delivery_available` va ai rider con turno aperto nella sede dell'ordine e un token dell'app rider, una sola volta per rider e ordine (dopo un rilascio lo riceve solo chi entra in turno dopo); i rider già avvisati vedono la consegna di nuovo libera solo nell'elenco dell'app. `delivery_cancelled` avvisa il rider quando lo staff annulla la consegna che sta portando. Il rilascio forzato dello staff (`release_delivery`) **non** avvisa il rider.
+- **Rilascio insieme, prima la funzione:** le migrazioni 0013–0016 e la nuova versione di `send-push` vanno in produzione insieme, **`send-push` per prima** (`supabase functions deploy send-push`, poi `supabase db push`): una `send-push` vecchia chiuderebbe come inviate, senza spedirle, le righe `rider_near`, delivery e campagne. Query di recupero per le righe chiuse come `unknown kind`: «Notifiche push», punto 4.
+- **Promozioni (0015):** solo l'admin crea, modifica (solo le bozze), invia e annulla. Limite morbido: una promozione al giorno per cliente (finestra di 24 ore, conta l'accodamento): se qualche destinatario l'ha già ricevuta `send_campaign` risponde `frequency_limit_exceeded` con i conteggi e si procede solo con «Invia comunque» (`p_force`), registrato in `limit_overridden`; gli avvisi informativi non hanno limite. Una campagna **programmata** non forzata, all'orario d'invio, **salta** i clienti già raggiunti nelle 24 ore precedenti (conteggio in `skipped_recent`); forzata li include. Il consenso è per dispositivo: una promozione va a chi ha almeno un dispositivo con consenso e solo a quei dispositivi. Segmento con sede = clienti che hanno ordinato in quella sede. Il pannello deve mostrare `skipped_recent` (la conferma del committente su questo comportamento è ancora in sospeso). Il conteggio delle 24 ore è sull'accodamento, non sulla consegna (una riga ritentata o non consegnata conta lo stesso). Due invii contemporanei di promozioni diverse (anche con il job) sono serializzati da un lock consultivo, quindi il secondo vede i già raggiunti del primo. I lotti avanzano per id utente: un cliente registrato o che dà il consenso durante un invio in corso può restarne fuori (miglioria futura: fotografare i destinatari al primo lotto). Annullare una campagna in corso ferma i lotti successivi, non quelli già accodati. Un errore su una campagna nel job non blocca le altre (WARNING nel log, si ritenta al giro dopo); una programmata la cui immagine non è più valida all'orario viene annullata. Titolo ≤ 80 caratteri, testo ≤ 500, URL dell'immagine ≤ 2048.
+- **Registro dei consensi (`consent_log`):** registra ogni concessione/ritiro del consenso marketing su un dispositivo dell'app clienti (anche con `register_push_token`), con la versione dell'informativa da `app.settings.marketing_policy_version`; non registra il passaggio del dispositivo a un altro utente né la cancellazione del token (logout), che non sono ritiri; con l'account cancellato si cancella anche il registro. Per un audit lo **stato attuale** del consenso si legge da `push_tokens.marketing_consent`, non dall'ultima riga del registro (dopo logout e nuovo accesso senza consenso il registro resta a «concesso» ma il nuovo token non ha consenso).
+- **Avvisi ai rider (0016):** `delivery_available` va ai rider con turno aperto nella sede dell'ordine e un token dell'app rider, una sola volta per rider e ordine (dopo un rilascio lo riceve solo chi entra in turno dopo); i rider già avvisati vedono la consegna di nuovo libera solo nell'elenco dell'app. `delivery_cancelled` avvisa il rider quando lo staff annulla la consegna che sta portando; `delivery_released` lo avvisa quando lo staff o l'admin gliela rilascia (il rilascio fatto dal rider stesso non manda nulla). Un avviso `delivery_available` già mostrato resta sul telefono anche se nel frattempo un altro rider ha preso l'ordine, e un rider che apre il turno dopo il passaggio a `pronto` non viene avvisato: l'elenco dell'app è la fonte di verità (Fase 3; rimedio possibile: una notifica con lo stesso tag che sostituisce la precedente).
 - **Consegne simultanee (giri):** non sono limitate, per scelta. Rischio residuo: se l'app del rider inviasse la posizione per tutte le consegne in corso, il cliente A vedrebbe il rider mentre consegna a B. Mitigazione prevista: in Fase 3 l'app rider invia la posizione solo per la consegna corrente (la prossima in navigazione); in Fase 2 l'app clienti mostra la mappa solo quando il rider è in consegna per quell'ordine.
 - **Report di turno (0014):** le consegne annullate sono elencate ma escluse dai totali; quelle completate dallo staff dal pannello finiscono in «non indicato»; una consegna rilasciata non compare nel turno di chi l'aveva presa. Il rider legge l'elenco (nomi e indirizzi) solo fino a 12 ore dalla fine del turno e, riga per riga, solo le consegne in corso o prese da meno di 12 ore (come la RLS di `orders`), i totali sempre. Una consegna completata o annullata dallo staff dopo la cancellazione del rider resta nel turno.
 - **Altro:** nessuna integrazione iPratico; i rinvii non sono raggruppati; il test di concorrenza sul riscatto dello stesso premio è solo manuale (checklist).
