@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { buildMessage, rejectReason } from './push_templates.ts';
+import { buildMessage, FCM_MAX_BYTES, fcmPayloadBytes, imageAllowed, rejectReason } from './push_templates.ts';
 
 const OID = '11111111-2222-3333-4444-555555555555';
 const clock = (iso: string) => () => new Date(iso);
@@ -197,31 +197,76 @@ Deno.test('delivery_available: rider, canale deliveries, alta priorità, 10 minu
     android: { priority: 'HIGH', ttl: '600s', collapse_key: `order_${OID}`, notification: { channel_id: 'deliveries', tag: `order_${OID}` } },
   });
 });
+Deno.test('delivery_released: rider, canale deliveries, testo della riassegnazione', () => {
+  const m = buildMessage({ kind: 'delivery_released', app: 'rider', payload: { order_id: OID } }, 'TOK', NOW)!;
+  assertEquals(m, {
+    token: 'TOK',
+    notification: { title: 'Consegna riassegnata', body: "La consegna è stata riassegnata: non portarla, controlla l'app" },
+    data: { kind: 'delivery_released', order_id: OID },
+    android: { priority: 'HIGH', ttl: '3600s', collapse_key: `order_${OID}`, notification: { channel_id: 'deliveries', tag: `order_${OID}` } },
+  });
+});
 Deno.test('delivery_cancelled: rider, canale deliveries', () => {
   const m = buildMessage({ kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID } }, 'TOK', NOW)!;
   assertEquals(m.notification, { title: 'Consegna annullata', body: "Un ordine che stai consegnando è stato annullato: controlla l'app" });
   assertEquals(m.data, { kind: 'delivery_cancelled', order_id: OID });
   assertEquals(m.android, { priority: 'HIGH', ttl: '3600s', collapse_key: `order_${OID}`, notification: { channel_id: 'deliveries', tag: `order_${OID}` } });
 });
-for (const kind of ['campaign_promotion', 'campaign_info']) {
-  Deno.test(`${kind}: titolo e testo dalla campagna, immagine e collegamento, canale promotions`, () => {
-    const m = buildMessage(camp(kind), 'TOK', NOW)!;
+const BASE = 'https://abc.supabase.co/storage/v1/object/public/promo-images';
+const CFG = { promoImagesBase: BASE };
+const IMG = `${BASE}/doppio.jpg`;
+for (const [kind, channel] of [['campaign_promotion', 'promotions'], ['campaign_info', 'info']]) {
+  Deno.test(`${kind}: titolo e testo dalla campagna, immagine (solo in notification) e collegamento, canale ${channel}`, () => {
+    const m = buildMessage(camp(kind), 'TOK', NOW, CFG)!;
     assertEquals(m, {
       token: 'TOK',
-      notification: { title: 'Doppio burger', body: 'A 9 euro fino a domenica', image: 'https://abc.supabase.co/storage/v1/object/public/promo-images/doppio.jpg' },
-      data: {
-        kind, campaign_id: CID, deep_link: `hamburgeria://product/${OID}`,
-        image_url: 'https://abc.supabase.co/storage/v1/object/public/promo-images/doppio.jpg',
-      },
-      android: { priority: 'NORMAL', ttl: '86400s', collapse_key: `campaign_${CID}`, notification: { channel_id: 'promotions', tag: `campaign_${CID}` } },
+      notification: { title: 'Doppio burger', body: 'A 9 euro fino a domenica', image: IMG },
+      data: { kind, campaign_id: CID, deep_link: `hamburgeria://product/${OID}` },
+      android: { priority: 'NORMAL', ttl: '86400s', collapse_key: `campaign_${CID}`, notification: { channel_id: channel, tag: `campaign_${CID}` } },
     });
   });
   Deno.test(`${kind}: senza immagine né collegamento`, () => {
-    const m = buildMessage(camp(kind, { image_url: null, deep_link: null }), 'TOK', NOW)!;
+    const m = buildMessage(camp(kind, { image_url: null, deep_link: null }), 'TOK', NOW, CFG)!;
     assertEquals(m.notification, { title: 'Doppio burger', body: 'A 9 euro fino a domenica' });
     assertEquals(m.data, { kind, campaign_id: CID });
   });
+  Deno.test(`${kind}: senza PROMO_IMAGES_BASE_URL l'immagine è ignorata (il messaggio parte)`, () => {
+    for (const cfg of [undefined, {}, { promoImagesBase: '' }, { promoImagesBase: '  ' }]) {
+      const m = buildMessage(camp(kind), 'TOK', NOW, cfg)!;
+      assertEquals(m.notification, { title: 'Doppio burger', body: 'A 9 euro fino a domenica' }, JSON.stringify(cfg));
+    }
+  });
+  Deno.test(`${kind}: immagine fuori dalla regola del database -> ignorata`, () => {
+    for (const url of ['http://abc.supabase.co/storage/v1/object/public/promo-images/a.png', 'https://evil.example/storage/v1/object/public/promo-images/a.png',
+      `${BASE}/../x.png`, `${BASE}//a.png`, `${BASE}/a//b.png`, `${BASE}/a.png?x=1`, `${BASE}/`, `${BASE}X/a.png`, `${BASE}/${'a'.repeat(2048)}.png`]) {
+      const m = buildMessage(camp(kind, { image_url: url }), 'TOK', NOW, CFG)!;
+      assertEquals(m.notification.image, undefined, url);
+      assertEquals(rejectReason(camp(kind, { image_url: url })), null, url);
+    }
+  });
 }
+Deno.test('imageAllowed: stessa regola di campaign_image_url_ok (base obbligatoria, barra finale tollerata)', () => {
+  assertEquals(imageAllowed(`${BASE}/2026/12/burger_1.jpg`, BASE), true);
+  assertEquals(imageAllowed(`${BASE}/a.png`, ` ${BASE}/ `), true);
+  assertEquals(imageAllowed(`${BASE}/a.png`, undefined), false);
+  assertEquals(imageAllowed(`${BASE}/a.png`, 'http://abc.supabase.co/storage/v1/object/public/promo-images'), false);
+  assertEquals(imageAllowed(`${BASE}/.a.png`, BASE), false);
+  assertEquals(imageAllowed(`${BASE}/a b.png`, BASE), false);
+});
+Deno.test('campagna più grande ammessa (titolo 80, testo 500, immagine 2048): sotto i 4 KB di FCM con l\'immagine', () => {
+  const img = `${BASE}/${'a'.repeat(2048 - BASE.length - 1)}`;
+  assertEquals(img.length, 2048);
+  const m = buildMessage(camp('campaign_promotion', { title: 't'.repeat(80), body: 'b'.repeat(500), image_url: img, deep_link: `hamburgeria://menu?location=${OID}` }), 'TOK', NOW, CFG)!;
+  assertEquals(m.notification.image, img);
+  assert(fcmPayloadBytes(m) < FCM_MAX_BYTES, `${fcmPayloadBytes(m)} byte`);
+});
+Deno.test('campagna oltre i 4 KB (testo con caratteri di 4 byte): si toglie l\'immagine e il messaggio sta nel limite', () => {
+  const img = `${BASE}/${'a'.repeat(2048 - BASE.length - 1)}`;
+  const m = buildMessage(camp('campaign_promotion', { title: '🍔'.repeat(80), body: '🍔'.repeat(500), image_url: img }), 'TOK', NOW, CFG)!;
+  assertEquals(m.notification.image, undefined);
+  assertEquals(m.notification.body, '🍔'.repeat(500));
+  assert(fcmPayloadBytes(m) < FCM_MAX_BYTES, `${fcmPayloadBytes(m)} byte`);
+});
 
 Deno.test('rejectReason: tipi noti con app e payload giusti -> null', () => {
   const ok = [
@@ -230,6 +275,7 @@ Deno.test('rejectReason: tipi noti con app e payload giusti -> null', () => {
     ...['order_accepted', 'order_time_changed', 'order_status', 'rider_near'].map((kind) => ({ kind, app: 'customer', payload: { order_id: OID } })),
     { kind: 'delivery_available', app: 'rider', payload: { order_id: OID } },
     { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID } },
+    { kind: 'delivery_released', app: 'rider', payload: { order_id: OID } },
     camp('campaign_promotion'), camp('campaign_info'), camp('campaign_info', { image_url: null, deep_link: null }),
     camp('campaign_info', { deep_link: 'hamburgeria://menu' }), camp('campaign_info', { deep_link: `hamburgeria://menu?location=${OID}` }),
   ];
@@ -243,6 +289,7 @@ Deno.test('rejectReason: app sbagliata per il tipo', () => {
   assertEquals(rejectReason({ kind: 'new_order', app: 'customer', payload: { order_id: OID } }), 'app customer not allowed for new_order');
   assertEquals(rejectReason({ kind: 'rider_near', app: 'rider', payload: { order_id: OID } }), 'app rider not allowed for rider_near');
   assertEquals(rejectReason({ kind: 'delivery_available', app: 'staff', payload: { order_id: OID } }), 'app staff not allowed for delivery_available');
+  assertEquals(rejectReason({ kind: 'delivery_released', app: 'customer', payload: { order_id: OID } }), 'app customer not allowed for delivery_released');
   assertEquals(rejectReason({ ...camp('campaign_promotion'), app: 'staff' }), 'app staff not allowed for campaign_promotion');
 });
 Deno.test('rejectReason: payload non valido', () => {
@@ -253,7 +300,6 @@ Deno.test('rejectReason: payload non valido', () => {
     camp('campaign_info', { campaign_id: undefined }),
     camp('campaign_info', { title: '' }),
     camp('campaign_info', { body: 3 }),
-    camp('campaign_info', { image_url: 'http://abc/x.png' }),
     camp('campaign_info', { image_url: 5 }),
     camp('campaign_info', { deep_link: 'https://evil.example' }),
     camp('campaign_info', { deep_link: 'hamburgeria://admin' }),
@@ -264,6 +310,7 @@ Deno.test('kind × app (Blocco C): rider_near solo clienti, consegne solo rider,
   for (const app of ['staff', 'customer']) {
     assertEquals(buildMessage({ kind: 'delivery_available', app, payload: { order_id: OID } }, 'T', NOW), null);
     assertEquals(buildMessage({ kind: 'delivery_cancelled', app, payload: { order_id: OID } }, 'T', NOW), null);
+    assertEquals(buildMessage({ kind: 'delivery_released', app, payload: { order_id: OID } }, 'T', NOW), null);
   }
   for (const app of ['staff', 'rider']) assertEquals(buildMessage({ ...camp('campaign_info'), app }, 'T', NOW), null);
 });
@@ -273,6 +320,7 @@ Deno.test('Blocco C: dati solo stringhe, nessun dato personale nei messaggi', ()
     { kind: 'rider_near', app: 'customer', payload: { order_id: OID, ...pii } },
     { kind: 'delivery_available', app: 'rider', payload: { order_id: OID, location_id: 'l', ...pii } },
     { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID, ...pii } },
+    { kind: 'delivery_released', app: 'rider', payload: { order_id: OID, ...pii } },
     camp('campaign_promotion', pii), camp('campaign_info', pii),
   ];
   for (const r of rows) {

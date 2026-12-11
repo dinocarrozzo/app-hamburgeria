@@ -202,6 +202,29 @@ Deno.test('campaign_promotion: solo i token con consenso marketing', async () =>
   assertEquals(s.log.tokensFor, [['u-1', 'customer', true]]);
   assertEquals(s.log.sent.map((m) => m.android.notification.channel_id), ['promotions']);
 });
+Deno.test('campagne: l\'immagine passa solo con PROMO_IMAGES_BASE_URL configurata e coerente', async () => {
+  const BASE = 'https://abc.supabase.co/storage/v1/object/public/promo-images';
+  const img = `${BASE}/a.png`;
+  const campRow = (id: string) => row(id, { kind: 'campaign_info', app: 'customer', payload: { campaign_id: 'c1', title: 'T', body: 'B', image_url: img, deep_link: null } });
+  const envWith = (base?: string) => (k: string) => ({ WEBHOOK_SECRET: SECRET, FIREBASE_SERVICE_ACCOUNT: SA, ...(base === undefined ? {} : { PROMO_IMAGES_BASE_URL: base }) } as Record<string, string>)[k];
+  const a = setup({ batches: [[campRow('1')]] }, { env: envWith(BASE) });
+  await (await call(a.handler)).body?.cancel();
+  assertEquals(a.log.sent.map((m) => m.notification.image), [img]);
+  assertEquals(a.log.sent.map((m) => m.android.notification.channel_id), ['info']);
+  const b = setup({ batches: [[campRow('1')]] }, { env: envWith(undefined) });
+  await (await call(b.handler)).body?.cancel();
+  assertEquals(b.log.sent.map((m) => m.notification.image), [undefined]);
+  const c = setup({ batches: [[campRow('1')]] }, { env: envWith('https://altro.supabase.co/storage/v1/object/public/promo-images') });
+  await (await call(c.handler)).body?.cancel();
+  assertEquals(c.log.sent.map((m) => m.notification.image), [undefined]);
+});
+Deno.test('delivery_released: rider, nessun controllo di stato (avviso del rilascio)', async () => {
+  const s = setup({ batches: [[row('1', { kind: 'delivery_released', app: 'rider', payload: { order_id: OID } })]] });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.tokensFor, [['u-1', 'rider', false]]);
+  assertEquals(s.log.statusReads, []);
+  assertEquals(s.log.sent.map((m) => m.notification.title), ['Consegna riassegnata']);
+});
 Deno.test('campaign_info e altri tipi: tutti i token dell\'app', async () => {
   const s = setup({ batches: [[
     row('1', { kind: 'campaign_info', app: 'customer', payload: { campaign_id: 'c1', title: 'T', body: 'B', image_url: null, deep_link: null } }),

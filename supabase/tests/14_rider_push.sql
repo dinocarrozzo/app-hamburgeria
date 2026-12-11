@@ -90,19 +90,21 @@ grant execute on all functions in schema test_h to authenticated, anon, service_
 -- Catalogo
 -- ===========================================================================
 select ok((select prosecdef and 'search_path=""' = any(proconfig) from pg_proc where oid = f::regprocedure), f || ': security definer e search_path vuoto')
-  from unnest(array['public.enqueue_delivery_available_push()', 'public.enqueue_delivery_cancelled_push()', 'public.fail_outbox(uuid,integer,text)',
-                    'public.schedule_campaign_jobs()', 'public.schedule_campaign_jobs_cron()']) f;
+  from unnest(array['public.enqueue_delivery_available_push()', 'public.enqueue_delivery_cancelled_push()', 'public.enqueue_delivery_released_push()',
+                    'public.fail_outbox(uuid,integer,text)', 'public.schedule_campaign_jobs()', 'public.schedule_campaign_jobs_cron()']) f;
 select is((select proacl::text from pg_proc where oid = f::regprocedure), '{postgres=X/postgres}', f || ': interna, nessun client la esegue')
-  from unnest(array['public.enqueue_delivery_available_push()', 'public.enqueue_delivery_cancelled_push()',
+  from unnest(array['public.enqueue_delivery_available_push()', 'public.enqueue_delivery_cancelled_push()', 'public.enqueue_delivery_released_push()',
                     'public.schedule_campaign_jobs()', 'public.schedule_campaign_jobs_cron()']) f;
 select is((select proacl::text from pg_proc where oid = 'public.fail_outbox(uuid,integer,text)'::regprocedure), '{postgres=X/postgres,service_role=X/postgres}',
   'fail_outbox: EXECUTE solo a service_role');
 select is((select prorettype::regtype::text from pg_proc where oid = 'public.fail_outbox(uuid,integer,text)'::regprocedure), 'boolean', 'fail_outbox restituisce boolean');
 select is((select string_agg(tgname || ':' || (pg_get_triggerdef(t.oid) ~ v.e and t.tgfoid = v.f::regprocedure and t.tgenabled = 'O')::text, ',' order by tgname) from pg_trigger t
             join (values ('orders_delivery_available_push', 'AFTER UPDATE OF status ON public.orders FOR EACH ROW WHEN \(\(\(new.status = ''pronto''::order_status\) AND \(old.status <> ''pronto''::order_status\) AND \(new.type = ''delivery''::order_type\)\)\) EXECUTE', 'public.enqueue_delivery_available_push()'),
-                         ('orders_delivery_cancelled_push', 'AFTER UPDATE OF status ON public.orders FOR EACH ROW WHEN \(\(\(new.status = ''annullato''::order_status\) AND \(old.status = ''in_consegna''::order_status\)\)\) EXECUTE', 'public.enqueue_delivery_cancelled_push()')) v(n, e, f)
-              on v.n = t.tgname where tgrelid = 'public.orders'::regclass),
-  'orders_delivery_available_push:true,orders_delivery_cancelled_push:true', 'trigger delivery_available (pronto, consegna) e delivery_cancelled (in_consegna -> annullato), per riga');
+                         ('orders_delivery_cancelled_push', 'AFTER UPDATE OF status ON public.orders FOR EACH ROW WHEN \(\(\(new.status = ''annullato''::order_status\) AND \(old.status = ''in_consegna''::order_status\)\)\) EXECUTE', 'public.enqueue_delivery_cancelled_push()'),
+                         ('orders_delivery_released_push', 'AFTER UPDATE OF rider_id ON public.orders FOR EACH ROW WHEN \(\(\(old.rider_id IS NOT NULL\) AND \(new.rider_id IS NULL\) AND \(old.status = ''in_consegna''::order_status\) AND \(new.status = ''pronto''::order_status\)\)\) EXECUTE', 'public.enqueue_delivery_released_push()')) v(n, e, f)
+              on v.n = t.tgname where tgrelid = 'public.orders'::regclass and t.tgname like 'orders_delivery_%'),
+  'orders_delivery_available_push:true,orders_delivery_cancelled_push:true,orders_delivery_released_push:true',
+  'trigger delivery_available (pronto, consegna), delivery_cancelled (in_consegna -> annullato), delivery_released (rilascio), per riga');
 select has_index('public', 'notifications_outbox', i, 'indice ' || i)
   from unnest(array['notifications_outbox_campaign_promo_idx', 'notifications_outbox_delivery_available_idx']) i;
 select is((select pg_get_indexdef(i::regclass) ~ e from (values
@@ -120,6 +122,20 @@ select is((select coalesce(array_agg(distinct p.privilege_type::text order by p.
           'service_role su ' || t.tablename || ': solo i privilegi di send-push')
   from pg_tables t where t.schemaname = 'public';
 select is((select count(*) from pg_tables where schemaname = 'public'), 21::bigint, 'tabelle di public controllate: 21');
+-- M12: privilegi di default dello schema public (ruolo delle migrazioni) senza service_role
+select is((select count(*) from pg_default_acl d join pg_namespace n on n.oid = d.defaclnamespace, aclexplode(d.defaclacl) p
+            where n.nspname = 'public' and d.defaclrole = current_user::regrole and d.defaclobjtype = o and p.grantee = 'service_role'::regrole), 0::bigint,
+  'privilegi di default (' || o || '): nessuno a service_role')
+  from unnest(array['r', 'S', 'f']::"char"[]) o;
+create table public.test_m12 (id int);
+create sequence public.test_m12_seq;
+create function public.test_m12_fn() returns int language sql as 'select 1';
+revoke all on function public.test_m12_fn() from public;
+select is(has_table_privilege('service_role', 'public.test_m12', 'select') or has_table_privilege('service_role', 'public.test_m12', 'insert')
+          or has_sequence_privilege('service_role', 'public.test_m12_seq', 'usage') or has_function_privilege('service_role', 'public.test_m12_fn()', 'execute'),
+  false, 'oggetti nuovi di public: service_role non eredita privilegi');
+select is(has_table_privilege('authenticated', 'public.test_m12', 'select'), true, 'gli altri privilegi di default restano (authenticated)');
+drop table public.test_m12; drop sequence public.test_m12_seq; drop function public.test_m12_fn();
 select is((select string_agg(c.relname || '.' || a.attname || ':' || p.privilege_type, ',' order by c.relname, a.attname, p.privilege_type)
              from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace, aclexplode(a.attacl) p
             where n.nspname = 'public' and p.grantee = 'service_role'::regrole),
@@ -177,12 +193,27 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a5';
 select lives_ok($$select public.start_shift()$$, 'r5 apre il turno');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select lives_ok(format('select public.release_delivery(%L)', test_h.oid(1)), 'r1 rilascia l''ordine 1 (torna pronto)');
+select is(test_h.rcp(1, 'delivery_released'), '', 'rilascio volontario del rider: nessun delivery_released');
 select is(test_h.rcp(1, 'delivery_available'), 'rider:a1,rider:a2,rider:a5', 'dopo il rilascio: solo r5 riceve l''avviso (r1 e r2 lo hanno già avuto)');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
 select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(1)), 'r2 prende l''ordine 1');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select lives_ok(format('select public.release_delivery(%L)', test_h.oid(1)), 'lo staff rilascia l''ordine 1');
 select is(test_h.rcp(1, 'delivery_available'), 'rider:a1,rider:a2,rider:a5', 'secondo rilascio: nessun doppione');
+select is(test_h.rcp(1, 'delivery_released'), 'rider:a2', 'rilascio forzato dallo staff: delivery_released a r2 (il rider che l''aveva)');
+select is(test_h.pl(1, 'delivery_released'), jsonb_build_object('order_id', test_h.oid(1)), 'payload delivery_released esatto {order_id}');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a5';
+select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(1)), 'r5 prende l''ordine 1');
+reset role;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+select lives_ok(format('select public.release_delivery(%L)', test_h.oid(1)), 'l''admin rilascia l''ordine 1');
+select is(test_h.rcp(1, 'delivery_released'), 'rider:a2,rider:a5', 'rilascio forzato dall''admin: delivery_released a r5');
+reset role;
+update public.orders set status = 'in_consegna', rider_id = '00000000-0000-0000-0001-0000000000a1' where id = test_h.oid(1);
+update public.orders set status = 'pronto', rider_id = null where id = test_h.oid(1);
+select is(test_h.rcp(1, 'delivery_released'), 'rider:a1,rider:a2,rider:a5', 'correzione da SQL (nessun utente): il rider viene avvisato');
+set local role authenticated;
 
 -- turno chiuso: nessun avviso
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a3';
@@ -193,13 +224,18 @@ select is(test_h.rcp(8, 'delivery_available'), '', 'nessun rider in turno a Lecc
 
 -- un errore nel trigger non blocca lo staff (WARNING, nessuna riga)
 reset role;
-alter table public.notifications_outbox add constraint test_reject_delivery check (kind not in ('delivery_available', 'delivery_cancelled')) not valid;
+alter table public.notifications_outbox add constraint test_reject_delivery check (kind not in ('delivery_available', 'delivery_cancelled', 'delivery_released')) not valid;
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select lives_ok($$select test_h.ready(9)$$, 'la coda rifiuta delivery_available: l''ordine 9 diventa comunque pronto');
 select is(test_h.st(9) || '|' || test_h.rcp(9, 'delivery_available'), 'pronto|', 'trigger in errore: ordine pronto, nessuna riga');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(9)), 'r1 prende l''ordine 9');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
+select lives_ok(format('select public.release_delivery(%L)', test_h.oid(9)), 'la coda rifiuta delivery_released: il rilascio dello staff riesce comunque');
+select is(test_h.st(9) || '|' || test_h.rcp(9, 'delivery_released'), 'pronto|', 'trigger in errore: ordine pronto, nessuna riga');
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
+select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(9)), 'r1 riprende l''ordine 9');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select lives_ok(format('select public.set_order_status(%L, ''annullato'')', test_h.oid(9)), 'la coda rifiuta delivery_cancelled: l''annullo riesce comunque');
 select is(test_h.st(9) || '|' || test_h.rcp(9, 'delivery_cancelled'), 'annullato|', 'trigger in errore: ordine annullato, nessuna riga');
@@ -239,7 +275,7 @@ select lives_ok(format('select public.set_order_status(%L, ''annullato'')', test
 select is(test_h.rcp(11, 'delivery_cancelled'), 'rider:a1', 'annullo dell''admin: delivery_cancelled a r1');
 reset role;
 select is(test_h.nk('delivery_cancelled'), 2::bigint, 'in tutto due delivery_cancelled (ordini 4 e 11)');
-select is((select count(*) from public.notifications_outbox where kind in ('delivery_available', 'delivery_cancelled')
+select is((select count(*) from public.notifications_outbox where kind in ('delivery_available', 'delivery_cancelled', 'delivery_released')
              and (payload::text ~* '(Mario|Rossi|333|Roma|Scala|Suonare|@)' or app <> 'rider')), 0::bigint,
   'avvisi ai rider: solo app rider, nessun dato personale nei payload');
 -- il cliente continua a ricevere il proprio order_status di annullo

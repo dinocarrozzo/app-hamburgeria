@@ -818,6 +818,11 @@ eq_out "(o) payload delivery_available: solo ordine e sede" "{\"order_id\": \"$O
 aq authenticated "$RIDER1" "select public.claim_delivery('$OO1'); select public.release_delivery('$OO1');"; ok_rc "(o) rider 1 prende e rilascia (torna pronto)"
 sq "select count(*) from public.notifications_outbox where kind='delivery_available' and payload->>'order_id'='$OO1'"; eq_out "(o) nessun doppione dopo il rilascio" 1
 aq authenticated "$RIDER1" "select public.claim_delivery('$OO1');"; ok_rc "(o) rider 1 riprende la consegna"
+sq "select count(*) from public.notifications_outbox where kind='delivery_released' and payload->>'order_id'='$OO1'"; eq_out "(o) rilascio volontario: nessun delivery_released" 0
+aq authenticated "$STAFF_LEQ" "select public.release_delivery('$OO1');"; ok_rc "(o) lo staff rilascia forzatamente la consegna di rider 1"
+sq "select string_agg(user_id::text || ':' || app || ':' || payload::text, ',') from public.notifications_outbox where kind='delivery_released' and payload->>'order_id'='$OO1'"
+eq_out "(o) delivery_released al rider 1 con il solo order_id" "$RIDER1:rider:{\"order_id\": \"$OO1\"}"
+aq authenticated "$RIDER1" "select public.claim_delivery('$OO1');"; ok_rc "(o) rider 1 riprende di nuovo la consegna"
 aq authenticated "$STAFF_LEQ" "select public.set_order_status('$OO1', 'annullato');"; ok_rc "(o) lo staff annulla la consegna in corso"
 sq "select string_agg(user_id::text || ':' || app || ':' || payload::text, ',') from public.notifications_outbox where kind='delivery_cancelled' and payload->>'order_id'='$OO1'"
 eq_out "(o) delivery_cancelled al rider 1 con il solo order_id" "$RIDER1:rider:{\"order_id\": \"$OO1\"}"
@@ -829,6 +834,48 @@ po_rider "$CUST" "$KO2"; ok_rc "(o) un altro ordine"; OO2="$OUT"
 to_ready "$OO2"; ok_rc "(o) pronto con nessun rider in turno"
 sq "select count(*) from public.notifications_outbox where kind='delivery_available' and payload->>'order_id'='$OO2'"; eq_out "(o) nessun rider in turno: nessun avviso" 0
 aq authenticated "$STAFF_LEQ" "select public.set_order_status('$OO2', 'annullato');"; ok_rc "(o) lo staff annulla l'ordine pronto"
+sq "select count(*) from public.notifications_outbox where kind in ('delivery_cancelled', 'delivery_released') and payload->>'order_id'='$OO2'"
+eq_out "(o) annullo di un ordine pronto: nessun avviso ai rider" 0
+
+# --- corse sulle promozioni (I1): il lock consultivo serializza il conteggio dei già raggiunti
+# bgsq <nome> <sql>: sessione in background come superutente (il cron)
+bgsq() {
+  local name=$1 sql=$2
+  ( printf "set application_name = '%s';\n%s\n" "$name" "$sql" \
+      | pgsql -d "$DB" -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f - >"$TMPD/$name.out" 2>"$TMPD/$name.err"
+    echo $? >"$TMPD/$name.rc" ) &
+  BGPID[$name]=$!
+}
+sq "update public.notifications_outbox set created_at = now() - interval '2 days' where kind = 'campaign_promotion'"; ok_rc "(o) corse: promozioni precedenti invecchiate"
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body) values ('promotion', 'Corsa A', 'a') returning id;"; PA="$OUT"
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body) values ('promotion', 'Corsa B', 'b') returning id;"; PB="$OUT"
+bgq race_pa "$ADMIN" "begin;
+select public.send_campaign('$PA') ->> 'enqueued';
+$(hold_until_waiting race_pb)
+commit;"
+until_true "(o) corsa 1: l'invio di A è in corso e tiene la transazione aperta" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_pa' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgq race_pb "$ADMIN" "select public.send_campaign('$PB');"
+bgwait race_pa; eq_last "(o) corsa 1: l'invio di B ha atteso il lock di A" t
+eq "(o) corsa 1: A ha accodato 2 righe" 2 "$(sed -n 1p "$TMPD/race_pa.out")"
+bgwait race_pb; err "(o) corsa 1: B vede le righe di A e riceve frequency_limit_exceeded" P0001 frequency_limit_exceeded
+if printf '%s' "$ERR" | grep -q 'DETAIL:  {"recipients": 2, "already_received_24h": 2}'; then pass "(o) corsa 1: DETAIL con 2 già raggiunti"; else fail "(o) corsa 1: DETAIL con 2 già raggiunti" "$ERR"; fi
+sq "update public.notifications_outbox set created_at = now() - interval '2 days' where kind = 'campaign_promotion'"; ok_rc "(o) corsa 2: promozioni precedenti invecchiate"
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body) values ('promotion', 'Corsa C', 'c') returning id;"; PC="$OUT"
+aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body, scheduled_at) values ('promotion', 'Corsa D', 'd', now() + interval '1 day') returning id;"; PD="$OUT"
+aq authenticated "$ADMIN" "select public.send_campaign('$PD') ->> 'status';"; eq_out "(o) corsa 2: D programmata" scheduled
+sq "update public.campaigns set scheduled_at = now() - interval '1 minute' where id = '$PD'"; ok_rc "(o) corsa 2: D scaduta"
+bgq race_pc "$ADMIN" "begin;
+select public.send_campaign('$PC') ->> 'enqueued';
+$(hold_until_waiting race_pd)
+commit;"
+until_true "(o) corsa 2: l'invio di C è in corso e tiene la transazione aperta" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_pc' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgsq race_pd "select public.run_campaign_batches();"
+bgwait race_pc; eq_last "(o) corsa 2: il cron ha atteso il lock dell'invio di C" t
+bgwait race_pd; eq_last "(o) corsa 2: il cron non accoda nulla per D" 0
+sq "select status || '|' || recipients_count || '|' || skipped_recent from public.campaigns where id = '$PD'"
+eq_out "(o) corsa 2: D inviata saltando i 2 clienti appena raggiunti da C" "sent|0|2"
 
 # --------------------------------------------------------------------------------------------
 echo

@@ -183,6 +183,9 @@ select is((select prorettype::regtype::text from pg_proc where oid = f::regproce
 select ok((select prosrc ~* 'from\s+public\.campaigns\s+c\s+where\s+c\.id\s*=\s*p_campaign_id\s+for\s+update' from pg_proc where oid = f::regprocedure),
   f || ': blocca la riga della campagna (FOR UPDATE)')
   from unnest(array['public.send_campaign(uuid,boolean)', 'public.cancel_campaign(uuid)', 'public.enqueue_campaign_batch(uuid,integer)']) f;
+select ok((select prosrc ~* 'if\s+cmp\.kind\s*=\s*''promotion''\s+then\s+perform\s+pg_advisory_xact_lock\(hashtext\(''campaign_promotion_enqueue''\)\)' from pg_proc where oid = f::regprocedure),
+  f || ': promozioni serializzate con il lock consultivo di transazione (I1)')
+  from unnest(array['public.send_campaign(uuid,boolean)', 'public.enqueue_campaign_batch(uuid,integer)']) f;
 select ok((select prosrc ~* 'for\s+update\s+skip\s+locked' from pg_proc where oid = 'public.run_campaign_batches(integer)'::regprocedure),
   'run_campaign_batches: FOR UPDATE SKIP LOCKED (due cron non elaborano la stessa campagna)');
 select is((select string_agg(tgname || ':' || (pg_get_triggerdef(t.oid) ~ v.e and t.tgfoid = v.f::regprocedure)::text, ',' order by tgname) from pg_trigger t
@@ -193,10 +196,18 @@ select is((select string_agg(tgname || ':' || (pg_get_triggerdef(t.oid) ~ v.e an
 -- ===========================================================================
 -- Validazione: immagine, collegamento diretto, segmento, testo
 -- ===========================================================================
-select is(public.campaign_image_url_ok(u), e, 'immagine (bucket non configurato) ' || coalesce(u, 'NULL') || ' -> ' || e)
+-- M1: l'URL del bucket è obbligatorio (senza, nessuna immagine è accettata)
+set local app.settings.promo_images_base_url = '';
+select is(public.campaign_image_url_ok('https://abc.supabase.co/storage/v1/object/public/promo-images/a.png'), false, 'immagine: impostazione vuota = immagini respinte');
+reset app.settings.promo_images_base_url;
+select is(public.campaign_image_url_ok('https://abc.supabase.co/storage/v1/object/public/promo-images/a.png'), false, 'immagine: impostazione assente = immagini respinte');
+select is(public.campaign_image_url_ok('https://evil.example/storage/v1/object/public/promo-images/a.png'), false, 'immagine: senza impostazione un host qualunque è respinto');
+set local app.settings.promo_images_base_url = 'https://abc.supabase.co/storage/v1/object/public/promo-images/';
+select is(public.campaign_image_url_ok(u), e, 'immagine (bucket configurato) ' || coalesce(u, 'NULL') || ' -> ' || e)
   from (values
     ('https://abc.supabase.co/storage/v1/object/public/promo-images/2026/burger_1.jpg', true),
-    ('https://abc.supabase.co:443/storage/v1/object/public/promo-images/a.png', true),
+    ('https://abc.supabase.co:443/storage/v1/object/public/promo-images/a.png', false),
+    ('https://evil.example/storage/v1/object/public/promo-images/a.png', false),
     ('http://abc.supabase.co/storage/v1/object/public/promo-images/a.png', false),
     ('https://evil.example/a.png', false),
     ('https://abc.supabase.co/storage/v1/object/public/altro-bucket/a.png', false),
@@ -225,8 +236,7 @@ select is(public.campaign_image_url_ok(u), e, 'immagine (bucket configurato) ' |
 set local app.settings.promo_images_base_url = 'https://abc.supabase.co/storage/v1/object/public/promo-images';
 select is(public.campaign_image_url_ok('https://abc.supabase.co/storage/v1/object/public/promo-images/b.jpg'), true, 'immagine: base configurata anche senza barra finale');
 select is(public.campaign_image_url_ok('https://abc.supabase.co/storage/v1/object/public/promo-imagesb.jpg'), false, 'immagine: senza barra finale la base non si allunga');
-set local app.settings.promo_images_base_url = '';
-select is(public.campaign_image_url_ok('https://abc.supabase.co/storage/v1/object/public/promo-images/a.png'), true, 'immagine: impostazione vuota = non configurata');
+set local app.settings.promo_images_base_url = 'https://abc.supabase.co/storage/v1/object/public/promo-images/';
 
 select is(public.campaign_deep_link_ok(u), e, 'collegamento ' || coalesce(u, 'NULL') || ' -> ' || e)
   from (values
@@ -277,8 +287,10 @@ select throws_ok($$insert into public.campaigns (kind, title, body, segment) val
 select throws_ok($$insert into public.campaigns (kind, title, body, segment) values ('promotion', 'x', 'y', null)$$,
   'P0001', 'invalid_segment', 'admin: segmento nullo -> invalid_segment');
 select throws_ok(format('insert into public.campaigns (kind, title, body) values (%L, %L, %L)', v.k, v.t, v.b), '23514', null, 'vincolo: ' || v.d)
-  from (values ('promo', 'x', 'y', 'tipo fuori elenco'), ('promotion', '  ', 'y', 'titolo vuoto'), ('promotion', repeat('t', 101), 'y', 'titolo oltre 100'),
-               ('info', 'x', '', 'testo vuoto'), ('info', 'x', repeat('b', 501), 'testo oltre 500')) v(k, t, b, d);
+  from (values ('promo', 'x', 'y', 'tipo fuori elenco'), ('promotion', '  ', 'y', 'titolo vuoto'), ('promotion', repeat('t', 81), 'y', 'titolo oltre 80'),
+               ('promotion', 't' || repeat(' ', 80), 'y', 'titolo oltre 80 caratteri grezzi (spazi)'),
+               ('info', 'x', '', 'testo vuoto'), ('info', 'x', repeat('b', 501), 'testo oltre 500'),
+               ('info', 'x', 'b' || repeat(' ', 500), 'testo oltre 500 caratteri grezzi (spazi)')) v(k, t, b, d);
 select throws_ok($$insert into public.campaigns (kind, title, body, status) values ('promotion', 'x', 'y', 'sent')$$,
   '42501', 'permission denied for table campaigns', 'admin: lo stato non si scrive direttamente');
 select throws_ok($$insert into public.campaigns (kind, title, body, recipients_count) values ('promotion', 'x', 'y', 0)$$,
@@ -584,9 +596,35 @@ select lives_ok($$insert into public.campaigns (kind, title, body, image_url) va
   'bozza con immagine valida');
 set local app.settings.promo_images_base_url = 'https://nuovo.supabase.co/storage/v1/object/public/promo-images/';
 select throws_ok(format('select public.send_campaign(%L)', test_h.cid('Immagine')), 'P0001', 'invalid_image_url', 'immagine non più del bucket configurato -> invalid_image_url all''invio');
-set local app.settings.promo_images_base_url = '';
+set local app.settings.promo_images_base_url = 'https://abc.supabase.co/storage/v1/object/public/promo-images/';
 reset role;
 select is(test_h.camp('Immagine'), 'draft|0|0|false|false', 'invio respinto: resta bozza');
+
+-- M5: anche la programmata ricontrolla l'immagine all'orario d'invio -> annullata, nessuna riga
+insert into public.campaigns (kind, title, body, image_url, status, scheduled_at) values
+  ('info', 'Programmata immagine', 'x', 'https://abc.supabase.co/storage/v1/object/public/promo-images/p.png', 'scheduled', now() - interval '1 minute');
+set local app.settings.promo_images_base_url = 'https://nuovo.supabase.co/storage/v1/object/public/promo-images/';
+select is(public.run_campaign_batches(), 0, 'programmata con immagine non più valida: nessuna riga');
+set local app.settings.promo_images_base_url = 'https://abc.supabase.co/storage/v1/object/public/promo-images/';
+select is(test_h.camp('Programmata immagine') || '|' || test_h.rcp('Programmata immagine'), 'cancelled|0|0|false|false|', 'programmata con immagine non valida: annullata');
+
+-- M4: un errore su una campagna non blocca le altre nel job (la campagna in errore resta com'era)
+insert into public.campaigns (kind, title, body, status, scheduled_at) values ('info', 'Guasta', 'x', 'scheduled', now() - interval '3 minutes');
+insert into public.campaigns (kind, title, body, status, send_started_at) values
+  ('info', 'Guasta 2', 'x', 'sending', now() - interval '2 minutes'), ('info', 'Sana', 'x', 'sending', now() - interval '1 minute');
+create function test_h.boom() returns trigger language plpgsql as $$
+begin
+  if new.payload ->> 'campaign_id' in (test_h.cid('Guasta')::text, test_h.cid('Guasta 2')::text) then
+    raise exception 'guasto simulato';
+  end if;
+  return new;
+end $$;
+create trigger test_boom before insert on public.notifications_outbox for each row execute function test_h.boom();
+select is(public.run_campaign_batches(), 4, 'job: Guasta e Guasta 2 falliscono, Sana accoda le sue 4 righe');
+select is(test_h.camp('Guasta') || '/' || test_h.camp('Guasta 2') || '/' || test_h.camp('Sana'),
+  'scheduled|0|0|false|false/sending|0|0|false|false/sent|4|0|false|false', 'le campagne in errore restano com''erano (ritentate al giro dopo), Sana inviata');
+drop trigger test_boom on public.notifications_outbox;
+update public.campaigns set status = 'cancelled' where title in ('Guasta', 'Guasta 2');
 
 -- ===========================================================================
 -- Registro dei consensi (consent_log)
@@ -683,6 +721,22 @@ insert into public.push_tokens (user_id, token, platform, app, marketing_consent
 select ('00000000-0000-0000-0006-' || lpad(g::text, 12, '0'))::uuid, 'tok-n' || g, 'android', 'customer', false from generate_series(1, 1000) g;
 insert into public.campaigns (kind, title, body, status, send_started_at) values ('info', 'Lotti 4', 'A lotti', 'sending', now());
 select is(public.enqueue_campaign_batch(test_h.cid('Lotti 4'), 100000), 1000, 'lotto oltre 1000 richiesto: accodati 1000');
+
+
+-- M14: promozione forzata con oltre 500 destinatari e il solo già raggiunto dopo il primo lotto:
+-- limit_overridden registrato subito (risultato e riga), non solo dal lotto che lo incontra
+update public.push_tokens set marketing_consent = true where token like 'tok-n%';
+update public.notifications_outbox set created_at = now() - interval '2 days' where kind = 'campaign_promotion';
+insert into public.notifications_outbox (user_id, app, kind, payload)
+  values ('00000000-0000-0000-0006-000000000900', 'customer', 'campaign_promotion', '{"campaign_id":"00000000-0000-0000-0000-00000000beef"}');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000ad';
+insert into public.campaigns (kind, title, body, segment) values ('promotion', 'Forzata grande', 'A tutti', '{"type":"consented"}');
+select is(public.send_campaign(test_h.cid('Forzata grande'), true) - 'recipients',
+  jsonb_build_object('status', 'sending', 'already_received_24h', 1, 'enqueued', 500, 'limit_overridden', true),
+  'Forzata grande: già raggiunto solo dopo il primo lotto, limit_overridden true già nel risultato');
+reset role;
+select is(test_h.camp('Forzata grande'), 'sending|500|0|true|true', 'Forzata grande: limit_overridden sulla riga dal primo lotto');
 
 select * from finish();
 rollback;
