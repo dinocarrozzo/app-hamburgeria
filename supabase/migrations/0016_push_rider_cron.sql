@@ -7,7 +7,11 @@
 --                       che non l'avevano ancora ricevuta). Payload {order_id, location_id}.
 --   delivery_cancelled  (app 'rider') quando lo staff/admin annulla una consegna 'in_consegna':
 --                       al rider assegnato, se ha un token 'rider'. Payload {order_id}.
--- Entrambe con trigger su orders (come la cancellazione della posizione in 0013): coprono ogni
+--   delivery_released   (app 'rider') quando qualcuno che NON è il rider (staff, admin, correzione
+--                       da SQL) rilascia la consegna che il rider sta portando (in_consegna -> pronto,
+--                       rider azzerato): al rider che l'aveva, se ha un token 'rider'. Payload
+--                       {order_id}. Il rilascio volontario del rider non lo genera.
+-- Tutte con trigger su orders (come la cancellazione della posizione in 0013): coprono ogni
 -- percorso (set_order_status, release_delivery, apply_order_cancel, correzioni da SQL) senza
 -- ridefinire funzioni esistenti. Un errore nel trigger non blocca mai il cambio di stato (WARNING).
 
@@ -70,6 +74,34 @@ create trigger orders_delivery_cancelled_push
   execute function public.enqueue_delivery_cancelled_push();
 
 -- ---------------------------------------------------------------------------
+-- Consegna in corso rilasciata da altri -> rider che l'aveva (I2 della revisione del Blocco C).
+-- Tipo distinto da delivery_cancelled: l'ordine non è annullato, è stato riassegnato (l'app rider
+-- toglie la consegna dalle sue e non la porta). auth.uid() è l'autore (release_delivery è
+-- security definer ma auth.uid() legge il JWT della richiesta); senza utente (SQL) si avvisa.
+-- ---------------------------------------------------------------------------
+create function public.enqueue_delivery_released_push() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is not distinct from old.rider_id then
+    return null; -- rilascio volontario del rider: lo sa già
+  end if;
+  begin
+    insert into public.notifications_outbox (user_id, app, kind, payload)
+    select old.rider_id, 'rider', 'delivery_released', jsonb_build_object('order_id', new.id)
+     where exists (select 1 from public.push_tokens t where t.user_id = old.rider_id and t.app = 'rider');
+  exception when others then
+    raise warning 'enqueue_delivery_released_push: avviso al rider per l''ordine % non accodato (SQLSTATE %)', new.id, sqlstate;
+  end;
+  return null;
+end $$;
+revoke all on function public.enqueue_delivery_released_push() from public, anon, authenticated, service_role;
+create trigger orders_delivery_released_push
+  after update of rider_id on public.orders
+  for each row
+  when (old.rider_id is not null and new.rider_id is null and old.status = 'in_consegna' and new.status = 'pronto')
+  execute function public.enqueue_delivery_released_push();
+
+-- ---------------------------------------------------------------------------
 -- Indici: limite delle promozioni (ultime 24 h per cliente) e dedup di delivery_available
 -- ---------------------------------------------------------------------------
 create index notifications_outbox_campaign_promo_idx on public.notifications_outbox (user_id, created_at)
@@ -101,9 +133,28 @@ grant execute on function public.fail_outbox(uuid, int, text) to service_role;
 -- Tutto il resto le viene tolto, compresi i privilegi di default che Supabase concede sulle tabelle
 -- nuove dello schema public (insert/update/delete/truncate su menu, ordini, profili, turni…) e i
 -- grant di lettura di 0007 su profili, righe e sedi (i testi si compongono dal solo payload).
--- Nota: ogni tabella NUOVA eredita di nuovo i privilegi di default: le migrazioni future devono
--- fare revoke all … from service_role (come già fanno per anon/authenticated).
+-- Privilegi di default (M12): per il ruolo che esegue le migrazioni (postgres su Supabase) le
+-- tabelle, sequenze e funzioni NUOVE di public non danno più nulla a service_role; i grant
+-- servono espliciti. Supabase definisce gli stessi default anche per supabase_admin: se il ruolo
+-- delle migrazioni non può modificarli (non ne è membro) resta un WARNING e vale la regola: ogni
+-- migrazione futura fa revoke all … from service_role sugli oggetti nuovi (verificato dal test di
+-- catalogo di 14 sulle tabelle di public).
 -- ---------------------------------------------------------------------------
+alter default privileges in schema public revoke all on tables from service_role;
+alter default privileges in schema public revoke all on sequences from service_role;
+alter default privileges in schema public revoke all on functions from service_role;
+do $$
+begin
+  if exists (select 1 from pg_catalog.pg_roles where rolname = 'supabase_admin') and current_user <> 'supabase_admin' then
+    begin
+      execute 'alter default privileges for role supabase_admin in schema public revoke all on tables from service_role';
+      execute 'alter default privileges for role supabase_admin in schema public revoke all on sequences from service_role';
+      execute 'alter default privileges for role supabase_admin in schema public revoke all on functions from service_role';
+    exception when others then
+      raise warning 'privilegi di default di supabase_admin non modificabili (SQLSTATE %): le migrazioni future revocano a mano', sqlstate;
+    end;
+  end if;
+end $$;
 do $$
 declare
   t record;

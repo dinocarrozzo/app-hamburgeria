@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(126);
+select plan(143);
 
 -- ===========================================================================
 -- Notifiche ai rider e ritocchi della coda (0016): delivery_available quando una consegna diventa
@@ -125,7 +125,7 @@ select is((select count(*) from pg_tables where schemaname = 'public'), 21::bigi
 -- M12: privilegi di default dello schema public (ruolo delle migrazioni) senza service_role
 select is((select count(*) from pg_default_acl d join pg_namespace n on n.oid = d.defaclnamespace, aclexplode(d.defaclacl) p
             where n.nspname = 'public' and d.defaclrole = current_user::regrole and d.defaclobjtype = o and p.grantee = 'service_role'::regrole), 0::bigint,
-  'privilegi di default (' || o || '): nessuno a service_role')
+  'privilegi di default (' || o::text || '): nessuno a service_role')
   from unnest(array['r', 'S', 'f']::"char"[]) o;
 create table public.test_m12 (id int);
 create sequence public.test_m12_seq;

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(363);
+select plan(376);
 
 -- ===========================================================================
 -- Promozioni e avvisi ai clienti (0015): campaigns, consent_log, anteprima, invio con limite
@@ -183,7 +183,7 @@ select is((select prorettype::regtype::text from pg_proc where oid = f::regproce
 select ok((select prosrc ~* 'from\s+public\.campaigns\s+c\s+where\s+c\.id\s*=\s*p_campaign_id\s+for\s+update' from pg_proc where oid = f::regprocedure),
   f || ': blocca la riga della campagna (FOR UPDATE)')
   from unnest(array['public.send_campaign(uuid,boolean)', 'public.cancel_campaign(uuid)', 'public.enqueue_campaign_batch(uuid,integer)']) f;
-select ok((select prosrc ~* 'if\s+cmp\.kind\s*=\s*''promotion''\s+then\s+perform\s+pg_advisory_xact_lock\(hashtext\(''campaign_promotion_enqueue''\)\)' from pg_proc where oid = f::regprocedure),
+select ok((select prosrc ~* 'if\s+cmp\.kind\s*=\s*''promotion''\s+then\s+(--[^\n]*\n\s*)*perform\s+pg_advisory_xact_lock\(hashtext\(''campaign_promotion_enqueue''\)\)' from pg_proc where oid = f::regprocedure),
   f || ': promozioni serializzate con il lock consultivo di transazione (I1)')
   from unnest(array['public.send_campaign(uuid,boolean)', 'public.enqueue_campaign_batch(uuid,integer)']) f;
 select ok((select prosrc ~* 'for\s+update\s+skip\s+locked' from pg_proc where oid = 'public.run_campaign_batches(integer)'::regprocedure),

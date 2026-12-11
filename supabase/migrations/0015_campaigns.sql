@@ -9,19 +9,19 @@
 -- campaign_promotion | campaign_info, payload {campaign_id, title, body, image_url, deep_link},
 -- nessun dato personale); send-push le consegna (le promozioni solo ai token con consenso).
 --
--- Impostazioni facoltative (vuote/assenti -> comportamento predefinito, nessun errore):
---   app.settings.promo_images_base_url   URL pubblico del bucket, es.
+-- Impostazioni:
+--   app.settings.promo_images_base_url   OBBLIGATORIA per le immagini: URL pubblico del bucket, es.
 --       https://<progetto>.supabase.co/storage/v1/object/public/promo-images
---     se impostata le immagini delle campagne devono stare sotto questo prefisso; altrimenti
---     devono comunque avere la forma https://<host>/storage/v1/object/public/promo-images/<file>.
---   app.settings.marketing_policy_version   versione dell'informativa in vigore, copiata in
+--     le immagini delle campagne devono stare sotto questo prefisso. Se manca (o non è https)
+--     nessuna immagine è accettata (le campagne senza immagine funzionano lo stesso).
+--   app.settings.marketing_policy_version   (da impostare in produzione) versione dell'informativa in vigore, copiata in
 --     consent_log.policy_version a ogni concessione/ritiro (es. 'informativa-2026-12').
 
 -- ---------------------------------------------------------------------------
 -- Validazioni (funzioni interne, usate dal trigger e da send_campaign)
 -- ---------------------------------------------------------------------------
--- Immagine: https, solo il bucket promo-images (del progetto configurato, se impostato), nome di
--- file prudente (lettere, cifre, . _ - /; niente '..', '//', query, frammenti, credenziali).
+-- Immagine: solo sotto app.settings.promo_images_base_url (obbligatoria, https; senza -> false),
+-- nome di file prudente (lettere, cifre, . _ - /; niente '..', '//', query, frammenti, credenziali).
 create function public.campaign_image_url_ok(p_url text) returns boolean
 language plpgsql stable set search_path = '' as $$
 declare
@@ -31,18 +31,14 @@ begin
   if p_url is null or char_length(p_url) > 2048 then
     return false;
   end if;
-  if v_base is not null then
-    v_base := rtrim(v_base, '/') || '/';
-    if left(p_url, char_length(v_base)) <> v_base then
-      return false;
-    end if;
-    v_file := substr(p_url, char_length(v_base) + 1);
-  else
-    v_file := substring(p_url from '^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/storage/v1/object/public/promo-images/(.*)$');
-    if v_file is null then
-      return false;
-    end if;
+  if v_base is null or left(v_base, 8) <> 'https://' then
+    return false;
   end if;
+  v_base := rtrim(v_base, '/') || '/';
+  if left(p_url, char_length(v_base)) <> v_base then
+    return false;
+  end if;
+  v_file := substr(p_url, char_length(v_base) + 1);
   return v_file ~ '^[A-Za-z0-9_-][A-Za-z0-9._/-]*$' and position('..' in v_file) = 0 and position('//' in v_file) = 0;
 end $$;
 revoke all on function public.campaign_image_url_ok(text) from public, anon, authenticated, service_role;
@@ -86,9 +82,9 @@ revoke all on function public.campaign_segment_ok(jsonb) from public, anon, auth
 create table public.campaigns (
   id uuid primary key default gen_random_uuid(),
   kind text not null check (kind in ('promotion', 'info')),
-  title text not null check (char_length(btrim(title)) between 1 and 100),
-  body text not null check (char_length(btrim(body)) between 1 and 500),
-  image_url text,
+  title text not null check (char_length(title) <= 80 and char_length(btrim(title)) >= 1),
+  body text not null check (char_length(body) <= 500 and char_length(btrim(body)) >= 1),
+  image_url text check (char_length(image_url) <= 2048),
   deep_link text,
   segment jsonb not null default '{"type":"all"}',
   scheduled_at timestamptz,
@@ -256,6 +252,9 @@ begin
     return 0;
   end if;
   if cmp.kind = 'promotion' then
+    -- I1: un solo accodamento di promozioni alla volta (send_campaign e i lotti del cron): il
+    -- conteggio dei già raggiunti vede le righe delle altre promozioni appena confermate.
+    perform pg_advisory_xact_lock(hashtext('campaign_promotion_enqueue'));
     select coalesce(array_agg(u), '{}') into v_recent
       from unnest(v_batch) u
      where exists (select 1 from public.notifications_outbox q
@@ -287,6 +286,11 @@ revoke all on function public.enqueue_campaign_batch(uuid, int) from public, ano
 -- Cron (job campaign-batches, 0016): avvia le campagne programmate scadute (in ordine di orario)
 -- e accoda un lotto per ogni campagna in invio. SKIP LOCKED: due esecuzioni concorrenti non
 -- prendono la stessa campagna. Restituisce le righe accodate. Interna.
+-- M5: all'orario l'immagine si ricontrolla (l'impostazione può essere cambiata): se non è più
+-- valida la programmata viene annullata (WARNING), come send_campaign la respingerebbe.
+-- M4: ogni campagna è in un blocco d'eccezione: un errore (per esempio un utente cancellato fra
+-- la lettura e l'inserimento) annulla solo il lavoro di QUELLA campagna, che resta com'era
+-- (programmata o in invio) e si ritenta al giro dopo; le altre proseguono. WARNING con il motivo.
 create function public.run_campaign_batches(p_limit int default 500) returns int
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -294,13 +298,22 @@ declare
   v_total int := 0;
 begin
   for v in
-    select c.id from public.campaigns c
+    select c.id, c.image_url from public.campaigns c
      where c.status = 'scheduled' and c.scheduled_at <= now()
      order by c.scheduled_at, c.id
      for update skip locked
   loop
-    update public.campaigns set status = 'sending', send_started_at = now() where id = v.id;
-    v_total := v_total + public.enqueue_campaign_batch(v.id, p_limit);
+    begin
+      if v.image_url is not null and not public.campaign_image_url_ok(v.image_url) then
+        update public.campaigns set status = 'cancelled' where id = v.id;
+        raise warning 'run_campaign_batches: campagna % annullata, immagine non più valida (invalid_image_url)', v.id;
+        continue;
+      end if;
+      update public.campaigns set status = 'sending', send_started_at = now() where id = v.id;
+      v_total := v_total + public.enqueue_campaign_batch(v.id, p_limit);
+    exception when others then
+      raise warning 'run_campaign_batches: avvio della campagna % non riuscito (SQLSTATE %: %), si ritenta al prossimo giro', v.id, sqlstate, sqlerrm;
+    end;
   end loop;
   for v in
     select c.id from public.campaigns c
@@ -308,7 +321,11 @@ begin
      order by c.send_started_at, c.id
      for update skip locked
   loop
-    v_total := v_total + public.enqueue_campaign_batch(v.id, p_limit);
+    begin
+      v_total := v_total + public.enqueue_campaign_batch(v.id, p_limit);
+    exception when others then
+      raise warning 'run_campaign_batches: lotto della campagna % non accodato (SQLSTATE %: %), si ritenta al prossimo giro', v.id, sqlstate, sqlerrm;
+    end;
   end loop;
   return v_total;
 end $$;
@@ -374,6 +391,10 @@ begin
   if cmp.scheduled_at is not null and cmp.scheduled_at > now() then
     update public.campaigns set status = 'scheduled', force_send = v_force where id = cmp.id;
     return jsonb_build_object('status', 'scheduled', 'scheduled_at', cmp.scheduled_at);
+  end if;
+  if cmp.kind = 'promotion' then
+    -- I1: serializza le promozioni prima del conteggio dei già raggiunti (vedi enqueue_campaign_batch)
+    perform pg_advisory_xact_lock(hashtext('campaign_promotion_enqueue'));
   end if;
   v_aud := public.campaign_audience(cmp);
   v_already := (v_aud ->> 'already_received_24h')::int;

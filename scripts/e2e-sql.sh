@@ -504,12 +504,16 @@ sq "select rider_id::text || '|' || (select count(*) from public.rider_events wh
 eq_out "(m) corsa 2: ordine al vincitore, un solo evento claim" "$WIN|1"
 
 # rilascio: torna pronto, nessuna notifica al cliente
-sq "select count(*) from public.notifications_outbox where payload->>'order_id'='$OR2'"; OB_BEFORE="$OUT"
+sq "select count(*) from public.notifications_outbox where payload->>'order_id'='$OR2' and app <> 'rider'"; OB_BEFORE="$OUT"
 aq authenticated "$CUST" "select public.release_delivery('$OR2');"; err "(m) il cliente non può rilasciare" P0001 forbidden
 aq authenticated "$STAFF_LEC" "select public.release_delivery('$OR2');"; err "(m) lo staff di un'altra sede non può rilasciare" P0001 forbidden
 aq authenticated "$STAFF_LEQ" "select public.release_delivery('$OR2');"; ok_rc "(m) lo staff della sede sblocca la consegna"
-sq "select status || '|' || coalesce(rider_id::text, 'null') || '|' || ((select count(*) from public.notifications_outbox where payload->>'order_id'='$OR2') - $OB_BEFORE) from public.orders where id='$OR2'"
-eq_out "(m) rilascio: di nuovo pronto, senza rider, nessuna notifica" "pronto|null|0"
+sq "select status || '|' || coalesce(rider_id::text, 'null') || '|' || ((select count(*) from public.notifications_outbox where payload->>'order_id'='$OR2' and app <> 'rider') - $OB_BEFORE) from public.orders where id='$OR2'"
+eq_out "(m) rilascio: di nuovo pronto, senza rider, nessuna notifica al cliente" "pronto|null|0"
+# dal Blocco C (0016): il rilascio dello staff avvisa il rider che l'aveva, se ha un token rider (solo rider 1)
+if [ "$WIN" = "$RIDER1" ]; then EXP_REL="$RIDER1"; else EXP_REL=""; fi
+sq "select coalesce(string_agg(user_id::text, ','), '') from public.notifications_outbox where kind = 'delivery_released' and payload->>'order_id'='$OR2'"
+eq_out "(m) rilascio dello staff: delivery_released solo al vincitore se ha un token rider" "$EXP_REL"
 sq "select string_agg(kind || ':' || right(actor_id::text,2), ',' order by kind) from public.rider_events where order_id='$OR2'"
 eq_out "(m) registro: claim del vincitore e release dello staff" "claim:${WIN: -2},release:e1"
 
