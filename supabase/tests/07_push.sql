@@ -159,7 +159,9 @@ select is(has_table_privilege('service_role', t, p), e, 'service_role ' || p || 
     ('public.notifications_outbox','select',true),('public.notifications_outbox','insert',false),('public.notifications_outbox','update',false),
     ('public.notifications_outbox','delete',false),('public.notifications_outbox','truncate',false),('public.notifications_outbox','references',false),
     ('public.notifications_outbox','trigger',false),
-    ('public.profiles','select',true),('public.orders','select',true),('public.order_items','select',true),('public.locations','select',true)
+    -- dal Blocco C (0016) service_role non legge più profili, righe e sedi, e degli ordini solo id e
+    -- stato (vedi 14_rider_push.sql)
+    ('public.profiles','select',false),('public.orders','select',false),('public.order_items','select',false),('public.locations','select',false)
   ) v(t, p, e);
 select is(has_column_privilege('service_role', 'public.notifications_outbox', c, 'update'),
           c in ('sent_at','failed_at','attempts','last_error','next_attempt_at','locked_until'),
