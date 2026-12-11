@@ -4,3 +4,6 @@ supabase/.temp
 build/
 .dart_tool/
 service-account*.json
+
+# Firebase reale: non va mai nel repository
+apps/*/android/app/google-services.json
