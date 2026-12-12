@@ -767,6 +767,8 @@ err "(o) il cliente non scrive nel registro" 42501 "permission denied for table 
 aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body, deep_link) values ('promotion', 'Menu della settimana', 'Panino del giorno a prezzo speciale', 'hamburgeria://menu?location=$LEQUILE') returning id;"
 ok_rc "(o) l'admin crea una promozione"; PROMO1="$OUT"
 aq authenticated "$ADMIN" "insert into public.campaigns (kind, title, body, image_url) values ('promotion', 'x', 'y', 'https://evil.example/x.png');"
+err "(o) immagini non configurate (né impostazione né Vault): images_not_configured" P0001 images_not_configured
+aq authenticated "$ADMIN" "set app.settings.promo_images_base_url = 'https://e2e.supabase.co/storage/v1/object/public/promo-images'; insert into public.campaigns (kind, title, body, image_url) values ('promotion', 'x', 'y', 'https://evil.example/x.png');"
 err "(o) immagine fuori dal bucket respinta" P0001 invalid_image_url
 aq authenticated "$STAFF_LEQ" "select public.preview_campaign('$PROMO1');"; err "(o) lo staff non vede l'anteprima" P0001 forbidden
 aq authenticated "$STAFF_LEQ" "insert into public.campaigns (kind, title, body) values ('info', 'Staff', 'x');"; err "(o) lo staff non crea campagne" 42501 "new row violates row-level security policy for table \"campaigns\""

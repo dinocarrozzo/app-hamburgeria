@@ -28,7 +28,8 @@ supabase/
                      # 0014 report di fine turno, 0015 promozioni/avvisi e registro dei consensi,
                      # 0016 notifiche ai rider, chiusura definitiva in coda, cron delle campagne,
                      # privilegi minimi di service_role, 0017 elenco dei rider per il pannello
-                     # (location_riders: solo id, nome e sede) (Fase 1b)
+                     # (location_riders: solo id, nome e sede), 0018 impostazioni da app_setting
+                     # (con ripiego su Vault), chiusura del turno per id (Fase 1b)
   seed.sql           # dati iniziali (sedi, menu, regola fedeltà, premio): idempotente
   tests/             # test pgTAP (support/bootstrap.sql = stub di Supabase, solo per i test)
   functions/         # Edge Function send-push (Deno) + _shared
@@ -177,7 +178,7 @@ dallo SQL editor, vedi punto 5). `0015_campaigns.sql` crea anche il bucket Stora
 
 ```
 supabase link --project-ref <ref>
-supabase db push            # chiede la password del database; applica 0001…0017 in ordine
+supabase db push            # chiede la password del database; applica 0001…0018 in ordine
 ```
 
 Poi il **seed, una volta sola**, dallo SQL editor della Dashboard (incolla il contenuto di
@@ -243,36 +244,27 @@ select public.schedule_campaign_jobs();
 - Senza `functions_url` o `webhook_secret` non succede nulla e non c'è alcun errore: le notifiche
   restano in coda finché non li imposti.
 - **Se `alter database` non è consentito** (progetti recenti: *permission denied to set parameter*)
-  usa **Supabase Vault**, che salva i valori cifrati, e ridefinisci la funzione interna che li legge
-  (stessa firma, attributi e permessi restano):
+  usa **Supabase Vault**, che salva i valori cifrati. Dalla 0018 tutte le funzioni leggono le
+  impostazioni da `public.app_setting(nome)`: prima `app.settings.<nome>`, poi, se manca o è vuota, il
+  segreto Vault **con lo stesso nome**. Non serve ridefinire nessuna funzione: basta creare i segreti.
 
 ```sql
-select vault.create_secret('<stesso valore di WEBHOOK_SECRET>', 'webhook_secret');
 select vault.create_secret('https://<ref>.supabase.co/functions/v1', 'functions_url');
-
-create or replace function public.request_push_drain(p_reason text) returns boolean
-language plpgsql security definer set search_path = '' as $$
-declare
-  v_url text := nullif(btrim((select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'functions_url')), '');
-  v_secret text := nullif(btrim((select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'webhook_secret')), '');
-begin
-  if v_url is null or v_secret is null then return false; end if;
-  if to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') is null then return false; end if;
-  execute 'select net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := $4)'
-    using rtrim(v_url, '/') || '/send-push',
-          jsonb_build_object('reason', p_reason),
-          jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret),
-          5000;
-  return true;
-end $$;
-
--- soglia dei rinvii senza impostazioni del database (esempio: 5 minuti)
-create or replace function public.unseen_reminder_minutes() returns int
-language sql stable security definer set search_path = '' as $$ select 5 $$;
+select vault.create_secret('<stesso valore di WEBHOOK_SECRET>', 'webhook_secret');
+select vault.create_secret('https://<ref>.supabase.co/storage/v1/object/public/promo-images', 'promo_images_base_url');
+select vault.create_secret('informativa-2026-12', 'marketing_policy_version');
+select vault.create_secret('5', 'unseen_reminder_minutes');   -- facoltativa
+-- per cambiare un valore: select vault.update_secret(id, '<nuovo valore>') con l'id letto da vault.secrets
 ```
 
-  La variante Vault compila (provata su uno schema `vault` simulato) ma non è mai stata eseguita su
-  Supabase: verificala su staging.
+  Coperti: `functions_url`, `webhook_secret` (sveglia di `send-push`), `unseen_reminder_minutes`
+  (rinvii), `promo_images_base_url` (immagini delle campagne: **senza, il pannello risponde «Le
+  immagini delle promozioni non sono configurate»** e le campagne con immagine non si salvano),
+  `marketing_policy_version` (versione dell'informativa in `consent_log`). I segreti Vault si leggono a
+  ogni chiamata: non serve riavviare. Controllo (solo i nomi, mai i valori):
+  `select name from vault.secrets order by name;`. `app_setting` non è eseguibile dai client né da
+  `service_role`. Il ripiego è provato con uno schema `vault` simulato (pgTAP `16_app_setting.sql`),
+  non ancora su Supabase: verificalo su staging (checklist «Prima e dopo il db push»).
 
 ## 6. Firebase (gratuito)
 
@@ -522,6 +514,34 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] Due sessioni che riscattano **lo stesso premio** nello stesso istante (due client con lo stesso utente e punti per uno solo): una sola riesce, l'altra riceve `insufficient_points`.
 - [ ] Il seed non fa danni se rieseguito (`select count(*) from public.products;` invariato).
 
+**Prima e dopo il `db push` (sequenza di rilascio)**
+1. [ ] Prerequisiti: progetto UE, password del database custodita, `supabase@2`, `supabase link --project-ref <ref>`; `select version();` e `major_version` di `config.toml` allineati (le migrazioni sono provate solo sulla 16).
+2. [ ] **Backup prima di toccare lo schema**, anche sul progetto di prova se ha già dati: `supabase db dump -f backup-schema.sql` e `supabase db dump --data-only -f backup-data.sql` (conservali fuori dal repository: contengono dati personali), oppure verifica che il backup giornaliero del piano copra la data.
+3. [ ] Estensioni: `pg_cron`, `pg_net` (e Vault, di solito già attivo) dalla Dashboard; `select extname, extversion from pg_extension;`.
+4. [ ] Secrets della funzione: `FIREBASE_SERVICE_ACCOUNT`, `WEBHOOK_SECRET`, `PROMO_IMAGES_BASE_URL` (sezione 3).
+5. [ ] `supabase functions deploy send-push` **prima** delle migrazioni; subito dopo `curl -X POST https://<ref>.supabase.co/functions/v1/send-push` senza header deve rispondere 401.
+6. [ ] `supabase db push` (applica 0001…0018, ciascuna nella propria transazione), poi `supabase migration list`: locale e remoto coincidono fino a 0018.
+7. [ ] Impostazioni (sezione 5): `functions_url`, `webhook_secret`, `promo_images_base_url`, `marketing_policy_version` (ed eventualmente `unseen_reminder_minutes`) con `alter database`; se è negato, gli stessi nomi in **Vault**. Con `alter database` i valori valgono per le nuove connessioni: riavvia il progetto (*Settings → General → Restart*) prima di provare le immagini delle campagne.
+8. [ ] Job: `select public.schedule_push_jobs(); select public.schedule_rider_location_jobs(); select public.schedule_campaign_jobs();` (idempotenti).
+9. [ ] Seed, una volta sola; poi utenti admin, staff e un rider di prova con i ruoli assegnati via SQL (sezione 8).
+10. [ ] Pannello (web e APK) compilato con `SUPABASE_URL`, `SUPABASE_ANON_KEY` ed eventualmente `MAP_TILE_URL`/`MAP_TILE_ATTRIBUTION`, **dopo** il `db push` (un pannello nuovo su un database vecchio non ha le pagine Promozioni e Rider funzionanti).
+- [ ] **Se `db push` si ferma a metà:** ogni file riuscito resta applicato (registrato in `supabase_migrations.schema_migrations`), quello fallito è annullato per intero. Leggi l'errore, correggi la causa (o il file, se non è mai stato applicato altrove) e rilancia `supabase db push`, che riprende dal file fallito. **Mai `supabase db reset` su un progetto con dati: si corregge in avanti.** Punti dove un errore è plausibile sul progetto reale: 0010 (`drop constraint profiles_check`, se il vincolo è stato toccato a mano), 0015 (bucket e policy su `storage.objects`: se il ruolo delle migrazioni non può crearli, creali dalla Dashboard e rendi tollerante la chiamata prima di rilanciare), 0004/0013 (`alter publication supabase_realtime`). Finché `migration list` non arriva a 0018 **non usare la pagina Promozioni** (fra 0015 e 0016 manca `fail_outbox`). Per tornare davvero indietro (non ci sono migrazioni «down»): progetto di prova → ricrealo; con dati → ripristina il dump del passo 2 (o il backup giornaliero/PITR) in un progetto nuovo e ridistribuisci la `send-push` della versione precedente. Il valore `rider` dell'enum (0009) non si toglie ed è innocuo.
+- [ ] Dopo l'installazione: `select jobname, schedule, active from cron.job;` → 6 job; dopo 2–3 minuti `select status, return_message from cron.job_run_details order by start_time desc limit 20;` senza errori.
+- [ ] pg_net: dopo un ordine di prova `select id, status_code, error_msg from net._http_response order by id desc limit 5;` mostra 200 da `send-push` (non 401/404).
+- [ ] Vault (se usato): `select name from vault.secrets order by name;` (solo i nomi), poi `select public.request_push_drain('test');` dallo SQL editor restituisce `true`.
+- [ ] Storage: `select id, public, file_size_limit, allowed_mime_types from storage.buckets where id = 'promo-images';` → `true`, 2097152, i 3 tipi; `select policyname from pg_policies where tablename = 'objects' and policyname like 'promo_images%';` → 4 righe.
+- [ ] Realtime: `select tablename from pg_publication_tables where pubname = 'supabase_realtime';` contiene `orders` e `rider_locations`.
+- [ ] RPC con JWT veri: `location_riders()` come staff di Lequile restituisce solo i rider di Lequile (solo id, nome e sede), come cliente `forbidden`; `close_rider_shift` come staff di un'altra sede `forbidden`.
+
+**Pannello Fase 1b (promozioni, rider, mappa)**
+- [ ] Pagina **Rider** con utenti reali: lo staff di Lequile vede solo turni, consegne e **nomi** (`location_riders()`) dei rider di Lequile; l'admin vede tutte le sedi e filtra per sede; i turni chiusi degli ultimi 7 giorni compaiono (filtro `.or(ended_at.is.null,started_at.gte."…Z")`); «Rilascia consegna» e «Chiudi turno» funzionano con la conferma e il turno chiuso è quello mostrato.
+- [ ] Realtime su `rider_locations` e `orders` ricevuto dallo staff (posizione inserita via SQL o con l'app rider quando ci sarà → marker spostato sulla Mappa entro pochi secondi); spegnendo la rete il polling di riserva aggiorna; passando a un'altra sezione e tornando non si accumulano richieste (pannello del browser → Rete).
+- [ ] **CSV** del report aperto davvero in **Excel e LibreOffice in italiano**: colonne separate da `;`, accenti e `€` corretti, una cella `=1+1` (nome cliente di prova) mostrata come testo.
+- [ ] Salvataggio del file: sul **web** parte un download; sul **tablet Android** si apre «Salva come» di sistema e il file finisce nella cartella scelta, senza richieste di permessi; l'esito compare nella finestra del report.
+- [ ] **Mappa** con un `MAP_TILE_URL` reale (chiave limitata al dominio del pannello o all'app): tessere, marker, attribuzione «© OpenStreetMap contributors» e quella del fornitore; con una chiave sbagliata compare «La mappa non si carica…»; senza variabile compare l'avviso con l'elenco e i link a Google Maps.
+- [ ] **Immagine dal pannello web**: caricamento nel bucket (CORS e Storage) come admin, anteprima nella finestra, salvataggio della bozza, immagine visibile nella notifica su un dispositivo; senza `promo_images_base_url` compare «Le immagini delle promozioni non sono configurate».
+- [ ] Promozioni: un invio con più di 500 destinatari (o una programmata) passa da «In invio»/«Programmata» a «Inviata» senza ricaricare la pagina (ricarico ogni 20 s) e senza falsi «sembra fermo».
+
 **Pannello**
 - [ ] Realtime: un ordine creato da un client compare nel pannello entro pochi secondi, senza ricaricare.
 - [ ] Audio: dopo il clic su «Attiva audio» l'avviso suona ogni 10 s finché c'è un ordine `nuovo`, anche se si è nella sezione Menu.
@@ -555,10 +575,11 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - **Rilascio insieme, prima la funzione:** le migrazioni 0013–0016 e la nuova versione di `send-push` vanno in produzione insieme, **`send-push` per prima** (`supabase functions deploy send-push`, poi `supabase db push`): una `send-push` vecchia chiuderebbe come inviate, senza spedirle, le righe `rider_near`, delivery e campagne. Query di recupero per le righe chiuse come `unknown kind`: «Notifiche push», punto 4.
 - **Promozioni (0015):** solo l'admin crea, modifica (solo le bozze), invia e annulla. Limite morbido: una promozione al giorno per cliente (finestra di 24 ore, conta l'accodamento): se qualche destinatario l'ha già ricevuta `send_campaign` risponde `frequency_limit_exceeded` con i conteggi e si procede solo con «Invia comunque» (`p_force`), registrato in `limit_overridden`; gli avvisi informativi non hanno limite. Una campagna **programmata** non forzata, all'orario d'invio, **salta** i clienti già raggiunti nelle 24 ore precedenti (conteggio in `skipped_recent`); forzata li include. Il consenso è per dispositivo: una promozione va a chi ha almeno un dispositivo con consenso e solo a quei dispositivi. Segmento con sede = clienti che hanno ordinato in quella sede. Il pannello deve mostrare `skipped_recent` (la conferma del committente su questo comportamento è ancora in sospeso). Il conteggio delle 24 ore è sull'accodamento, non sulla consegna (una riga ritentata o non consegnata conta lo stesso). Due invii contemporanei di promozioni diverse (anche con il job) sono serializzati da un lock consultivo, quindi il secondo vede i già raggiunti del primo. I lotti avanzano per id utente: un cliente registrato o che dà il consenso durante un invio in corso può restarne fuori (miglioria futura: fotografare i destinatari al primo lotto). Annullare una campagna in corso ferma i lotti successivi, non quelli già accodati. Un errore su una campagna nel job non blocca le altre (WARNING nel log, si ritenta al giro dopo); una programmata la cui immagine non è più valida all'orario viene annullata. Titolo ≤ 80 caratteri, testo ≤ 500, URL dell'immagine ≤ 2048.
 - **Pannello: promozioni, rider e mappa (Blocco D):**
-  - *Promozioni* (solo admin): bozza con tipo «Promozione» / «Avviso informativo» (con avvertenza: gli avvisi sono solo comunicazioni di servizio), titolo ≤ 80, testo ≤ 500, immagine facoltativa caricata nel bucket `promo-images` (JPG/PNG/WEBP ≤ 2 MB; serve `app.settings.promo_images_base_url` = URL pubblico del bucket, altrimenti il database rifiuta l'immagine), collegamento diretto scelto da un elenco chiuso (menu, menu di una sede, una novità, un prodotto, una promozione), destinatari «Tutti» / «Chi ha dato il consenso» con sede facoltativa, invio subito o programmato. «Invia» mostra prima il numero di destinatari (`preview_campaign`); se il server segnala il limite giornaliero compare «N clienti hanno già ricevuto una promozione nelle ultime 24 ore» con «Annulla» / «Invia comunque» (`send_campaign` con `p_force=true`). Per le programmate la stessa scelta si fa in anticipo (casella «Invia anche a chi…»); lo storico mostra destinatari, `skipped_recent`, «inviata comunque oltre il limite» e segnala un invio fermo da oltre 15 minuti.
-  - *Rider*: turni aperti con le consegne in corso, «Rilascia consegna» (`release_delivery`, il rider riceve `delivery_released`) e «Chiudi turno» (`close_shift`) con conferma, consegne senza rider o senza turno aperto, turni chiusi degli ultimi 7 giorni, report di turno (cliente, indirizzo, orari, durata, totale, contanti/POS/non indicato, annullate/in corso) ed **esportazione CSV** (separatore `;`, UTF-8 con BOM, celle che iniziano con `= + - @` precedute da apostrofo contro la formula injection). Il file si salva con la finestra «Salva come» del sistema: sul web è un download, su Android il selettore di documenti di sistema (nessun permesso di archiviazione).
+  - *Promozioni* (solo admin): bozza con tipo «Promozione» / «Avviso informativo» (con avvertenza: gli avvisi sono solo comunicazioni di servizio), titolo ≤ 80, testo ≤ 500, immagine facoltativa caricata nel bucket `promo-images` (JPG/PNG/WEBP ≤ 2 MB; serve `app.settings.promo_images_base_url` = URL pubblico del bucket, altrimenti il database rifiuta l'immagine), collegamento diretto scelto da un elenco chiuso (menu, menu di una sede, una novità, un prodotto, una promozione), destinatari «Tutti» / «Chi ha dato il consenso» con sede facoltativa, invio subito o programmato. «Invia» mostra prima il numero di destinatari (`preview_campaign`); se il server segnala il limite giornaliero compare «N clienti hanno già ricevuto una promozione nelle ultime 24 ore» con «Annulla» / «Invia comunque» (`send_campaign` con `p_force=true`). Per ogni promozione con un orario la stessa scelta si fa in anticipo (casella «Invia anche a chi…»), qualunque cosa dica l'orologio del tablet: se parte subito o all'orario lo decide il server. Lo storico mostra destinatari, `skipped_recent`, «inviata comunque oltre il limite» e segnala un invio fermo da oltre 15 minuti (valutato sull'ultima lettura riuscita, non sull'ora attuale). L'elenco ha «Aggiorna» e si rilegge da solo ogni 20 s finché c'è un invio in corso o programmato, solo con la sezione visibile. Senza `promo_images_base_url` (impostazione o Vault) il salvataggio di una promozione con immagine risponde «Le immagini delle promozioni non sono configurate» (`images_not_configured`, 0018); il file già caricato resta nel bucket. Formato e dimensione dell'immagine si controllano prima di leggerla in memoria.
+  - *Rider*: turni aperti con le consegne in corso, «Rilascia consegna» (`release_delivery`, il rider riceve `delivery_released`) e «Chiudi turno» (`close_rider_shift`, 0018: chiude esattamente il turno mostrato; se nel frattempo il rider l'ha chiuso e ne ha aperto un altro risponde «nessun turno aperto» e il nuovo resta aperto) con conferma, consegne senza rider o senza turno aperto, turni chiusi degli ultimi 7 giorni, report di turno (cliente, indirizzo, orari, durata, totale, contanti/POS/non indicato, annullate/in corso) ed **esportazione CSV** (separatore `;`, UTF-8 con BOM, celle che iniziano, anche dopo spazi, con `= + - @`, tabulazione o ritorno a capo precedute da apostrofo contro la formula injection). Il file si salva con la finestra «Salva come» del sistema: sul web è un download, su Android il selettore di documenti di sistema (nessun permesso di archiviazione); l'esito («Report salvato» / «Impossibile salvare il file») compare nella finestra del report.
   - **Nomi dei rider (0017):** il pannello li legge con `location_riders()`, che restituisce solo id, nome e sede: lo staff riceve i rider della propria sede, l'admin quelli di tutte. Se la funzione manca o la chiamata fallisce (per esempio un pannello nuovo su un database senza 0017), la pagina funziona lo stesso e mostra un codice breve («Rider 1a2b3c») al posto del nome.
-  - *Mappa*: consegne in corso con marker di destinazione (`dest_lat/dest_lng`) e del rider (`rider_locations`), aggiornamento in tempo reale (Realtime su `orders` e `rider_locations`) con polling di riserva ogni 15 s, collegamenti a Google Maps; senza `MAP_TILE_URL` solo l'elenco (sezione 9).
+  - *Mappa*: consegne in corso con marker di destinazione (`dest_lat/dest_lng`) e del rider (`rider_locations`), aggiornamento in tempo reale (Realtime su `orders` e `rider_locations`) con polling di riserva ogni 15 s, collegamenti a Google Maps; senza `MAP_TILE_URL` solo l'elenco (sezione 9). Sono rifiutati gli URL dei server di OpenStreetMap (ogni host con l'etichetta `openstreetmap`, `osm.org` e sottodomini, anche con porta o punto finale) e quelli con credenziali o caratteri codificati nell'host. Se le tessere non si caricano (chiave errata o scaduta) compare «La mappa non si carica…» e resta l'elenco. L'attribuzione è un link anche per le tecnologie assistive.
+  - *Aggiornamenti di Rider e Mappa*: al massimo un caricamento ogni 2,5 s e mai due insieme (i segnali Realtime ravvicinati si raggruppano); con la sezione nascosta niente caricamenti, polling né canale Realtime (si riprende tornando visibile); la Mappa a una posizione nuova rilegge solo `rider_locations`, la pagina Rider non ascolta le posizioni.
 - **Registro dei consensi (`consent_log`):** registra ogni concessione/ritiro del consenso marketing su un dispositivo dell'app clienti (anche con `register_push_token`), con la versione dell'informativa da `app.settings.marketing_policy_version`; non registra il passaggio del dispositivo a un altro utente né la cancellazione del token (logout), che non sono ritiri; con l'account cancellato si cancella anche il registro. Per un audit lo **stato attuale** del consenso si legge da `push_tokens.marketing_consent`, non dall'ultima riga del registro (dopo logout e nuovo accesso senza consenso il registro resta a «concesso» ma il nuovo token non ha consenso).
 - **Avvisi ai rider (0016):** `delivery_available` va ai rider con turno aperto nella sede dell'ordine e un token dell'app rider, una sola volta per rider e ordine (dopo un rilascio lo riceve solo chi entra in turno dopo); i rider già avvisati vedono la consegna di nuovo libera solo nell'elenco dell'app. `delivery_cancelled` avvisa il rider quando lo staff annulla la consegna che sta portando; `delivery_released` lo avvisa quando lo staff o l'admin gliela rilascia (il rilascio fatto dal rider stesso non manda nulla). Un avviso `delivery_available` già mostrato resta sul telefono anche se nel frattempo un altro rider ha preso l'ordine, e un rider che apre il turno dopo il passaggio a `pronto` non viene avvisato: l'elenco dell'app è la fonte di verità (Fase 3; rimedio possibile: una notifica con lo stesso tag che sostituisce la precedente).
 - **Consegne simultanee (giri):** non sono limitate, per scelta. Rischio residuo: se l'app del rider inviasse la posizione per tutte le consegne in corso, il cliente A vedrebbe il rider mentre consegna a B. Mitigazione prevista: in Fase 3 l'app rider invia la posizione solo per la consegna corrente (la prossima in navigazione); in Fase 2 l'app clienti mostra la mappa solo quando il rider è in consegna per quell'ordine.
