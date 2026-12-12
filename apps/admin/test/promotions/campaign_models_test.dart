@@ -146,7 +146,10 @@ void main() {
   test('describeCampaignError: codici noti, mai testo grezzo', () {
     PostgrestException e(String m, [String code = 'P0001']) => PostgrestException(message: m, code: code);
     expect(describeCampaignError(e('invalid_status')), 'La promozione è già stata inviata o annullata: aggiorna l\'elenco');
-    expect(describeCampaignError(e('invalid_image_url')), 'Immagine non valida: caricala di nuovo');
+    expect(describeCampaignError(e('invalid_image_url')),
+        'Immagine non accettata: caricala di nuovo. Se succede ancora, salva senza immagine e avvisa chi gestisce il sistema');
+    expect(describeCampaignError(e('images_not_configured')),
+        'Le immagini delle promozioni non sono configurate: salva senza immagine e avvisa chi gestisce il sistema');
     expect(describeCampaignError(e('invalid_deep_link')), 'Collegamento non valido: sceglilo di nuovo');
     expect(describeCampaignError(e('forbidden')), 'Operazione non consentita');
     expect(describeCampaignError(e('violates check constraint "x"', '23514')), 'Valore fuori dai limiti consentiti');

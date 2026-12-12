@@ -63,7 +63,7 @@ Future<void> runSendFlow(
 }
 
 /// Conferma con l'anteprima del conteggio. Restituisce null se annullata, altrimenti il
-/// valore di `force` da inviare (vero solo per una programmata con "includi" spuntato).
+/// valore di `force` da inviare (vero solo per una promozione con orario e "includi" spuntato).
 class SendConfirmDialog extends StatefulWidget {
   const SendConfirmDialog({super.key, required this.campaign, required this.audience, required this.now});
 
@@ -71,12 +71,15 @@ class SendConfirmDialog extends StatefulWidget {
   final Audience audience;
   final DateTime now;
 
-  static Future<bool?> show(BuildContext context,
-          {required Campaign campaign, required Audience audience, required DateTime now}) =>
-      showDialog<bool>(
-        context: context,
-        builder: (_) => SendConfirmDialog(campaign: campaign, audience: audience, now: now),
-      );
+  static Future<bool?> show(
+    BuildContext context, {
+    required Campaign campaign,
+    required Audience audience,
+    required DateTime now,
+  }) => showDialog<bool>(
+    context: context,
+    builder: (_) => SendConfirmDialog(campaign: campaign, audience: audience, now: now),
+  );
 
   @override
   State<SendConfirmDialog> createState() => _SendConfirmDialogState();
@@ -90,8 +93,12 @@ class _SendConfirmDialogState extends State<SendConfirmDialog> {
     final c = widget.campaign;
     final a = widget.audience;
     final at = c.scheduledAt;
+    // Solo per il testo: se partirà subito o all'orario lo decide il SERVER (send_campaign);
+    // la scelta sul limite si mostra per ogni promozione con un orario, qualunque sia
+    // l'orologio di questo dispositivo (§19, M3).
     final scheduled = at != null && at.isAfter(widget.now);
     final promo = c.kind == CampaignKind.promotion;
+    final askForce = promo && at != null;
     return AlertDialog(
       title: Text('${scheduled ? 'Programmare' : 'Inviare'} «${c.title}»?'),
       content: SizedBox(
@@ -102,26 +109,31 @@ class _SendConfirmDialogState extends State<SendConfirmDialog> {
           children: [
             Text('${c.kind.label} · ${c.segment.label}'),
             const SizedBox(height: 8),
-            Text(a.recipients == 0
-                ? 'Nessun destinatario al momento.'
-                : 'Destinatari: ${a.recipients} ${a.recipients == 1 ? 'cliente' : 'clienti'}'),
+            Text(
+              a.recipients == 0
+                  ? 'Nessun destinatario al momento.'
+                  : 'Destinatari: ${a.recipients} ${a.recipients == 1 ? 'cliente' : 'clienti'}',
+            ),
             if (promo && !scheduled && a.alreadyReceived24h > 0)
               Text('Di questi, ${a.alreadyReceived24h} hanno già ricevuto una promozione nelle ultime 24 ore.'),
             if (at != null && !scheduled)
-              Text('L\'orario programmato è già passato (${formatNewsDate(at)}): l\'invio parte subito.'),
+              Text(
+                'L\'orario programmato (${formatNewsDate(at)}) risulta già passato: in quel caso l\'invio '
+                'parte subito.',
+              ),
             if (scheduled) ...[
               const SizedBox(height: 8),
               Text('Verrà inviata il ${_dayAt(at)}. I destinatari si contano di nuovo all\'orario d\'invio.'),
-              if (promo)
-                CheckboxListTile(
-                  key: const ValueKey('force-scheduled'),
-                  contentPadding: EdgeInsets.zero,
-                  value: _includeRecent,
-                  onChanged: (v) => setState(() => _includeRecent = v ?? false),
-                  title: const Text('Invia anche a chi avrà già ricevuto una promozione nelle 24 ore precedenti'),
-                  subtitle: const Text('Se non lo spunti, all\'orario d\'invio quei clienti verranno saltati.'),
-                ),
             ],
+            if (askForce)
+              CheckboxListTile(
+                key: const ValueKey('force-scheduled'),
+                contentPadding: EdgeInsets.zero,
+                value: _includeRecent,
+                onChanged: (v) => setState(() => _includeRecent = v ?? false),
+                title: const Text('Invia anche a chi avrà già ricevuto una promozione nelle 24 ore precedenti'),
+                subtitle: const Text('Se non lo spunti, all\'orario d\'invio quei clienti verranno saltati.'),
+              ),
           ],
         ),
       ),
@@ -129,7 +141,7 @@ class _SendConfirmDialogState extends State<SendConfirmDialog> {
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Annulla')),
         FilledButton(
           key: const ValueKey('confirm-send'),
-          onPressed: () => Navigator.of(context).pop(scheduled && promo && _includeRecent),
+          onPressed: () => Navigator.of(context).pop(askForce && _includeRecent),
           child: Text(scheduled ? 'Programma' : 'Invia'),
         ),
       ],
@@ -144,7 +156,11 @@ class LimitDialog extends StatelessWidget {
   final Audience? counts;
 
   static Future<bool> show(BuildContext context, Audience? counts) async =>
-      await showDialog<bool>(context: context, builder: (_) => LimitDialog(counts: counts)) == true;
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => LimitDialog(counts: counts),
+      ) ==
+      true;
 
   @override
   Widget build(BuildContext context) {
@@ -157,8 +173,10 @@ class LimitDialog extends StatelessWidget {
         children: [
           Text(alreadyReceivedText(counts)),
           const SizedBox(height: 8),
-          Text('Il limite di una promozione al giorno è un avviso, non un blocco: puoi annullare '
-              'oppure inviare comunque${total == null ? '' : ' a tutti i $total destinatari'}.'),
+          Text(
+            'Il limite di una promozione al giorno è un avviso, non un blocco: puoi annullare '
+            'oppure inviare comunque${total == null ? '' : ' a tutti i $total destinatari'}.',
+          ),
         ],
       ),
       actions: [

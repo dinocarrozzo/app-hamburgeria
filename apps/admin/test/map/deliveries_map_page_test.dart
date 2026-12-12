@@ -26,12 +26,16 @@ final _png = Uint8List.fromList(const [
 ]);
 
 class FakeTileProvider extends TileProvider {
+  FakeTileProvider({this.broken = false});
+
+  /// Tessere che non si caricano (chiave errata o scaduta).
+  final bool broken;
   final List<TileCoordinates> requested = [];
 
   @override
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
     requested.add(coordinates);
-    return MemoryImage(_png);
+    return MemoryImage(broken ? Uint8List.fromList([0, 1, 2, 3]) : _png);
   }
 }
 
@@ -94,9 +98,72 @@ void main() {
         'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
         'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
         'https://a.TILE.OpenStreetMap.org/{z}/{x}/{y}.png',
+        'https://tile.openstreetmap.org./{z}/{x}/{y}.png',
+        'https://tile.openstreetmap.org:443/{z}/{x}/{y}.png',
+        'https://tile.osm.org/{z}/{x}/{y}.png',
+        'https://osm.org/{z}/{x}/{y}.png',
+        'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
+        'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
       ]) {
         expect(parseMapTileConfig(u, '').problem, MapConfigProblem.publicOsm, reason: u);
       }
+    });
+    test('autorità ambigue rifiutate: credenziali, caratteri codificati, host vuoto', () {
+      for (final u in [
+        'https://x@tile.openstreetmap.org/{z}/{x}/{y}.png',
+        'https://user:pw@tiles.example.com/{z}/{x}/{y}.png',
+        'https://tile%2eopenstreetmap.org/{z}/{x}/{y}.png',
+        'https://:443/{z}/{x}/{y}.png',
+        'https://./{z}/{x}/{y}.png',
+      ]) {
+        expect(parseMapTileConfig(u, '').problem, MapConfigProblem.invalid, reason: u);
+      }
+    });
+    test('fornitori legittimi accettati (anche con {s}, porta e punto finale)', () {
+      for (final u in [
+        'https://api.maptiler.com/maps/streets/{z}/{x}/{y}.png?key=abc',
+        'https://{s}.tiles.example.com:8443/{z}/{x}/{y}.png',
+        'https://tiles.example.com./{z}/{x}/{y}.png',
+        'https://openstreetmapper.example.com/{z}/{x}/{y}.png',
+      ]) {
+        expect(parseMapTileConfig(u, '').problem, isNull, reason: u);
+      }
+    });
+  });
+
+  group('tessere e attribuzione', () {
+    testWidgets('tessere che non si caricano: avviso comprensibile, l\'elenco resta', (tester) async {
+      final repo = FakeRidersRepository(deliveries: [delivery('o1', lat: 40.3, lng: 18.1)]);
+      await tester.runAsync(() async {
+        await pumpMap(tester, repo: repo, tiles: FakeTileProvider(broken: true));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(key('tiles-error'), findsOneWidget);
+      expect(find.textContaining('La mappa non si carica'), findsOneWidget);
+      expect(key('map-delivery-o1'), findsOneWidget);
+    });
+
+    testWidgets('tessere caricate: nessun avviso', (tester) async {
+      final repo = FakeRidersRepository(deliveries: [delivery('o1', lat: 40.3, lng: 18.1)]);
+      await tester.runAsync(() async {
+        await pumpMap(tester, repo: repo);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pump();
+      expect(key('tiles-error'), findsNothing);
+    });
+
+    testWidgets('attribuzione: è un link per le tecnologie assistive', (tester) async {
+      final handle = tester.ensureSemantics();
+      final repo = FakeRidersRepository(deliveries: [delivery('o1', lat: 40.3, lng: 18.1)]);
+      final (_, opener) = await pumpMap(tester, repo: repo);
+      expect(tester.getSemantics(key('map-attribution-link')), isSemantics(isLink: true, hasTapAction: true));
+      await tester.tap(key('map-attribution-link'));
+      await tester.pump();
+      expect(opener.opened.single.toString(), 'https://www.openstreetmap.org/copyright');
+      handle.dispose();
     });
   });
 

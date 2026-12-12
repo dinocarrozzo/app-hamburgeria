@@ -104,9 +104,10 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
   Future<void> _pickImage() async {
     final picked = await ref.read(imagePickerSourceProvider).pick();
     if (picked == null || !mounted) return;
-    final error = promoImageError(picked.name, picked.bytes.length);
-    if (error != null) {
-      setState(() => _imageError = error);
+    // formato e dimensione nota PRIMA di leggere il file (un file enorme non entra in memoria)
+    final early = promoImageError(picked.name, picked.length ?? 1);
+    if (early != null) {
+      setState(() => _imageError = early);
       return;
     }
     setState(() {
@@ -114,9 +115,14 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
       _imageError = null;
     });
     try {
-      final url = await ref
-          .read(campaignsRepositoryProvider)
-          .uploadImage(picked.bytes, imageExtension(picked.name)!);
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      final error = promoImageError(picked.name, bytes.length);
+      if (error != null) {
+        setState(() => _imageError = error);
+        return;
+      }
+      final url = await ref.read(campaignsRepositoryProvider).uploadImage(bytes, imageExtension(picked.name)!);
       if (mounted) setState(() => _imageUrl = url);
     } catch (e) {
       if (mounted) setState(() => _imageError = describeCampaignError(e));

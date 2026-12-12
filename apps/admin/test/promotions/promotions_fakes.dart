@@ -157,7 +157,9 @@ Future<FakeCampaignsRepository> pumpPromotions(WidgetTester tester,
     {Profile profile = adminProfile,
     FakeCampaignsRepository? repo,
     FakePickers? pickers,
-    FakeImagePicker? images}) async {
+    FakeImagePicker? images,
+    DateTime Function()? clock,
+    ValueNotifier<bool>? visible}) async {
   final r = repo ?? FakeCampaignsRepository();
   tester.view.physicalSize = const Size(1280, 3000);
   tester.view.devicePixelRatio = 1;
@@ -166,11 +168,20 @@ Future<FakeCampaignsRepository> pumpPromotions(WidgetTester tester,
     overrides: [
       campaignsRepositoryProvider.overrideWithValue(r),
       currentProfileProvider.overrideWithValue(AsyncValue.data(profile)),
-      clockProvider.overrideWithValue(() => fixedNow),
+      clockProvider.overrideWithValue(clock ?? () => fixedNow),
       if (pickers != null) newsPickersProvider.overrideWithValue(pickers),
       imagePickerSourceProvider.overrideWithValue(images ?? FakeImagePicker()),
     ],
-    child: const MaterialApp(home: Scaffold(body: PromotionsPage())),
+    child: MaterialApp(
+      home: Scaffold(
+        body: visible == null
+            ? const PromotionsPage()
+            : ValueListenableBuilder<bool>(
+                valueListenable: visible,
+                builder: (_, v, _) => IndexedStack(index: v ? 0 : 1, children: const [PromotionsPage(), SizedBox()]),
+              ),
+      ),
+    ),
   ));
   await tester.pumpAndSettle();
   return r;

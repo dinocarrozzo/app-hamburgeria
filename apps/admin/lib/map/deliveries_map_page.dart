@@ -54,6 +54,21 @@ class _DeliveriesMapViewState extends ConsumerState<DeliveriesMapView> {
   /// non preme "Mostra tutte").
   bool _userMoved = false;
 
+  /// Tessere non caricate (chiave errata o scaduta, fornitore irraggiungibile): oltre una
+  /// soglia si avvisa (§19, M6).
+  int _tileErrors = 0;
+  bool _tilesBroken = false;
+  static const _tileErrorThreshold = 3;
+
+  void _onTileError() {
+    if (_tilesBroken || ++_tileErrors < _tileErrorThreshold) return;
+    _tilesBroken = true;
+    // il callback arriva durante la costruzione dei livelli: aggiorna dopo il frame
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
   static List<LatLng> _points(RidersOverview data) => [
         for (final d in data.deliveries) ...[
           if (d.hasDestination) LatLng(d.destLat!, d.destLng!),
@@ -217,6 +232,7 @@ class _DeliveriesMapViewState extends ConsumerState<DeliveriesMapView> {
           urlTemplate: config.urlTemplate,
           userAgentPackageName: 'it.hamburgeria.staff',
           tileProvider: tileProvider,
+          errorTileCallback: (_, _, _) => _onTileError(),
         ),
         MarkerLayer(markers: [
           for (final d in data.deliveries) ...[
@@ -262,9 +278,37 @@ class _DeliveriesMapViewState extends ConsumerState<DeliveriesMapView> {
             ),
           ),
         ),
+        if (_tilesBroken)
+          Align(
+            alignment: Alignment.topLeft,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Card(
+                key: const ValueKey('tiles-error'),
+                color: scheme.errorContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: Text(
+                      'La mappa non si carica: controlla il fornitore delle mappe (chi installa l\'app). '
+                      'Intanto usa l\'elenco con i link a Google Maps.',
+                      style: TextStyle(color: scheme.onErrorContainer),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         Align(
           alignment: Alignment.bottomRight,
-          child: GestureDetector(
+          // link per le tecnologie assistive (§19, M9)
+          child: Semantics(
+            key: const ValueKey('map-attribution-link'),
+            link: true,
+            linkUrl: Uri.https('www.openstreetmap.org', '/copyright'),
+            onTap: () => _open(Uri.https('www.openstreetmap.org', '/copyright')),
+            child: GestureDetector(
             onTap: () => _open(Uri.https('www.openstreetmap.org', '/copyright')),
             child: ColoredBox(
               color: scheme.surface.withValues(alpha: 0.85),
@@ -280,6 +324,7 @@ class _DeliveriesMapViewState extends ConsumerState<DeliveriesMapView> {
                 ),
               ),
             ),
+          ),
           ),
         ),
       ],

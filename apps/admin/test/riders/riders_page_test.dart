@@ -273,6 +273,8 @@ void main() {
       final text = utf8.decode(f.bytes.sublist(3));
       expect(text, contains("'=SOMMA(A1)"));
       expect(text, contains('Rider;Luca'));
+      // avviso DENTRO la finestra (una SnackBar resterebbe dietro la barriera del dialogo)
+      expect(find.descendant(of: find.byType(AlertDialog), matching: key('export-status')), findsOneWidget);
       expect(find.text('Report salvato'), findsOneWidget);
     });
 
@@ -282,9 +284,11 @@ void main() {
       await tapAndSettle(tester, key('report-s1'));
       await tapAndSettle(tester, key('export-csv'));
       expect(find.text('Report salvato'), findsNothing);
+      expect(key('export-status'), findsNothing);
       saver.error = StateError('disco');
       await tapAndSettle(tester, key('export-csv'));
-      expect(find.text('Impossibile salvare il file'), findsOneWidget);
+      expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Impossibile salvare il file')),
+          findsOneWidget);
     });
 
     testWidgets('errore del report: messaggio, nessun dato', (tester) async {

@@ -345,7 +345,11 @@ const _campaignErrors = {
   'forbidden': 'Operazione non consentita',
   'campaign_not_found': 'Promozione non trovata: aggiorna l\'elenco',
   'invalid_status': 'La promozione è già stata inviata o annullata: aggiorna l\'elenco',
-  'invalid_image_url': 'Immagine non valida: caricala di nuovo',
+  'invalid_image_url':
+      'Immagine non accettata: caricala di nuovo. Se succede ancora, salva senza immagine e avvisa chi gestisce il sistema',
+  // 0018: manca promo_images_base_url (né impostazione né Vault)
+  'images_not_configured':
+      'Le immagini delle promozioni non sono configurate: salva senza immagine e avvisa chi gestisce il sistema',
   'invalid_deep_link': 'Collegamento non valido: sceglilo di nuovo',
   'invalid_segment': 'Destinatari non validi',
   'frequency_limit_exceeded': 'Limite giornaliero delle promozioni raggiunto',

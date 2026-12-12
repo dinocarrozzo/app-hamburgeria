@@ -15,6 +15,9 @@ import 'campaigns_repository.dart';
 /// Un invio in corso da più di così senza concludersi è segnalato (job dei lotti fermo?).
 const _stuckAfter = Duration(minutes: 15);
 
+/// Ricarico automatico dell'elenco finché c'è un invio in corso o programmato (§19, I1).
+const autoRefreshInterval = Duration(seconds: 20);
+
 /// Sezione "Promozioni" (registrata in `main.dart`). Solo admin: per gli altri profili
 /// nessun controllo, solo "Non autorizzato".
 class PromotionsPage extends ConsumerWidget {
@@ -44,11 +47,49 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
   List<Campaign> _items = const [];
   LinkTargets _targets = const LinkTargets();
 
+  /// Ora dell'ultima lettura riuscita dell'elenco: «sembra fermo» si valuta su questa, non
+  /// sull'ora attuale, così dati vecchi non danno falsi allarmi.
+  DateTime? _loadedAt;
+  Timer? _autoRefresh;
+  bool _visible = true;
+
   @override
   void initState() {
     super.initState();
     _repo = ref.read(campaignsRepositoryProvider);
     unawaited(_load());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // sezione nascosta nella shell (IndexedStack): niente ricarichi; tornando visibile si rilegge
+    final visible = Visibility.of(context);
+    if (visible == _visible) {
+      _autoRefresh ??= Timer.periodic(autoRefreshInterval, (_) => _autoTick());
+      return;
+    }
+    _visible = visible;
+    _autoRefresh?.cancel();
+    _autoRefresh = null;
+    if (visible) {
+      _autoRefresh = Timer.periodic(autoRefreshInterval, (_) => _autoTick());
+      if (!_loading && !_loadError) unawaited(_reloadList(silent: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoRefresh?.cancel();
+    super.dispose();
+  }
+
+  bool get _hasActive =>
+      _items.any((c) => c.status == CampaignStatus.sending || c.status == CampaignStatus.scheduled);
+
+  void _autoTick() {
+    if (!mounted || !_visible || _busy || _loading || _loadError || !_hasActive) return;
+    unawaited(_reloadList(silent: true));
   }
 
   Future<void> _load() async {
@@ -62,6 +103,7 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
       setState(() {
         _items = results[0] as List<Campaign>;
         _targets = results[1] as LinkTargets;
+        _loadedAt = ref.read(clockProvider)();
         _loading = false;
       });
     } catch (_) {
@@ -73,12 +115,18 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
     }
   }
 
-  Future<void> _reloadList() async {
+  /// Rilegge l'elenco; [silent] (ricarico automatico): un errore non mostra avvisi.
+  Future<void> _reloadList({bool silent = false}) async {
     try {
       final items = await _repo.list();
-      if (mounted) setState(() => _items = items);
+      if (mounted) {
+        setState(() {
+          _items = items;
+          _loadedAt = ref.read(clockProvider)();
+        });
+      }
     } catch (_) {
-      if (mounted) _snack("Impossibile aggiornare l'elenco. Riprova.");
+      if (mounted && !silent) _snack("Impossibile aggiornare l'elenco. Riprova.");
     }
   }
 
@@ -152,7 +200,7 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
       );
     }
     final text = Theme.of(context).textTheme;
-    final now = ref.watch(clockProvider)();
+    final now = _loadedAt ?? ref.watch(clockProvider)();
     final pending = [for (final c in _items) if (!c.status.isHistory) c];
     final history = [for (final c in _items) if (c.status.isHistory) c];
     return ListView(
@@ -163,6 +211,13 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
             Expanded(
               child: Text('Promozioni', style: text.headlineMedium?.copyWith(fontWeight: FontWeight.bold)),
             ),
+            IconButton(
+              key: const ValueKey('campaigns-refresh'),
+              tooltip: 'Aggiorna',
+              onPressed: _busy ? null : () => _reloadList(),
+              icon: const Icon(Icons.refresh),
+            ),
+            const SizedBox(width: 8),
             FilledButton.icon(
               key: const ValueKey('add-campaign'),
               onPressed: _busy ? null : () => _edit(),

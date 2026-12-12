@@ -52,12 +52,23 @@ class UrlLauncherLinkOpener implements LinkOpener {
 
 final linkOpenerProvider = Provider<LinkOpener>((ref) => const UrlLauncherLinkOpener());
 
-/// Immagine scelta dal dispositivo.
+/// Immagine scelta dal dispositivo. La dimensione ([length]) è quella nota al selettore, se c'è:
+/// si controlla PRIMA di leggere il file in memoria (§19, M2); i byte si leggono con
+/// [readAsBytes] solo dopo.
 class PickedImage {
-  const PickedImage({required this.bytes, required this.name});
+  /// Immagine già in memoria.
+  PickedImage({required Uint8List bytes, required this.name})
+      : length = bytes.length,
+        read = (() async => bytes);
 
-  final Uint8List bytes;
+  /// Immagine da leggere su richiesta; [length] null se il selettore non la conosce.
+  PickedImage.lazy({required this.name, required this.length, required this.read});
+
   final String name;
+  final int? length;
+  final Future<Uint8List> Function() read;
+
+  Future<Uint8List> readAsBytes() => read();
 }
 
 /// Sceglie un'immagine (galleria/file del tablet o del computer). Nessun permesso: su Android
@@ -78,7 +89,8 @@ class FilePickerImageSource implements ImagePickerSource {
       allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
     );
     if (file == null) return null;
-    return PickedImage(bytes: await file.readAsBytes(), name: file.name);
+    // dimensione dal risultato del selettore (nessuna lettura); i byte solo se serve
+    return PickedImage.lazy(name: file.name, length: file.lengthSync(), read: file.readAsBytes);
   }
 }
 

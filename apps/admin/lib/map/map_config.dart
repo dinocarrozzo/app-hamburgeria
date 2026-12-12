@@ -41,8 +41,18 @@ MapTileConfig parseMapTileConfig(String rawUrl, String rawAttribution) {
   final match = RegExp(r'^https://([^/?#\s]+)/\S*$', caseSensitive: false).firstMatch(url);
   final valid = match != null && url.contains('{z}') && url.contains('{x}') && url.contains('{y}');
   if (!valid) return const MapTileConfig(problem: MapConfigProblem.invalid);
-  final host = match.group(1)!.toLowerCase().split(':').first;
-  if (host == 'tile.openstreetmap.org' || host.endsWith('.tile.openstreetmap.org')) {
+  // Autorità: solo host (lettere, cifre, . - _ e segnaposto {s}) con porta facoltativa; niente
+  // credenziali (@), caratteri codificati (%) o host vuoti (§19, M5).
+  final authority = RegExp(r'^([a-z0-9{}._-]+)(:[0-9]{1,5})?$').firstMatch(match.group(1)!.toLowerCase());
+  if (authority == null) return const MapTileConfig(problem: MapConfigProblem.invalid);
+  final host = authority.group(1)!.replaceAll(RegExp(r'\.+$'), '');
+  if (host.isEmpty || host.startsWith('.') || host.contains('..')) {
+    return const MapTileConfig(problem: MapConfigProblem.invalid);
+  }
+  // Server pubblici/comunitari di OpenStreetMap (policy d'uso): ogni host con un'etichetta
+  // "openstreetmap" (tile.openstreetmap.org/.de/.fr…) e osm.org con i sottodomini.
+  final labels = host.split('.');
+  if (labels.contains('openstreetmap') || host == 'osm.org' || host.endsWith('.osm.org')) {
     return const MapTileConfig(problem: MapConfigProblem.publicOsm);
   }
   return MapTileConfig(urlTemplate: url, providerAttribution: attribution);

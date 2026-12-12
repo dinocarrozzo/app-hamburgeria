@@ -80,6 +80,79 @@ void main() {
       expect(inKey('campaign-ok', find.textContaining('L\'invio sembra fermo')), findsNothing);
     });
 
+    testWidgets('«Aggiorna» rilegge l\'elenco', (tester) async {
+      final repo = FakeCampaignsRepository(items: [campaign('c1', status: CampaignStatus.sending, sendStartedAt: fixedNow)]);
+      await pumpPromotions(tester, repo: repo);
+      final before = repo.listCalls;
+      repo.items = [campaign('c1', status: CampaignStatus.sent, sendStartedAt: fixedNow)];
+      await tapAndSettle(tester, key('campaigns-refresh'));
+      expect(repo.listCalls, before + 1);
+      expect(inKey('campaign-c1', find.text('Inviata')), findsOneWidget);
+    });
+
+    testWidgets('ricarico automatico ogni 20 s solo finché ci sono invii in corso o programmati', (tester) async {
+      final repo = FakeCampaignsRepository(items: [campaign('c1', status: CampaignStatus.sending, sendStartedAt: fixedNow)]);
+      await pumpPromotions(tester, repo: repo);
+      final before = repo.listCalls;
+      await tester.pump(const Duration(seconds: 19));
+      expect(repo.listCalls, before);
+      repo.items = [campaign('c1', status: CampaignStatus.sent, sendStartedAt: fixedNow)];
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(repo.listCalls, before + 1);
+      expect(inKey('campaign-c1', find.text('Inviata')), findsOneWidget);
+      await tester.pump(const Duration(minutes: 2));
+      expect(repo.listCalls, before + 1, reason: 'niente più in corso: nessun ricarico');
+    });
+
+    testWidgets('anche una programmata attiva il ricarico automatico; solo bozze no', (tester) async {
+      final repo = FakeCampaignsRepository(items: [
+        campaign('p', status: CampaignStatus.scheduled, scheduledAt: fixedNow.add(const Duration(hours: 1))),
+      ]);
+      await pumpPromotions(tester, repo: repo);
+      final before = repo.listCalls;
+      await tester.pump(const Duration(seconds: 20));
+      expect(repo.listCalls, before + 1);
+      repo.items = [campaign('b')];
+      await tester.pump(const Duration(seconds: 20));
+      final after = repo.listCalls;
+      await tester.pump(const Duration(minutes: 2));
+      expect(repo.listCalls, after);
+    });
+
+    testWidgets('sezione nascosta: nessun ricarico; tornando visibile rilegge subito', (tester) async {
+      final visible = ValueNotifier(true);
+      final repo = FakeCampaignsRepository(items: [campaign('c1', status: CampaignStatus.sending, sendStartedAt: fixedNow)]);
+      await pumpPromotions(tester, repo: repo, visible: visible);
+      visible.value = false;
+      await tester.pump();
+      final before = repo.listCalls;
+      await tester.pump(const Duration(minutes: 5));
+      expect(repo.listCalls, before);
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(repo.listCalls, before + 1);
+    });
+
+    testWidgets('dati non aggiornati (lettura fallita): nessun falso «sembra fermo»', (tester) async {
+      var now = fixedNow;
+      final repo = FakeCampaignsRepository(items: [
+        campaign('c1', status: CampaignStatus.sending, sendStartedAt: fixedNow.subtract(const Duration(minutes: 5))),
+      ]);
+      await pumpPromotions(tester, repo: repo, clock: () => now);
+      repo.loadError = StateError('rete');
+      now = fixedNow.add(const Duration(minutes: 20));
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(find.textContaining('L\'invio sembra fermo'), findsNothing,
+          reason: 'all\'ultima lettura l\'invio era partito da 5 minuti');
+      expect(find.textContaining('Impossibile aggiornare'), findsNothing, reason: 'il ricarico automatico fallisce in silenzio');
+      repo.loadError = null;
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(find.textContaining('L\'invio sembra fermo'), findsOneWidget, reason: 'letto ora: in invio da 25 minuti');
+    });
+
     testWidgets('errore di caricamento con Riprova', (tester) async {
       final repo = FakeCampaignsRepository(items: [campaign('c1')])..loadError = StateError('x');
       await pumpPromotions(tester, repo: repo);
@@ -268,6 +341,41 @@ void main() {
       expect(repo.uploads, isEmpty);
     });
 
+    testWidgets('dimensione nota dal selettore: un file troppo grande non viene letto in memoria', (tester) async {
+      var reads = 0;
+      final images = FakeImagePicker(PickedImage.lazy(
+        name: 'enorme.jpg',
+        length: 300 * 1024 * 1024,
+        read: () async {
+          reads++;
+          return Uint8List(1);
+        },
+      ));
+      final repo = await pumpPromotions(tester, images: images);
+      await openNew(tester);
+      await tapAndSettle(tester, key('upload-image'));
+      expect(find.text('Immagine troppo grande (massimo 2 MB)'), findsOneWidget);
+      expect(reads, 0);
+      expect(repo.uploads, isEmpty);
+      // formato non ammesso: nemmeno letto
+      images.result = PickedImage.lazy(name: 'a.gif', length: 10, read: () async {
+        reads++;
+        return Uint8List(10);
+      });
+      await tapAndSettle(tester, key('upload-image'));
+      expect(reads, 0);
+    });
+
+    testWidgets('dimensione non nota: si legge e si controlla la lunghezza letta', (tester) async {
+      final images = FakeImagePicker(
+          PickedImage.lazy(name: 'a.jpg', length: null, read: () async => Uint8List(maxImageBytes + 1)));
+      final repo = await pumpPromotions(tester, images: images);
+      await openNew(tester);
+      await tapAndSettle(tester, key('upload-image'));
+      expect(find.text('Immagine troppo grande (massimo 2 MB)'), findsOneWidget);
+      expect(repo.uploads, isEmpty);
+    });
+
     testWidgets('caricamento fallito: messaggio; salvataggio bloccato durante il caricamento', (tester) async {
       final images = FakeImagePicker(PickedImage(bytes: Uint8List(3), name: 'a.jpg'));
       final repo = FakeCampaignsRepository()..uploadGate = Completer();
@@ -376,13 +484,42 @@ void main() {
         expect(key('force-scheduled'), findsNothing);
       });
 
-      testWidgets('orario ormai passato: si comporta come invio immediato', (tester) async {
+      testWidgets('orario passato secondo il tablet: la scelta resta (decide il server, non l\'orologio del tablet)',
+          (tester) async {
         final repo = FakeCampaignsRepository(items: [campaign('c1', scheduledAt: DateTime(2026, 12, 10, 11))]);
         await pumpPromotions(tester, repo: repo);
         await tapAndSettle(tester, key('send-campaign-c1'));
-        expect(key('force-scheduled'), findsNothing);
-        expect(find.textContaining('L\'orario programmato è già passato'), findsOneWidget);
+        expect(find.textContaining('risulta già passato'), findsOneWidget);
+        expect(key('force-scheduled'), findsOneWidget);
+        await tapAndSettle(tester, key('force-scheduled'));
+        await tapAndSettle(tester, key('confirm-send'));
+        expect(repo.sendCalls, [('c1', true)]);
+        expect(find.text('Invio avviato: 40 destinatari'), findsOneWidget, reason: 'il server ha deciso: invio immediato');
       });
+
+      testWidgets('orologio del tablet avanti: senza spunta resta il limite morbido del server', (tester) async {
+        final repo = FakeCampaignsRepository(items: [campaign('c1', scheduledAt: DateTime(2026, 12, 10, 11))])
+          ..sendResults = [SendScheduled(DateTime.utc(2026, 12, 10, 10))];
+        await pumpPromotions(tester, repo: repo);
+        await tapAndSettle(tester, key('send-campaign-c1'));
+        await tapAndSettle(tester, key('confirm-send'));
+        expect(repo.sendCalls, [('c1', false)]);
+        expect(find.textContaining('Invio programmato per il'), findsOneWidget);
+      });
+    });
+
+    testWidgets('doppio tocco su «Invia» e sulla conferma: una sola anteprima e un solo invio', (tester) async {
+      final repo = await pumpPromotions(tester, repo: FakeCampaignsRepository(items: [campaign('c1')]));
+      await tester.tap(key('send-campaign-c1'));
+      await tester.tap(key('send-campaign-c1'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(repo.calls, ['preview:c1']);
+      await tester.tap(key('confirm-send'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(key('confirm-send'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(repo.sendCalls, [('c1', false)]);
+      expect(find.byType(AlertDialog), findsNothing);
     });
 
     testWidgets('errori di anteprima e invio: messaggi italiani; elenco ricaricato', (tester) async {

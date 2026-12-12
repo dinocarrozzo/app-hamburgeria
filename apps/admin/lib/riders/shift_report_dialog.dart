@@ -38,6 +38,9 @@ class _ShiftReportDialogState extends ConsumerState<ShiftReportDialog> {
   String? _error;
   bool _exporting = false;
 
+  /// Esito dell'esportazione, mostrato nella finestra (§19, M7); null = nessuno.
+  ({String text, bool ok})? _exportStatus;
+
   @override
   void initState() {
     super.initState();
@@ -48,15 +51,12 @@ class _ShiftReportDialogState extends ConsumerState<ShiftReportDialog> {
     });
   }
 
-  void _snack(String message) {
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _export(ShiftReport r) async {
     if (_exporting) return;
-    setState(() => _exporting = true);
+    setState(() {
+      _exporting = true;
+      _exportStatus = null;
+    });
     try {
       final csv = buildShiftReportCsv(riderLabel: widget.riderLabel, summary: r.summary, rows: r.rows);
       final saved = await ref.read(fileSaverProvider).save(
@@ -64,9 +64,9 @@ class _ShiftReportDialogState extends ConsumerState<ShiftReportDialog> {
             bytes: shiftReportCsvBytes(csv),
             mimeType: 'text/csv',
           );
-      if (saved && mounted) _snack('Report salvato');
+      if (saved && mounted) setState(() => _exportStatus = (text: 'Report salvato', ok: true));
     } catch (_) {
-      if (mounted) _snack('Impossibile salvare il file');
+      if (mounted) setState(() => _exportStatus = (text: 'Impossibile salvare il file', ok: false));
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
@@ -96,6 +96,19 @@ class _ShiftReportDialogState extends ConsumerState<ShiftReportDialog> {
                 const Center(child: CircularProgressIndicator())
               else
                 ..._content(r),
+              if (_exportStatus case final st?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Row(
+                    key: const ValueKey('export-status'),
+                    children: [
+                      Icon(st.ok ? Icons.check_circle : Icons.error,
+                          color: st.ok ? Colors.green.shade700 : Theme.of(context).colorScheme.error),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(st.text)),
+                    ],
+                  ),
+                ),
             ],
           ),
         ),
