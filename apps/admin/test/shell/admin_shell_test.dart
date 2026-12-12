@@ -64,6 +64,13 @@ Future<void> pumpShell(
 }
 
 void main() {
+  test('sectionsForRole: rider e cliente non vedono nulla oltre a Ordini', () {
+    expect(sectionsForRole(AppRole.rider), [AdminSection.orders]);
+    expect(sectionsForRole(AppRole.customer), [AdminSection.orders]);
+    expect(sectionsForRole(AppRole.staff), isNot(contains(AdminSection.promotions)));
+    expect(sectionsForRole(AppRole.admin), AdminSection.values);
+  });
+
   setUp(() => _CounterState.inits.clear());
 
   testWidgets('mostra la pagina registrata e l\'etichetta del ruolo', (tester) async {
