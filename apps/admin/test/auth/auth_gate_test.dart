@@ -67,21 +67,25 @@ void main() {
     expect(find.byType(LoginPage), findsOneWidget);
   });
 
-  testWidgets('staff: shell con esattamente 2 destinazioni', (tester) async {
+  testWidgets('staff: shell con esattamente 4 destinazioni (Ordini, Menu, Rider, Mappa)', (tester) async {
     await pumpGate(tester, repoFor('u-staff'));
     expect(shell, findsOneWidget);
     final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.destinations, hasLength(2));
+    expect(rail.destinations, hasLength(4));
+    expect(find.text('Promozioni'), findsNothing);
+    expect(find.text('Rider'), findsOneWidget);
+    expect(find.text('Mappa'), findsOneWidget);
     expect(find.text('Ordini'), findsWidgets);
     expect(find.text('Menu'), findsOneWidget);
     expect(find.text('Fedeltà'), findsNothing);
     expect(find.text('Novità'), findsNothing);
   });
 
-  testWidgets('admin: shell con 4 destinazioni', (tester) async {
+  testWidgets('admin: shell con 7 destinazioni', (tester) async {
     await pumpGate(tester, repoFor('u-admin'));
     final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.destinations, hasLength(4));
+    expect(rail.destinations, hasLength(7));
+    expect(find.text('Promozioni'), findsOneWidget);
     expect(find.text('Fedeltà'), findsOneWidget);
     expect(find.text('Novità'), findsOneWidget);
   });

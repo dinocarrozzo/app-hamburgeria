@@ -1,5 +1,8 @@
 import 'package:admin/loyalty/loyalty_page.dart';
 import 'package:admin/main.dart';
+import 'package:admin/map/deliveries_map_page.dart';
+import 'package:admin/promotions/promotions_page.dart';
+import 'package:admin/riders/riders_page.dart';
 import 'package:admin/menu/menu_page.dart';
 import 'package:admin/news/news_page.dart';
 import 'package:admin/shell/admin_shell.dart';
@@ -27,5 +30,11 @@ void main() {
 
   testWidgets('la sezione Novità è registrata in main.dart con NewsPage', (tester) async {
     expect(await build(tester, AdminSection.news), isA<NewsPage>());
+  });
+
+  testWidgets('Promozioni, Rider e Mappa sono registrate in main.dart', (tester) async {
+    expect(await build(tester, AdminSection.promotions), isA<PromotionsPage>());
+    expect(await build(tester, AdminSection.riders), isA<RidersPage>());
+    expect(await build(tester, AdminSection.map), isA<DeliveriesMapPage>());
   });
 }

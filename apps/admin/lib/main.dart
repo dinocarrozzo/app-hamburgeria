@@ -11,6 +11,7 @@ import 'config_error_page.dart';
 import 'core/supabase_client.dart';
 import 'device/device_controls.dart';
 import 'loyalty/loyalty_page.dart';
+import 'map/deliveries_map_page.dart';
 import 'loyalty/loyalty_repository.dart';
 import 'menu/menu_page.dart';
 import 'menu/menu_repository.dart';
@@ -18,12 +19,16 @@ import 'news/news_page.dart';
 import 'news/news_repository.dart';
 import 'orders/orders_page.dart';
 import 'orders/orders_repository.dart';
+import 'promotions/campaigns_repository.dart';
+import 'promotions/promotions_page.dart';
 import 'push/firebase_messaging_facade.dart';
 import 'push/messaging_facade.dart';
 import 'push/push_open.dart';
 import 'push/push_registrar.dart';
 import 'push/push_setup.dart';
 import 'push/push_token_source.dart';
+import 'riders/riders_page.dart';
+import 'riders/riders_repository.dart';
 import 'shell/admin_shell.dart';
 
 const appTitle = 'Hamburgeria — Pannello';
@@ -34,6 +39,9 @@ final Map<AdminSection, WidgetBuilder> adminPages = {
   AdminSection.menu: (_) => const MenuPage(),
   AdminSection.loyalty: (_) => const LoyaltyPage(),
   AdminSection.news: (_) => const NewsPage(),
+  AdminSection.promotions: (_) => const PromotionsPage(),
+  AdminSection.riders: (_) => const RidersPage(),
+  AdminSection.map: (_) => const DeliveriesMapPage(),
 };
 
 ThemeData buildAppTheme() => ThemeData(
@@ -95,8 +103,12 @@ Future<void> main() async {
       menuRepositoryProvider.overrideWithValue(SupabaseMenuRepository(client)),
       loyaltyRepositoryProvider.overrideWithValue(SupabaseLoyaltyRepository(client)),
       newsRepositoryProvider.overrideWithValue(SupabaseNewsRepository(client)),
+      campaignsRepositoryProvider.overrideWithValue(SupabaseCampaignsRepository(client)),
+      ridersRepositoryProvider.overrideWithValue(SupabaseRidersRepository(client)),
       ...platformOverrides(push, isAndroid: isAndroid),
       // alertPlayerProvider: predefinito AudioplayersAlertPlayer (assets/alert.wav).
+      // fileSaverProvider, linkOpenerProvider, imagePickerSourceProvider (core/external_actions.dart)
+      // e mapTileConfigProvider (MAP_TILE_URL) hanno già l'implementazione reale come predefinita.
     ],
     child: const AdminApp(),
   ));
