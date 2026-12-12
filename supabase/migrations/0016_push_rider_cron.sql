@@ -165,6 +165,8 @@ begin
     execute format('revoke all on public.%I from service_role', t.relname);
   end loop;
 end $$;
+-- anche le sequenze già esistenti (oggi nessuna in public: difesa per coerenza, M10 di §19)
+revoke all on all sequences in schema public from service_role;
 grant select, delete on public.push_tokens to service_role;
 grant select on public.notifications_outbox to service_role;
 grant update (sent_at, failed_at, attempts, last_error, next_attempt_at, locked_until) on public.notifications_outbox to service_role;
