@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:admin/core/external_actions.dart';
 import 'package:admin/promotions/campaign_models.dart';
+import 'package:admin/promotions/promotions_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -143,6 +144,7 @@ void main() {
       repo.loadError = StateError('rete');
       now = fixedNow.add(const Duration(minutes: 20));
       await tester.pump(const Duration(seconds: 20));
+      tester.element(find.byType(PromotionsView)).markNeedsBuild();
       await tester.pump();
       expect(find.textContaining('L\'invio sembra fermo'), findsNothing,
           reason: 'all\'ultima lettura l\'invio era partito da 5 minuti');

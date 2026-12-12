@@ -102,6 +102,8 @@ void main() {
         'https://tile.openstreetmap.org:443/{z}/{x}/{y}.png',
         'https://tile.osm.org/{z}/{x}/{y}.png',
         'https://osm.org/{z}/{x}/{y}.png',
+        'https://osm.org./{z}/{x}/{y}.png',
+        'https://tile.osm.org.:443/{z}/{x}/{y}.png',
         'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
         'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
       ]) {
