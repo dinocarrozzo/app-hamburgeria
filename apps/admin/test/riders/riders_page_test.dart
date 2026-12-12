@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:admin/core/live_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -95,25 +96,68 @@ void main() {
       expect(key('riders-location'), findsNothing);
     });
 
-    testWidgets('si ricarica a un segnale Realtime', (tester) async {
+    testWidgets('si ricarica a un segnale Realtime (dopo la pausa minima)', (tester) async {
       final repo = FakeRidersRepository();
       await pumpRiders(tester, repo: repo);
       repo.shifts = [shift('s9')];
-      repo.changesController.add(null);
+      repo.changesController.add(FeedSignal.full);
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
       expect(key('shift-s9'), findsOneWidget);
+    });
+
+    testWidgets('il canale non segue le posizioni dei rider (la pagina non le mostra)', (tester) async {
+      final repo = FakeRidersRepository();
+      await pumpRiders(tester, repo: repo);
+      expect(repo.channels, [false]);
+      final before = repo.overviewCalls;
+      repo.changesController.add(FeedSignal.partial);
+      await tester.pump(const Duration(seconds: 3));
+      expect(repo.overviewCalls, before);
+      expect(repo.positionsCalls, 0);
+    });
+
+    testWidgets('raggruppa: 10 segnali in un secondo -> due caricamenti (il primo subito, gli altri insieme)', (tester) async {
+      final repo = FakeRidersRepository();
+      await pumpRiders(tester, repo: repo);
+      await tester.pump(const Duration(seconds: 3));
+      final before = repo.overviewCalls;
+      for (var i = 0; i < 10; i++) {
+        repo.changesController.add(FeedSignal.full);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pump(const Duration(seconds: 5));
+      expect(repo.overviewCalls, before + 2);
+    });
+
+    testWidgets('sezione nascosta (IndexedStack della shell): niente caricamenti; tornando visibile ricarica',
+        (tester) async {
+      final visible = ValueNotifier(true);
+      final repo = FakeRidersRepository();
+      await pumpRiders(tester, repo: repo, visible: visible);
+      visible.value = false;
+      await tester.pump();
+      final before = repo.overviewCalls;
+      expect(repo.changesController.hasListener, isFalse, reason: 'canale Realtime chiuso');
+      await tester.pump(const Duration(minutes: 2));
+      expect(repo.overviewCalls, before, reason: 'né polling né Realtime a sezione nascosta');
+      repo.shifts = [shift('s7')];
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(repo.overviewCalls, before + 1);
+      expect(key('shift-s7'), findsOneWidget);
     });
   });
 
   group('chiudi turno', () {
-    testWidgets('con conferma: chiama close_shift col rider del turno e ricarica', (tester) async {
+    testWidgets('con conferma: chiude il turno visto (close_rider_shift con il suo id) e ricarica', (tester) async {
       final repo = FakeRidersRepository(shifts: [shift('s1')]);
       await pumpRiders(tester, repo: repo);
       final before = repo.overviewCalls;
       await tapAndSettle(tester, key('close-shift-s1'));
       expect(find.text('Chiudere il turno di Rider r1?'), findsOneWidget);
       await tapAndSettle(tester, find.text('Chiudi turno').last);
-      expect(repo.calls, ['close:r1']);
+      expect(repo.calls, ['close:s1']);
       expect(repo.overviewCalls, greaterThan(before));
     });
 

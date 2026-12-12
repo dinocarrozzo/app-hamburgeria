@@ -48,7 +48,8 @@ class _RidersViewState extends ConsumerState<RidersView> {
   void initState() {
     super.initState();
     _repo = ref.read(ridersRepositoryProvider);
-    _feed = LiveFeed(fetch: _repo.overview, changes: _repo.changes());
+    // la pagina non mostra le posizioni: il canale non ascolta rider_locations (§19, I2)
+    _feed = LiveFeed(fetch: _repo.overview, changes: () => _repo.changes(positions: false));
     _sub = _feed.stream.listen(
       (data) {
         if (mounted) {
@@ -63,6 +64,13 @@ class _RidersViewState extends ConsumerState<RidersView> {
         if (mounted && _data == null) setState(() => _loadError = true);
       },
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // sezione nascosta nella shell (IndexedStack): niente caricamenti né canale Realtime
+    _feed.visible = Visibility.of(context);
   }
 
   @override
@@ -121,7 +129,7 @@ class _RidersViewState extends ConsumerState<RidersView> {
         message: 'Il rider non potrà prendere consegne finché non apre un nuovo turno.',
         yes: 'Chiudi turno');
     if (!ok || !mounted) return;
-    await _run(() => _repo.closeShift(s.riderId!));
+    await _run(() => _repo.closeShift(s.id));
   }
 
   Future<void> _report(RiderShift s) => ShiftReportDialog.show(context,

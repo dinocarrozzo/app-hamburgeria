@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:admin/auth/role_provider.dart';
 import 'package:admin/core/external_actions.dart';
+import 'package:admin/core/live_feed.dart';
 import 'package:admin/orders/order_format.dart' show clockProvider;
 import 'package:admin/orders/order_models.dart';
 import 'package:admin/riders/rider_models.dart';
@@ -114,7 +115,11 @@ class FakeRidersRepository implements RidersRepository {
   Completer<void>? actionGate;
   int overviewCalls = 0;
   int deliveriesCalls = 0;
-  final changesController = StreamController<void>.broadcast();
+  final changesController = StreamController<FeedSignal>.broadcast();
+
+  /// Canali aperti con `changes` (e se includevano le posizioni).
+  final List<bool> channels = [];
+  int positionsCalls = 0;
 
   @override
   Future<RidersOverview> overview() async {
@@ -131,7 +136,19 @@ class FakeRidersRepository implements RidersRepository {
   }
 
   @override
-  Stream<void> changes() => changesController.stream;
+  Stream<FeedSignal> changes({bool positions = true}) {
+    channels.add(positions);
+    return positions
+        ? changesController.stream
+        : changesController.stream.where((s) => s == FeedSignal.full);
+  }
+
+  @override
+  Future<Map<String, RiderPosition>> positions() async {
+    positionsCalls++;
+    if (loadError != null) throw loadError!;
+    return {for (final d in deliveries) if (d.position != null) d.orderId: d.position!};
+  }
 
   @override
   Future<void> releaseDelivery(String orderId) async {
@@ -142,8 +159,8 @@ class FakeRidersRepository implements RidersRepository {
   }
 
   @override
-  Future<void> closeShift(String riderId) async {
-    calls.add('close:$riderId');
+  Future<void> closeShift(String shiftId) async {
+    calls.add('close:$shiftId');
     await actionGate?.future;
     if (actionError != null) throw actionError!;
   }
@@ -182,8 +199,9 @@ class FakeLinkOpener implements LinkOpener {
 
 Finder key(String k) => find.byKey(ValueKey(k));
 
+/// Con [visible] la pagina sta in un IndexedStack come nella shell (falso = sezione nascosta).
 Future<FakeRidersRepository> pumpRiders(WidgetTester tester,
-    {Profile profile = staffProfile, FakeRidersRepository? repo, FakeFileSaver? saver}) async {
+    {Profile profile = staffProfile, FakeRidersRepository? repo, FakeFileSaver? saver, ValueNotifier<bool>? visible}) async {
   final r = repo ?? FakeRidersRepository();
   tester.view.physicalSize = const Size(1280, 3000);
   tester.view.devicePixelRatio = 1;
@@ -195,7 +213,16 @@ Future<FakeRidersRepository> pumpRiders(WidgetTester tester,
       clockProvider.overrideWithValue(() => fixedNow),
       fileSaverProvider.overrideWithValue(saver ?? FakeFileSaver()),
     ],
-    child: const MaterialApp(home: Scaffold(body: RidersPage())),
+    child: MaterialApp(
+      home: Scaffold(
+        body: visible == null
+            ? const RidersPage()
+            : ValueListenableBuilder<bool>(
+                valueListenable: visible,
+                builder: (_, v, _) => IndexedStack(index: v ? 0 : 1, children: const [RidersPage(), SizedBox()]),
+              ),
+      ),
+    ),
   ));
   await tester.pumpAndSettle();
   return r;

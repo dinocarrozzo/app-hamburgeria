@@ -78,7 +78,13 @@ class _DeliveriesMapViewState extends ConsumerState<DeliveriesMapView> {
   void initState() {
     super.initState();
     final repo = ref.read(ridersRepositoryProvider);
-    _feed = LiveFeed(fetch: repo.overview, changes: repo.changes(), pollInterval: const Duration(seconds: 15));
+    // eventi di rider_locations: si rileggono solo le posizioni (§19, I2)
+    _feed = LiveFeed(
+      fetch: repo.overview,
+      patch: (current) async => current.withPositions(await repo.positions()),
+      changes: repo.changes,
+      pollInterval: const Duration(seconds: 15),
+    );
     _sub = _feed.stream.listen(
       (d) {
         if (mounted) {
@@ -93,6 +99,12 @@ class _DeliveriesMapViewState extends ConsumerState<DeliveriesMapView> {
         if (mounted && _data == null) setState(() => _loadError = true);
       },
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _feed.visible = Visibility.of(context);
   }
 
   @override

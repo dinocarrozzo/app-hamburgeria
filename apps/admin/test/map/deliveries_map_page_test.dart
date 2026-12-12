@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:admin/auth/role_provider.dart';
 import 'package:admin/core/external_actions.dart';
+import 'package:admin/core/live_feed.dart';
 import 'package:admin/map/deliveries_map_page.dart';
 import 'package:admin/map/map_config.dart';
 import 'package:admin/orders/order_format.dart' show clockProvider;
@@ -41,7 +42,8 @@ Future<(FakeRidersRepository, FakeLinkOpener)> pumpMap(WidgetTester tester,
     FakeRidersRepository? repo,
     String tileUrl = validUrl,
     String attribution = '',
-    FakeTileProvider? tiles}) async {
+    FakeTileProvider? tiles,
+    ValueNotifier<bool>? visible}) async {
   final r = repo ?? FakeRidersRepository();
   final opener = FakeLinkOpener();
   tester.view.physicalSize = const Size(1280, 1600);
@@ -56,7 +58,16 @@ Future<(FakeRidersRepository, FakeLinkOpener)> pumpMap(WidgetTester tester,
       mapTileConfigProvider.overrideWithValue(parseMapTileConfig(tileUrl, attribution)),
       mapTileProviderProvider.overrideWithValue(tiles ?? FakeTileProvider()),
     ],
-    child: const MaterialApp(home: Scaffold(body: DeliveriesMapPage())),
+    child: MaterialApp(
+      home: Scaffold(
+        body: visible == null
+            ? const DeliveriesMapPage()
+            : ValueListenableBuilder<bool>(
+                valueListenable: visible,
+                builder: (_, v, _) => IndexedStack(index: v ? 0 : 1, children: const [DeliveriesMapPage(), SizedBox()]),
+              ),
+      ),
+    ),
   ));
   await tester.pumpAndSettle();
   return (r, opener);
@@ -166,14 +177,34 @@ void main() {
       expect(opener.opened.map((u) => u.queryParameters['query']), ['Via Roma 1, Lequile', '40.31,18.13']);
     });
 
-    testWidgets('si aggiorna a un segnale Realtime (posizione nuova)', (tester) async {
+    testWidgets('posizione nuova (Realtime su rider_locations): rilegge solo le posizioni', (tester) async {
       final repo = FakeRidersRepository(deliveries: [delivery('o1', lat: 40.3, lng: 18.1)]);
       await pumpMap(tester, repo: repo);
+      expect(repo.channels, [true]);
       expect(key('rider-o1'), findsNothing);
+      final overviews = repo.overviewCalls;
       repo.deliveries = [delivery('o1', lat: 40.3, lng: 18.1, position: pos(40.31, 18.13, fixedNow))];
-      repo.changesController.add(null);
+      repo.changesController.add(FeedSignal.partial);
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
       expect(key('rider-o1'), findsOneWidget);
+      expect(repo.positionsCalls, 1);
+      expect(repo.overviewCalls, overviews, reason: 'turni, nomi e sedi non si rileggono');
+    });
+
+    testWidgets('sezione nascosta: nessuna lettura; tornando visibile ricarica', (tester) async {
+      final visible = ValueNotifier(true);
+      final repo = FakeRidersRepository(deliveries: [delivery('o1', lat: 40.3, lng: 18.1)]);
+      await pumpMap(tester, repo: repo, visible: visible);
+      visible.value = false;
+      await tester.pump();
+      final before = (repo.overviewCalls, repo.positionsCalls);
+      repo.changesController.add(FeedSignal.partial);
+      await tester.pump(const Duration(minutes: 2));
+      expect((repo.overviewCalls, repo.positionsCalls), before);
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(repo.overviewCalls, before.$1 + 1);
     });
 
     testWidgets('dopo che l\'utente ha spostato la mappa non la si riposiziona da sola; "Mostra tutte" sì',
@@ -183,7 +214,8 @@ void main() {
       await tester.drag(find.byType(FlutterMap), const Offset(-300, 0));
       await tester.pumpAndSettle();
       repo.deliveries = [delivery('o1', lat: 40.3, lng: 18.1, position: pos(41.5, 19.5, fixedNow))];
-      repo.changesController.add(null);
+      repo.changesController.add(FeedSignal.partial);
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
       expect(key('rider-o1'), findsNothing, reason: 'fuori dalla vista scelta dall\'utente');
       await tester.tap(key('map-fit'));

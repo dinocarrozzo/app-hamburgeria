@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/live_feed.dart';
 import '../orders/order_models.dart' show LocationInfo;
 import 'rider_models.dart';
 
@@ -25,6 +26,14 @@ class RidersOverview {
   /// Vuoto se la lettura fallisce: la pagina mostra allora un codice breve (decisions §18).
   final Map<String, String> riderNames;
   final List<LocationInfo> locations;
+
+  /// Stesso quadro con le posizioni dei rider sostituite (per ordine; assente = nessuna).
+  RidersOverview withPositions(Map<String, RiderPosition> positions) => RidersOverview(
+        shifts: shifts,
+        deliveries: [for (final d in deliveries) d.withPosition(positions[d.orderId])],
+        riderNames: riderNames,
+        locations: locations,
+      );
 }
 
 /// Turni, consegne in corso, posizioni e report. Lo staff vede solo la propria sede (RLS e
@@ -35,12 +44,19 @@ abstract class RidersRepository {
   /// Consegne in corso con l'ultima posizione del rider (per la mappa).
   Future<List<ActiveDelivery>> activeDeliveries();
 
-  /// Un segnale a ogni cambiamento di `orders` o `rider_locations` (Realtime) e a ogni
-  /// (ri)connessione; la pagina ricarica tutto (con polling di riserva).
-  Stream<void> changes();
+  /// Ultima posizione dei rider per ordine (una sola lettura di `rider_locations`).
+  Future<Map<String, RiderPosition>> positions();
+
+  /// Segnali Realtime per [LiveFeed]: [FeedSignal.full] a ogni cambiamento di `orders` e a ogni
+  /// (ri)connessione; con [positions] anche [FeedSignal.partial] a ogni cambiamento di
+  /// `rider_locations` (la mappa rilegge solo le posizioni). Senza [positions] il canale non
+  /// ascolta `rider_locations` (la pagina Rider non le mostra).
+  Stream<FeedSignal> changes({bool positions = true});
 
   Future<void> releaseDelivery(String orderId);
-  Future<void> closeShift(String riderId);
+
+  /// Chiude esattamente il turno indicato (`close_rider_shift`, 0018).
+  Future<void> closeShift(String shiftId);
   Future<ShiftReport> report(String shiftId);
 }
 
@@ -109,42 +125,50 @@ class SupabaseRidersRepository implements RidersRepository {
           .eq('status', 'in_consegna')
           .order('rider_claimed_at', ascending: true)
           .limit(300),
-      _client.from('rider_locations').select('order_id, lat, lng, accuracy_m, recorded_at').limit(1000),
+      _locationsQuery(),
     ]);
-    final positions = {
-      for (final p in results[1]) p['order_id'] as String: RiderPosition.fromJson(p),
-    };
+    final positions = _positionsFrom(results[1]);
     return [
       for (final r in results[0]) ActiveDelivery.fromJson(r).withPosition(positions[r['id']]),
     ];
   }
 
+  PostgrestTransformBuilder<List<Map<String, dynamic>>> _locationsQuery() =>
+      _client.from('rider_locations').select('order_id, lat, lng, accuracy_m, recorded_at').limit(1000);
+
+  static Map<String, RiderPosition> _positionsFrom(List<Map<String, dynamic>> rows) => {
+        for (final p in rows) p['order_id'] as String: RiderPosition.fromJson(p),
+      };
+
   @override
-  Stream<void> changes() {
+  Future<Map<String, RiderPosition>> positions() async => _positionsFrom(await _locationsQuery());
+
+  @override
+  Stream<FeedSignal> changes({bool positions = true}) {
     RealtimeChannel? channel;
-    late final StreamController<void> controller;
-    void signal() {
-      if (!controller.isClosed) controller.add(null);
+    late final StreamController<FeedSignal> controller;
+    void signal(FeedSignal s) {
+      if (!controller.isClosed) controller.add(s);
     }
 
-    controller = StreamController<void>(
+    controller = StreamController<FeedSignal>(
       onListen: () {
-        channel = _client
-            .channel('admin-riders-${_channelSeq++}')
-            .onPostgresChanges(
+        var ch = _client.channel('admin-riders-${_channelSeq++}').onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',
               table: 'orders',
-              callback: (_) => signal(),
-            )
-            .onPostgresChanges(
-              event: PostgresChangeEvent.all,
-              schema: 'public',
-              table: 'rider_locations',
-              callback: (_) => signal(),
-            )
-            .subscribe((status, _) {
-          if (status == RealtimeSubscribeStatus.subscribed) signal();
+              callback: (_) => signal(FeedSignal.full),
+            );
+        if (positions) {
+          ch = ch.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'rider_locations',
+            callback: (_) => signal(FeedSignal.partial),
+          );
+        }
+        channel = ch.subscribe((status, _) {
+          if (status == RealtimeSubscribeStatus.subscribed) signal(FeedSignal.full);
         });
       },
       onCancel: () async {
@@ -162,7 +186,7 @@ class SupabaseRidersRepository implements RidersRepository {
       _client.rpc('release_delivery', params: {'p_order_id': orderId});
 
   @override
-  Future<void> closeShift(String riderId) => _client.rpc('close_shift', params: {'p_rider_id': riderId});
+  Future<void> closeShift(String shiftId) => _client.rpc('close_rider_shift', params: {'p_shift_id': shiftId});
 
   @override
   Future<ShiftReport> report(String shiftId) async {

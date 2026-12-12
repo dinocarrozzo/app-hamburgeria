@@ -115,13 +115,45 @@ void main() {
     await expectLater(repo.overview(), throwsA(isA<PostgrestException>()));
   });
 
-  test('release_delivery e close_shift: RPC con i parametri esatti', () async {
+  test('release_delivery e close_rider_shift: RPC con i parametri esatti (si chiude il turno visto)', () async {
     final (repo, h) = repoWith({});
     await repo.releaseDelivery('o1');
-    await repo.closeShift('r1');
+    await repo.closeShift('s1');
     expect(h.at('/rest/v1/rpc/release_delivery').method, 'POST');
     expect(jsonDecode(h.at('/rest/v1/rpc/release_delivery').body), {'p_order_id': 'o1'});
-    expect(jsonDecode(h.at('/rest/v1/rpc/close_shift').body), {'p_rider_id': 'r1'});
+    expect(jsonDecode(h.at('/rest/v1/rpc/close_rider_shift').body), {'p_shift_id': 's1'});
+    expect(h.requests.where((r) => r.url.path == '/rest/v1/rpc/close_shift'), isEmpty);
+  });
+
+  test('positions: una sola lettura di rider_locations, per ordine', () async {
+    final (repo, h) = repoWith({
+      '/rest/v1/rider_locations': [
+        {'order_id': 'o1', 'lat': 40.1, 'lng': 18.0, 'accuracy_m': 12, 'recorded_at': '2026-12-10T18:05:00Z'}
+      ],
+    });
+    final p = await repo.positions();
+    expect(h.requests.map((r) => r.url.path), ['/rest/v1/rider_locations']);
+    expect(h.at('/rest/v1/rider_locations').url.queryParameters['select'], 'order_id,lat,lng,accuracy_m,recorded_at');
+    expect(p.keys, ['o1']);
+    expect(p['o1']!.lat, 40.1);
+  });
+
+  test('RidersOverview.withPositions: sostituisce solo le posizioni', () {
+    final o = RidersOverview(
+      shifts: const [],
+      deliveries: [
+        ActiveDelivery.fromJson(deliveryRow),
+        ActiveDelivery.fromJson({...deliveryRow, 'id': 'o2'}).withPosition(RiderPosition.fromJson(
+            {'order_id': 'o2', 'lat': 1, 'lng': 2, 'accuracy_m': null, 'recorded_at': '2026-12-10T18:00:00Z'})),
+      ],
+      riderNames: const {'r1': 'Luca'},
+      locations: const [],
+    );
+    final n = o.withPositions({
+      'o1': RiderPosition.fromJson({'order_id': 'o1', 'lat': 5, 'lng': 6, 'accuracy_m': null, 'recorded_at': '2026-12-10T18:01:00Z'}),
+    });
+    expect(n.deliveries.map((d) => (d.orderId, d.position?.lat)), [('o1', 5.0), ('o2', null)]);
+    expect(n.riderNames, {'r1': 'Luca'});
   });
 
   test('report: righe e riepilogo dalle due RPC', () async {
