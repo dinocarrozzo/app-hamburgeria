@@ -250,7 +250,7 @@ class ShiftReport {
   final List<ShiftReportRow> rows;
 }
 
-/// Nome del rider dal profilo (leggibile solo dall'admin, vedi decisions §18); altrimenti un
+/// Nome del rider (da `location_riders()`, vedi decisions §18); se non disponibile un
 /// codice breve stabile, oppure "Rider eliminato" se l'account non esiste più.
 String riderLabel(String? riderId, Map<String, String> names) {
   if (riderId == null) return 'Rider eliminato';

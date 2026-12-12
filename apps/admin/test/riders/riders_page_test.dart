@@ -37,7 +37,7 @@ void main() {
   });
 
   group('turni', () {
-    testWidgets('aperti e chiusi, con nome del rider (admin) o codice breve (staff), sede e orari', (tester) async {
+    testWidgets('aperti e chiusi, con nome del rider o codice breve (nome non disponibile), sede e orari', (tester) async {
       final repo = FakeRidersRepository(
         shifts: [
           shift('s1', rider: 'r1abcdefgh'),
@@ -53,6 +53,16 @@ void main() {
       expect(inKey('shift-s2', find.textContaining('09/12 18:00 – 09/12 23:30')), findsOneWidget);
       expect(key('close-shift-s2'), findsNothing, reason: 'un turno chiuso non si chiude');
       expect(tester.getTopLeft(key('shift-s1')).dy, lessThan(tester.getTopLeft(key('shift-s2')).dy));
+    });
+
+    testWidgets('staff: vede i nomi dei rider della sua sede (da location_riders)', (tester) async {
+      final repo = FakeRidersRepository(
+        shifts: [shift('s1', rider: 'r1abcdefgh')],
+        names: {'r1abcdefgh': 'Luca'},
+      );
+      await pumpRiders(tester, profile: staffProfile, repo: repo);
+      expect(inKey('shift-s1', find.text('Luca')), findsOneWidget);
+      expect(find.text('Rider r1abcd'), findsNothing);
     });
 
     testWidgets('nessun turno: messaggi', (tester) async {

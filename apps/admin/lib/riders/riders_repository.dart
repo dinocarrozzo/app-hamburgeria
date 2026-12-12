@@ -21,8 +21,8 @@ class RidersOverview {
   /// Consegne `in_consegna` (con l'ultima posizione del rider, se c'è).
   final List<ActiveDelivery> deliveries;
 
-  /// Nomi dei rider per id: leggibili solo dall'admin (RLS di `profiles`); per lo staff è
-  /// vuoto e la pagina mostra un codice breve (decisions §18).
+  /// Nomi dei rider per id, da `location_riders()` (staff: rider della sua sede; admin: tutti).
+  /// Vuoto se la lettura fallisce: la pagina mostra allora un codice breve (decisions §18).
   final Map<String, String> riderNames;
   final List<LocationInfo> locations;
 }
@@ -70,22 +70,34 @@ class SupabaseRidersRepository implements RidersRepository {
           .order('started_at', ascending: false)
           .limit(300),
       activeDeliveries(),
-      _client.from('profiles').select('id, full_name').eq('role', 'rider'),
+      _riderNames(),
       _client
           .from('locations')
           .select('id, name, orders_enabled, orders_supported')
           .order('name', ascending: true),
     ]);
-    final names = <String, String>{
-      for (final r in results[2] as List)
-        if ((r['full_name'] as String?)?.trim().isNotEmpty ?? false) r['id'] as String: r['full_name'] as String,
-    };
+    final names = results[2] as Map<String, String>;
     return RidersOverview(
       shifts: [for (final r in results[0] as List) RiderShift.fromJson(r as Map<String, dynamic>)],
       deliveries: results[1] as List<ActiveDelivery>,
       riderNames: names,
       locations: [for (final r in results[3] as List) LocationInfo.fromJson(r as Map<String, dynamic>)],
     );
+  }
+
+  /// Nomi dei rider dalla RPC `location_riders()` (0017: staff della propria sede e admin; solo
+  /// id, nome e sede). Se la chiamata fallisce la pagina resta utilizzabile: mappa vuota e la
+  /// pagina mostra il nome corto `Rider <codice>` (decisions §18).
+  Future<Map<String, String>> _riderNames() async {
+    try {
+      final rows = await _client.rpc<List<dynamic>>('location_riders');
+      return {
+        for (final r in rows.cast<Map<String, dynamic>>())
+          if ((r['full_name'] as String?)?.trim().isNotEmpty ?? false) r['id'] as String: (r['full_name'] as String).trim(),
+      };
+    } catch (_) {
+      return const {};
+    }
   }
 
   @override
