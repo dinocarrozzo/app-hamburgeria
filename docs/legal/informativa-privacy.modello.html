@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Informativa sulla privacy - [[NOME_LOCALE]]</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; max-width: 46rem; margin: 0 auto; padding: 1rem; color: #1b1b1b; background: #fff; }
+  h1 { font-size: 1.6rem; } h2 { font-size: 1.15rem; margin-top: 2rem; }
+  .avviso { border: 3px solid #b00020; background: #fff3f3; padding: 1rem; margin: 1rem 0 2rem; font-weight: 600; }
+  .segnaposto { background: #fff3a3; padding: 0 .2em; }
+  table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #bbb; padding: .4rem .5rem; text-align: left; vertical-align: top; }
+  @media (prefers-color-scheme: dark) { body { background: #151515; color: #eee; } .avviso { background: #3a1015; color: #ffd7dc; } .segnaposto { background: #5c5200; } th, td { border-color: #555; } }
+</style>
+</head>
+<body>
+
+<div class="avviso">
+  MODELLO DA CONFERMARE - NON PUBBLICARE COSÌ COM'È.<br>
+  Questo testo è una bozza di partenza, non un parere legale. Va riletto, completato e approvato
+  da un professionista (avvocato o consulente privacy) prima della pubblicazione. Sostituisci
+  tutti i segnaposto evidenziati <span class="segnaposto">[[COSÌ]]</span>, controlla ogni frase
+  rispetto a come lavorate davvero e <strong>cancella questo riquadro</strong> quando è pronto.
+</div>
+
+<h1>Informativa sulla privacy dell'app «<span class="segnaposto">[[NOME_APP]]</span>»</h1>
+<p>Ultimo aggiornamento: <span class="segnaposto">[[DATA_AGGIORNAMENTO]]</span></p>
+
+<h2>1. Chi è il titolare del trattamento</h2>
+<p>
+  <span class="segnaposto">[[RAGIONE_SOCIALE]]</span>, partita IVA <span class="segnaposto">[[PARTITA_IVA]]</span>,
+  con sede in <span class="segnaposto">[[INDIRIZZO_SEDE_LEGALE]]</span>.<br>
+  Contatto per la privacy: <span class="segnaposto">[[EMAIL_PRIVACY]]</span>, telefono <span class="segnaposto">[[TELEFONO]]</span>.<br>
+  Responsabile della protezione dei dati (se nominato): <span class="segnaposto">[[DPO_O_NON_NOMINATO]]</span>.
+</p>
+
+<h2>2. Quali dati trattiamo</h2>
+<table>
+  <tr><th>Dato</th><th>Quando</th></tr>
+  <tr><td>Nome, telefono, indirizzo email, password (conservata in forma protetta)</td><td>Quando crei l'account</td></tr>
+  <tr><td>Indirizzo di consegna, comune, note per il rider, note sull'ordine, orario richiesto</td><td>Quando fai un ordine</td></tr>
+  <tr><td>Prodotti ordinati, importi, stato dell'ordine, punti fedeltà e premi</td><td>Quando fai un ordine</td></tr>
+  <tr><td>Posizione del telefono (solo mentre usi l'app, solo se premi «Usa la mia posizione»)</td><td>Facoltativa, alla cassa per la consegna</td></tr>
+  <tr><td>Codice di notifica del telefono (token) e sistema del telefono (Android o iPhone)</td><td>Se attivi le notifiche</td></tr>
+  <tr><td>La tua scelta sulle promozioni (si o no), con data e versione del testo</td><td>Quando cambi l'interruttore delle promozioni</td></tr>
+  <tr><td>Posizione del rider durante la tua consegna (non è un tuo dato: la vedi sulla mappa, senza nome né telefono del rider)</td><td>Solo durante la consegna</td></tr>
+</table>
+<p>Non chiediamo dati sulla salute. Per allergie e intolleranze ti invitiamo a parlare con il personale: <span class="segnaposto">[[VERIFICARE_SE_SI_RACCOLGONO_NOTE_SU_ALLERGIE]]</span>.</p>
+
+<h2>3. Perché li trattiamo e su quale base</h2>
+<table>
+  <tr><th>Finalità</th><th>Base giuridica</th></tr>
+  <tr><td>Creare e gestire il tuo account; ricevere, preparare e consegnare i tuoi ordini; avvisarti sullo stato dell'ordine</td><td>Esecuzione del contratto (art. 6.1.b GDPR)</td></tr>
+  <tr><td>Conservare ordini e importi per fatture, contabilità e controlli</td><td>Obbligo di legge (art. 6.1.c)</td></tr>
+  <tr><td>Programma fedeltà (punti e premi)</td><td><span class="segnaposto">[[ESECUZIONE_DEL_CONTRATTO_O_LEGITTIMO_INTERESSE: DA DECIDERE]]</span></td></tr>
+  <tr><td>Sicurezza e prevenzione degli abusi</td><td>Legittimo interesse (art. 6.1.f)</td></tr>
+  <tr><td>Notifiche con promozioni e novità</td><td>Il tuo consenso (art. 6.1.a), facoltativo e revocabile in ogni momento dal profilo dell'app. Vedi anche l'informativa sulle promozioni nell'app, versione <span class="segnaposto">[[VERSIONE_INFORMATIVA_PROMOZIONI, uguale a quella del file dell'app]]</span>.</td></tr>
+  <tr><td>Posizione per la consegna</td><td>Il tuo consenso (permesso del telefono), facoltativo: puoi ordinare scrivendo solo l'indirizzo</td></tr>
+</table>
+
+<h2>4. A chi comunichiamo i dati</h2>
+<p>Solo a chi ci serve per far funzionare il servizio, nominato responsabile del trattamento dove richiesto:</p>
+<ul>
+  <li>il fornitore del database e dell'accesso (Supabase), con i dati conservati in un server nell'Unione Europea (<span class="segnaposto">[[REGIONE_CONFERMATA, es. Francoforte/Irlanda]]</span>);</li>
+  <li>il servizio di invio delle notifiche (Google Firebase Cloud Messaging; per gli iPhone anche Apple) - <span class="segnaposto">[[VERIFICARE_TRASFERIMENTI_EXTRA_UE_E_GARANZIE]]</span>;</li>
+  <li>il servizio di invio delle email di conferma e di recupero password (<span class="segnaposto">[[FORNITORE_EMAIL_SMTP]]</span>);</li>
+  <li>il fornitore delle mappe, se attivo (<span class="segnaposto">[[FORNITORE_MAPPE_O_NESSUNO]]</span>);</li>
+  <li>il personale del locale e i rider, solo per i dati dell'ordine che devono preparare o consegnare;</li>
+  <li><span class="segnaposto">[[COMMERCIALISTA_E_ALTRI_CONSULENTI]]</span>.</li>
+</ul>
+<p>Non vendiamo i tuoi dati.</p>
+
+<h2>5. Per quanto tempo li conserviamo</h2>
+<ul>
+  <li>Account, punti e preferenze: finché il tuo account esiste. Se lo elimini dall'app, vengono cancellati.</li>
+  <li>Ordini: se elimini l'account, nome, telefono, email, indirizzo e note vengono cancellati dagli ordini; restano gli importi, i prodotti, la sede e le date, che ci servono per la contabilità e che la legge ci chiede di conservare per <span class="segnaposto">[[ANNI_DI_CONSERVAZIONE_FISCALE, es. 10]]</span> anni.</li>
+  <li>Il registro delle tue scelte sulle promozioni si cancella insieme all'account.</li>
+  <li>Registri tecnici e copie di sicurezza del fornitore: per il tempo previsto dal fornitore (<span class="segnaposto">[[GIORNI_DI_CONSERVAZIONE_LOG_E_BACKUP]]</span>), poi vengono eliminati.</li>
+</ul>
+
+<h2>6. I tuoi diritti</h2>
+<p>
+  Puoi chiederci di accedere ai tuoi dati, correggerli, cancellarli, limitarne l'uso, riceverli in un
+  formato leggibile, opporti al trattamento e revocare un consenso.
+</p>
+<ul>
+  <li><strong>Correggere nome e telefono:</strong> app, scheda Profilo, «Modifica».</li>
+  <li><strong>Scaricare i tuoi dati:</strong> app, scheda Profilo, «Scarica i miei dati».</li>
+  <li><strong>Eliminare l'account:</strong> app, scheda Profilo, «Elimina account» (serve scrivere ELIMINA; non è possibile con un ordine in corso). Se non puoi usare l'app, vedi la pagina <a href="[[URL_PAGINA_CANCELLAZIONE]]">richiesta di cancellazione dell'account</a>.</li>
+  <li><strong>Promozioni:</strong> interruttore nel Profilo, o disattivando le notifiche dal telefono.</li>
+  <li>Per tutto il resto scrivi a <span class="segnaposto">[[EMAIL_PRIVACY]]</span>: rispondiamo entro un mese.</li>
+</ul>
+<p>
+  Se pensi che i tuoi dati non siano trattati correttamente puoi presentare reclamo al Garante per la
+  protezione dei dati personali (<a href="https://www.garanteprivacy.it">www.garanteprivacy.it</a>).
+</p>
+
+<h2>7. Minori</h2>
+<p><span class="segnaposto">[[ETA_MINIMA_PER_USARE_L_APP, es. 14 o 18 anni: DA DECIDERE CON IL PROFESSIONISTA]]</span></p>
+
+<h2>8. Modifiche</h2>
+<p>Se questa informativa cambia, aggiorniamo la data in alto e, se serve, te lo diciamo nell'app.</p>
+
+</body>
+</html>

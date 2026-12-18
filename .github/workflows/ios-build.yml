@@ -1,0 +1,72 @@
+# Prova di compilazione dell'app clienti per iPhone (senza firma).
+#
+# Si avvia SOLO a mano: GitHub -> Actions -> «iOS build (prova senza firma)» -> Run workflow.
+# Serve a sapere che l'app compila su iOS; NON produce un'app installabile né da pubblicare
+# (per TestFlight e App Store servono account Apple Developer e firma: vedi README,
+# «App clienti: iOS (cosa serve da te)»).
+# Attenzione ai costi: i minuti dei computer macOS di GitHub costano 10 volte quelli Linux.
+name: iOS build (prova senza firma)
+
+on:
+  workflow_dispatch:
+    inputs:
+      supabase_url:
+        description: "Indirizzo Supabase (https://<ref>.supabase.co). Vuoto = l'app parte con «non configurata»"
+        required: false
+        default: ""
+      supabase_anon_key:
+        description: "Chiave anon/pubblicabile di Supabase (pubblica, mai la service role)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/customer
+    steps:
+      - uses: actions/checkout@v4
+
+      # Stessa versione di Flutter usata per sviluppare (Dart 3.14.2 = Flutter 3.50.2,
+      # vedi `environment: sdk: ^3.14.2` in apps/customer/pubspec.yaml). Se si aggiorna
+      # Flutter in locale, aggiornare anche qui.
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.2"
+          channel: stable
+          cache: true
+
+      - name: Versioni
+        run: flutter --version
+
+      - name: Dipendenze
+        run: flutter pub get
+
+      - name: Analisi e test
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Compilazione iOS (senza firma)
+        env:
+          SUPABASE_URL: ${{ inputs.supabase_url }}
+          SUPABASE_ANON_KEY: ${{ inputs.supabase_anon_key }}
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+
+      - name: Controllo del pacchetto
+        run: |
+          test -d build/ios/iphoneos/Runner.app
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" build/ios/iphoneos/Runner.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0" build/ios/iphoneos/Runner.app/Info.plist

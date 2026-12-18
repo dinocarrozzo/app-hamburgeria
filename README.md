@@ -289,7 +289,8 @@ select vault.create_secret('5', 'unseen_reminder_minutes');   -- facoltativa
    push**. `service-account*.json` resta invece ignorato.
 3. *Project settings → Service accounts → Generate new private key*: il JSON scaricato è
    `service-account.json` del punto 3. **È un segreto**: non committarlo, non incollarlo in chat.
-4. Nessuna chiave APNs: iOS non è in programma (il dispositivo dello staff è un tablet Android).
+4. Nessuna chiave APNs per l'app di gestione: è solo per tablet Android. La chiave APNs serve
+   all'app clienti per iPhone (sezione 9e).
 
 ## 7. Realtime
 
@@ -479,10 +480,10 @@ App Flutter in `apps/customer` per i clienti: Android (`it.hamburgeria.app`), iO
 Stato: Blocco B (scheletro, accesso, tema, navigazione, collegamenti `hamburgeria://`, registrazione
 del token push), Blocco C (home con sede, stato aperto/chiuso e orari, menu per sede, scheda
 prodotto, novità, promozioni, punti e premi) e Blocco D (carrello, cassa per Lequile con consegna o
-asporto, ordini e dettaglio in tempo reale) e Blocco E (tracciamento del rider, notifiche, consenso
-alle promozioni, profilo, esportazione dei dati ed eliminazione dell'account); build iOS e guida
-finale nel Blocco F (piano `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in
-decisions §22–§25).
+asporto, ordini e dettaglio in tempo reale), Blocco E (tracciamento del rider, notifiche, consenso
+alle promozioni, profilo, esportazione dei dati ed eliminazione dell'account) e Blocco F (build
+Android, workflow iOS, guide 9d–9f e modelli legali in `docs/legal/`; piano
+`docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in decisions §22–§26).
 
 **Configurazione (solo `--dart-define`, mai la service role key):**
 
@@ -512,13 +513,17 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
   Android** `it.hamburgeria.app` nello **stesso progetto**; il suo `google-services.json` va in
   `apps/customer/android/app/` (ignorato da git; c'è `google-services.json.example` con valori finti).
   Senza il file l'app si compila e funziona **senza push**. iOS: `GoogleService-Info.plist` in
-  `apps/customer/ios/Runner/` (ignorato da git) e chiave APNs in Firebase (Blocco F).
+  `apps/customer/ios/Runner/` (ignorato da git) e chiave APNs in Firebase (guide passo per passo:
+  9d per Android, 9e per iOS).
 - **Firma Android di rilascio:** come §9b, con `apps/customer/android/key.properties` (senza, l'APK di
   rilascio è firmato con la chiave di debug e **non** va distribuito). Usare una chiave diversa da
   quella dell'app di gestione è consigliato.
-- **iOS:** la cartella `ios/` è pronta (bundle, schema `hamburgeria`, notifiche in background, testo del
-  permesso di posizione) ma **senza firma**: la compilazione richiede un Mac con Xcode o un servizio di
-  build (Blocco F).
+- **iOS:** la cartella `ios/` è pronta (bundle `it.hamburgeria.app`, schema `hamburgeria`, notifiche in
+  background, `Runner.entitlements` con `aps-environment`, testo del permesso di posizione) ma
+  **senza firma**: la compilazione per iPhone richiede un Mac con Xcode o un servizio di build. Il
+  workflow `.github/workflows/ios-build.yml` (solo avvio manuale) prova che compili senza firma.
+  Non è stato eseguito qui (nessun Mac): la prima esecuzione va fatta dal titolare o da chi
+  amministra il repository (guida 9e).
 - **Canali delle notifiche Android** creati all'avvio: «Ordini» (`orders`, importanza alta),
   «Promozioni» (`promotions`) e «Avvisi del locale» (`info`, predefinito di FCM), con il suono di
   sistema; gli id coincidono con `push_templates.ts`.
@@ -592,6 +597,145 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
     notifiche possono arrivare ma senza scadenza e priorità corrette.
 - **Logo e colori provvisori:** il logo è un segnaposto testuale (`lib/brand.dart`, `BrandWordmark`),
   la palette è carbone e arancio (`lib/theme.dart`, `BrandColors`): si sostituiscono in un punto solo.
+
+## 9d. App clienti: Firebase per Android
+
+Serve perché le notifiche («Ordine accettato», «Il rider è vicino», le promozioni) arrivino sul
+telefono dei clienti. **Senza questo passaggio l'app funziona lo stesso, ma senza notifiche.**
+È gratis e si fa una volta sola, nello **stesso progetto Firebase** dell'app di gestione (sezione 6).
+
+1. Apri <https://console.firebase.google.com> e scegli il progetto che usi già per l'app di gestione.
+2. Clicca **Aggiungi app** e scegli l'icona di **Android**.
+3. Come *nome del pacchetto* scrivi esattamente **`it.hamburgeria.app`** (è diverso da quello
+   dell'app di gestione: non confonderli). Come soprannome scrivi «Hamburgeria Clienti». Gli altri
+   campi si lasciano vuoti.
+4. Scarica il file **`google-services.json`** e mettilo nella cartella `apps/customer/android/app/`.
+   Il file **non va nel repository** (è già escluso da git): resta sul computer che costruisce l'app.
+5. Ricostruisci l'app (comandi qui sotto). Finito: non serve nessuna nuova chiave per `send-push`,
+   perché usa la stessa chiave dell'app di gestione (sezione 3).
+
+**Come ricostruire l'app per Android** (con i due indirizzi del tuo Supabase, che sono pubblici):
+
+```bash
+export PATH=/opt/flutter/bin:$PATH
+cd apps/customer
+# prova su telefono collegato al computer
+flutter build apk --debug --dart-define=SUPABASE_URL=https://<ref>.supabase.co --dart-define=SUPABASE_ANON_KEY=<anon-key>
+# app da distribuire (serve la chiave di firma, sezione 9b e 9c)
+flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
+# pacchetto per il Play Store
+flutter build appbundle --release --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
+```
+
+I file escono in `apps/customer/build/app/outputs/` (`flutter-apk/app-release.apk` e
+`bundle/release/app-release.aab`). Senza la chiave di firma (`android/key.properties`, vedi 9b) la
+costruzione «release» **si ferma con un messaggio**: è voluto, perché un'app firmata male non si
+potrebbe più aggiornare. Solo per una prova sul tuo telefono, mai da distribuire, si può aggiungere
+`--android-project-arg=allowDebugSigning=true`.
+
+**Come capire se funziona:** dopo l'accesso dall'app compare una riga nella tabella `push_tokens` di
+Supabase con `app = customer`; poi fai un ordine di prova e accettalo dal pannello: sul telefono
+arriva «Ordine accettato».
+
+## 9e. App clienti: iOS (cosa serve da te)
+
+**Cosa c'è già:** la cartella `apps/customer/ios` è configurata (nome dell'app, identificativo
+`it.hamburgeria.app`, collegamenti `hamburgeria://`, testo del permesso di posizione, notifiche in
+background, capacità «Notifiche push»). Il workflow GitHub **«iOS build (prova senza firma)»**
+(`.github/workflows/ios-build.yml`) si avvia **solo a mano** (GitHub → *Actions* → *iOS build* →
+*Run workflow*) e controlla che l'app compili per iPhone. **Attenzione:** non produce un'app
+installabile, e i minuti sui computer Mac di GitHub costano 10 volte quelli normali: avvialo solo
+quando serve.
+
+**Cosa serve da te** (nell'ordine in cui conviene farlo):
+
+1. **Account Apple Developer**: 99 € l'anno, a nome tuo o della società. Per una società serve il
+   **numero D-U-N-S** (gratuito, lo richiedi a Dun & Bradstreet tramite Apple) e l'approvazione di
+   Apple può richiedere alcuni giorni.
+2. **Identificativo dell'app** (*App ID*): sul sito Apple Developer → *Certificates, Identifiers &
+   Profiles* → *Identifiers* → «+» → *App IDs* → identificativo **`it.hamburgeria.app`**, con la
+   capacità **Push Notifications** attiva.
+3. **Chiave per le notifiche (APNs)**: stesso sito → *Keys* → «+» → spunta *Apple Push Notifications
+   service (APNs)* → scarica il file **`.p8`** (si scarica **una sola volta**: conservalo) e annota il
+   *Key ID* e il *Team ID*.
+4. **Firebase**: nello stesso progetto (sezione 9d) *Aggiungi app → iOS*, identificativo del pacchetto
+   `it.hamburgeria.app`; scarica **`GoogleService-Info.plist`** e tienilo da parte (non va nel
+   repository, è già escluso da git). Poi *Impostazioni progetto → Cloud Messaging → app iOS →
+   Chiave di autenticazione APNs*: carica il file `.p8` con Key ID e Team ID.
+5. **Chi compila e firma l'app per iPhone**: serve **o** un Mac con Xcode **o** un servizio in cloud
+   (per esempio Codemagic, a pagamento a consumo). Da scegliere insieme: è la decisione che cambia
+   di più i costi e i tempi. Chi compila deve poter mettere `GoogleService-Info.plist` in
+   `apps/customer/ios/Runner/` e collegare l'account Apple per la firma.
+6. **TestFlight**: l'app firmata si carica su App Store Connect e si prova su iPhone veri con
+   TestFlight, prima di pubblicarla.
+7. **Scheda dell'App Store** (da confermare con un professionista dove indicato): nome, ID dell'app,
+   descrizione, schermate, categoria, **indirizzo web dell'informativa privacy** (modello in
+   `docs/legal/informativa-privacy.modello.html`) e le risposte della **«etichetta della privacy»**
+   (*App Privacy*: dati raccolti come nome, telefono, email, indirizzo, posizione facoltativa,
+   identificativi del dispositivo per le notifiche).
+
+**Da sapere:** le notifiche sugli iPhone arrivano in modo corretto solo dopo due cose che oggi **non
+sono ancora fatte**: la chiave APNs in Firebase (punto 4) e il blocco `apns` in `send-push` (scadenza,
+priorità, suono: vedi l'ultimo punto di 9c). Fino ad allora, su iPhone, le notifiche possono arrivare ma
+senza scadenza e priorità corrette. Nessuna di queste cose è stata provata su un iPhone vero: la prova
+completa è nella lista di controllo qui sotto (sezione 11, «Blocco F»).
+
+## 9f. Configurazione Supabase per l'app clienti
+
+Va fatta nel progetto Supabase **prima** di dare l'app ai primi clienti veri. Si lavora dal sito
+<https://supabase.com/dashboard> → il tuo progetto.
+
+1. **Email di conferma e di recupero password** (*Authentication → Email* o *Sign In / Providers →
+   Email*): **Confirm email** attivo; **lunghezza minima della password: 8**; protezione contro le
+   password già finite in elenchi di furti di dati (*Prevent use of leaked passwords*) attiva, se il
+   tuo piano la offre.
+2. **Testi delle email** (*Authentication → Email Templates*): l'app chiede al cliente un **codice di
+   6 cifre**, non un link. Quindi in «Confirm signup» e in «Reset password» il testo deve contenere
+   `{{ .Token }}`. Esempio per **Confirm signup** (oggetto: «Il tuo codice per Mister D BigBurgers»):
+
+   ```html
+   <h2>Benvenuto da Mister D BigBurgers</h2>
+   <p>Il tuo codice di conferma è:</p>
+   <p style="font-size:28px;font-weight:bold;letter-spacing:4px">{{ .Token }}</p>
+   <p>Scrivilo nell'app. Il codice scade tra un'ora. Se non hai chiesto tu di registrarti, ignora questa email.</p>
+   ```
+
+   Esempio per **Reset password** (oggetto: «Recupero password Mister D BigBurgers»):
+
+   ```html
+   <h2>Recupero della password</h2>
+   <p>Il tuo codice è:</p>
+   <p style="font-size:28px;font-weight:bold;letter-spacing:4px">{{ .Token }}</p>
+   <p>Scrivilo nell'app per scegliere una nuova password. Scade tra un'ora. Se non l'hai chiesto tu, ignora questa email: la tua password non è cambiata.</p>
+   ```
+
+3. **Servizio di invio email (SMTP) — obbligatorio per i clienti veri.** Il servizio incluso in Supabase
+   manda pochissime email l'ora e **solo agli indirizzi della tua squadra**: con quello nessun
+   cliente riceverebbe il codice. Serve un fornitore (Resend, Brevo, Mailgun, Amazon SES… alcuni hanno
+   un piano gratuito) e un indirizzo mittente del tuo dominio (per esempio `noreply@tuodominio.it`).
+   Si inserisce in *Authentication → Emails → SMTP Settings* (*Enable custom SMTP*): mittente, nome
+   del mittente («Mister D BigBurgers»), indirizzo del server, porta, utente e password che ti dà il
+   fornitore. Il fornitore ti chiede anche di aggiungere alcuni record (SPF, DKIM) al tuo dominio:
+   senza, le email finiscono nello spam. Dopo averlo attivato, in *Authentication → Rate Limits*
+   alza il limite di email l'ora a un valore adatto al locale.
+4. **Versione dell'informativa sulle promozioni.** Il valore sul server deve essere **identico** alla
+   prima riga del file `apps/customer/assets/legal/informativa_marketing.md` (oggi
+   `marketing-2026-12-v1`). Dal *SQL Editor* (o con Vault, sezione 5):
+
+   ```sql
+   alter database postgres set "app.settings.marketing_policy_version" = 'marketing-2026-12-v1';
+   ```
+
+   Se non coincide, l'app dice «L'informativa sulle promozioni è cambiata» e nessun consenso si
+   registra. Quando il testo cambia: nuova versione nel file, nuova app, poi lo stesso valore qui.
+5. **Aggiornamenti in tempo reale degli ordini** (Realtime su `orders`): è già attivo dalla
+   migrazione 0004 (sezione 7); non devi fare nulla. L'app controlla comunque ogni 12 secondi.
+6. **Due pagine pubbliche sul sito del locale**, richieste da Google Play e App Store: l'**informativa
+   privacy** e la pagina **«come cancellare il tuo account»**. In `docs/legal/` ci sono due modelli
+   (`informativa-privacy.modello.html` e `cancellazione-account.modello.html`) con i punti da
+   completare evidenziati in giallo e un riquadro rosso in alto. **Sono bozze da far rivedere a un
+   professionista**: non pubblicarle così come sono. Gli indirizzi finali vanno nelle schede dei due
+   negozi di app.
 
 ## 10. Note operative
 
@@ -731,6 +875,18 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] «Scarica i miei dati» su Android: si apre il foglio di condivisione con `i-miei-dati-hamburgeria.json` (salvabile in Drive/Download), senza token push né `rider_id`.
 - [ ] «Elimina account» con un ordine in corso → «Hai un ordine in corso…»; dopo la consegna → «Account eliminato», l'utente non è più in `auth.users`, il telefono non riceve più notifiche, carrello e indirizzo ricordato sono spariti.
 - [ ] TalkBack/VoiceOver sul dettaglio in consegna, sul profilo e sull'eliminazione; testo grande del sistema senza tagli.
+
+**App clienti (Fase 2, Blocco F): prova finale su telefono, da fare con il titolare**
+
+Questa è la prova che si fa **una volta sola, in sequenza, con un telefono vero** (o più d'uno: un Android e, appena possibile, un iPhone). Le voci dei Blocchi B–E qui sopra **non si ripetono**: si spuntano nello stesso giro, nell'ordine indicato nella prima voce. Qui ci sono solo le voci che nei blocchi precedenti non c'erano.
+
+- [ ] **Giro completo, in quest'ordine**, ognuna con le voci del blocco indicato: registrazione con codice e recupero password (B) → menu e sedi (C) → ordine a Lequile **in consegna** e **in asporto**, doppio tocco e modalità aereo (D) → notifiche «Ordine accettato», «Consegnato al rider», «Il rider è vicino» (E; per quest'ultima serve l'app rider o `push_location` da SQL) → mappa con `MAP_TILE_URL` reale (E) → promozione con collegamento diretto ad app chiusa (C/E) → consenso e riga in `consent_log` con la versione giusta (E) → «Scarica i miei dati» (E) → «Elimina account» e controllo in `auth.users` (E) → app offline, testo grande del sistema, TalkBack (Android) e VoiceOver (iPhone) sulle schermate principali (D/E).
+- [ ] **Prima di cominciare** (sezione 9f): Supabase con SMTP vero, modelli email con `{{ .Token }}`, password minima 8, `marketing_policy_version` uguale al file dell'app; `google-services.json` di `it.hamburgeria.app` nell'app (sezione 9d).
+- [ ] **Email vere:** registrandosi con un indirizzo Gmail e uno di un altro fornitore, il codice arriva **in pochi secondi nella posta in arrivo (non nello spam)**, dal mittente e con il nome giusti, e il codice di 6 cifre è nel testo; lo stesso per il recupero password.
+- [ ] **App costruita davvero:** `flutter build apk --release` e `flutter build appbundle --release` con la **vera chiave di firma** (non quella di debug) riescono; l'APK si installa **sopra** una versione già installata senza disinstallarla (stessa firma); nelle impostazioni di Android l'app chiede **solo** notifiche e posizione (mai «Foto e file», mai posizione «sempre»).
+- [ ] **Ordine in asporto** completo: scelta dell'orario, accettazione dal pannello con un orario, «Pronto», «Ritirato/Consegnato»; sul pannello il nome e il telefono del cliente sono quelli del profilo.
+- [ ] **Pagine pubbliche:** l'informativa privacy e la pagina «come cancellare l'account» (da `docs/legal/`, già riviste da un professionista e senza riquadro rosso) si aprono **dal telefono, senza accedere**; i loro indirizzi sono nelle schede di Google Play e App Store; il testo dell'informativa elenca i fornitori davvero usati.
+- [ ] **iPhone (solo dopo la sezione 9e):** il workflow «iOS build» termina in verde; l'app firmata si installa da TestFlight; l'accesso con codice funziona; il permesso notifiche appare dopo la pagina di spiegazione e una notifica di prova arriva con l'app chiusa (se non arriva, controllare chiave APNs in Firebase e blocco `apns` di `send-push`); il permesso di posizione mostra il testo italiano «Serve solo a indicare al rider dove consegnare…»; `hamburgeria://menu` aperto da Note o Safari apre l'app.
 
 ## 12. Limiti noti e passi successivi
 
