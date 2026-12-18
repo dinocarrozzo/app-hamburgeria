@@ -45,3 +45,15 @@ Piano: `docs/superpowers/plans/2026-12-10-fase1b-rider-promo.md`. Ramo `fase1b-r
 | C Promozioni + invio | implementato, in revisione dopo il round di correzioni (migrazioni 0015–0016, `send-push`; pgTAP 13_campaigns 377, 14_rider_push 146, 07_push 290 asserzioni, suite 15/15; e2e-sql 341 asserzioni con 2 corse reali sulle promozioni; Deno 198 test; mutazioni SQL 73/81 + round 21/22 (equivalenti motivate), e2e 2/2; scelte in decisions §17, §17.1 e §17.2; **B e C vanno in produzione insieme, prima `send-push` poi le migrazioni**) |
 | D Pagine del pannello | completato (Promozioni solo admin con anteprima, limite morbido, «Invia comunque», «Aggiorna» e ricarico automatico; Rider e report con rilascio, chiusura del turno visto (`close_rider_shift`), report ed esportazione CSV sicura; Mappa con `flutter_map` e `MAP_TILE_URL`, ripiego su Google Maps, avviso se le tessere non si caricano; aggiornamenti raggruppati e sospesi a sezione nascosta; voci di menu per ruolo; nomi dei rider con `location_riders()` (0017); scelte in decisions §18 e §19) |
 | Revisione finale Fase 1b | fatta il 2026-12-12 (nessun critico; I1–I4 e M1–M11 corretti: migrazione 0018 `app_setting` con ripiego Vault, `images_not_configured`, `close_rider_shift`; 0016 revoca anche le sequenze; README §11 con sequenza di rilascio, backup e rientro da un `db push` parziale; decisions §19). Verifiche finali: pgTAP 17/17 file (16_app_setting 61 asserzioni), e2e-sql 342, Deno 198, `flutter analyze` pulito, `flutter test` 723 + 1 saltato (TZ=Europe/Rome 724), build web OK; mutazioni 0018 14/14, Flutter 16/16 + 2/2 dopo i rinforzi dei test |
+
+## Fase 2 (app clienti) — piano scritto il 2026-12-18
+Piano: `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`. Ramo `fase2-app-clienti`. Decisioni prese su delega del committente (D1–D20 nel piano); da confermare: logo/colori/nome, testi legali, fornitore delle mappe, account Apple e ID App Store, mittente delle email (SMTP), zona/ordine minimo di Lequile.
+
+| Blocco | Stato |
+|---|---|
+| A Backend per il cliente (0019 letture: `my_orders`, `my_order`, `my_order_tracking`, `loyalty_program`, `public_campaigns`; policy `rider_locations` senza ramo cliente; 0020: `set_marketing_consent`, `export_my_data`, `delete_my_account`; `send-push` con APNs) | da fare |
+| B Scheletro `apps/customer`, accesso (codice email), tema, navigazione e collegamenti | da fare |
+| C Home, menu per sede, novità, promozioni, fedeltà | da fare |
+| D Carrello, checkout (idempotenza), ordini in tempo reale | da fare |
+| E Tracciamento con mappa, notifiche, consenso, profilo, esportazione ed eliminazione account | da fare |
+| F Build Android e iOS, guida per il titolare, revisione finale | da fare |
