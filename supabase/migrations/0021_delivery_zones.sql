@@ -15,8 +15,10 @@
 --       prodotti < min_order -> below_minimum (DETAIL jsonb {subtotal, min_order});
 --     * consegna in una sede SENZA zone: comportamento di prima (locations.delivery_fee, nessun
 --       minimo); p_zone_id non null -> invalid_zone;
---     * consegna fuori da delivery_hours (sull'orario richiesto o, per «prima possibile», adesso)
---       -> delivery_closed, dopo i controlli dell'orario di apertura.
+--     * consegna in una sede con zone tutte inattive -> delivery_unavailable (consegne sospese);
+--     * delivery_hours è l'orario di ARRIVO: consegna con arrivo fuori fascia (orario richiesto o,
+--       per «prima possibile», adesso + min_lead_minutes) -> delivery_closed, dopo i controlli
+--       dell'orario di apertura (delivery_arrival_ok).
 --   delivery_fee e total si salvano sull'ordine come prima; la zona non si salva (l'indirizzo
 --   basta a staff e rider; eventuale colonna in un blocco successivo).
 
@@ -55,6 +57,19 @@ create policy delivery_zones_admin_write on public.delivery_zones for all to aut
 -- ---------------------------------------------------------------------------
 alter table public.locations add column delivery_hours jsonb
   constraint locations_delivery_hours_valid check (delivery_hours is null or public.opening_hours_valid(delivery_hours));
+
+-- ---------------------------------------------------------------------------
+-- Arrivo di una consegna dentro la fascia di consegna (interna, la usa place_order): l'arrivo è
+-- l'orario richiesto o, per «prima possibile» (p_requested null), p_now + p_lead_minutes
+-- (aritmetica su timestamptz: corretta al cambio d'ora e a mezzanotte, il giorno è quello
+-- dell'arrivo). p_hours null = nessun limite oltre all'orario di apertura -> vero.
+-- ---------------------------------------------------------------------------
+create function public.delivery_arrival_ok(p_hours jsonb, p_lead_minutes int, p_requested timestamptz, p_now timestamptz)
+returns boolean language sql stable set search_path = '' as $$
+  select p_hours is null
+      or public.opening_hours_contains(p_hours, coalesce(p_requested, p_now + make_interval(mins => coalesce(p_lead_minutes, 0))));
+$$;
+revoke all on function public.delivery_arrival_ok(jsonb, int, timestamptz, timestamptz) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
 -- place_order con la zona e l'orario di consegna
@@ -208,9 +223,14 @@ begin
     raise exception using errcode = 'P0001', message = 'orders_disabled';
   end if;
   -- 7b. zona di consegna (0021): solo per la consegna; l'asporto ignora p_zone_id. Sede con
-  --     zone configurate (anche tutte inattive): zona attiva della sede obbligatoria. Sede senza
-  --     zone: p_zone_id deve essere null (vale locations.delivery_fee, senza minimo).
+  --     zone configurate ma tutte inattive: delivery_unavailable (non si torna alla tariffa unica).
+  --     Con zone attive: zona attiva della sede obbligatoria. Sede senza zone: p_zone_id deve
+  --     essere null (vale locations.delivery_fee, senza minimo).
   if p_type = 'delivery' then
+    if exists (select 1 from public.delivery_zones z where z.location_id = v_loc.id)
+       and not exists (select 1 from public.delivery_zones z where z.location_id = v_loc.id and z.active) then
+      raise exception using errcode = 'P0001', message = 'delivery_unavailable', hint = 'consegne sospese: nessuna zona attiva';
+    end if;
     if p_zone_id is not null then
       select * into v_zone from public.delivery_zones z
        where z.id = p_zone_id and z.location_id = v_loc.id and z.active;
@@ -238,10 +258,11 @@ begin
       raise exception using errcode = 'P0001', message = 'invalid_time';
     end if;
   end if;
-  -- 8b. orario di consegna (0021): solo per la consegna, sull'orario richiesto o su adesso;
-  --     delivery_hours null = vale l'orario di apertura (già controllato sopra)
-  if p_type = 'delivery' and v_loc.delivery_hours is not null
-     and not public.opening_hours_contains(v_loc.delivery_hours, coalesce(v_requested, now())) then
+  -- 8b. orario di consegna (0021): la fascia è l'orario di ARRIVO; per «prima possibile» si
+  --     controlla adesso + min_lead_minutes (come il primo orario programmabile), per i
+  --     programmati l'orario richiesto; delivery_hours null = vale l'orario di apertura
+  if p_type = 'delivery'
+     and not public.delivery_arrival_ok(v_loc.delivery_hours, v_loc.min_lead_minutes, v_requested, now()) then
     raise exception using errcode = 'P0001', message = 'delivery_closed';
   end if;
 

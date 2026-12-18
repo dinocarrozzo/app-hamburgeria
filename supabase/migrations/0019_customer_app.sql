@@ -113,9 +113,10 @@ grant execute on function public.my_order(uuid) to authenticated;
 --    reason: null | 'other_delivery_first' | 'stale' | 'none'}
 -- rider valorizzato (e reason null) solo se valgono TUTTE queste condizioni:
 --   - l'ordine è 'in_consegna' e ha un rider;
---   - il rider non ha ALTRE consegne 'in_consegna': altrimenti la sua posizione mostrerebbe dove
---     si ferma da altri clienti -> reason 'other_delivery_first' per tutti i clienti coinvolti
---     (l'app: «il rider ha un'altra consegna prima della tua»);
+--   - il rider non ha consegne 'in_consegna' di ALTRI clienti: altrimenti la sua posizione
+--     mostrerebbe dove si ferma da altri -> reason 'other_delivery_first' per tutti i clienti
+--     coinvolti (l'app: «il rider ha un'altra consegna prima della tua»); altri ordini dello
+--     STESSO cliente non contano (la posizione non rivela nulla di altri);
 --   - la riga di rider_locations è dello STESSO rider (una riga orfana conta come assente) e ha
 --     al massimo 5 minuti; più vecchia -> reason 'stale' («posizione non aggiornata»);
 -- negli altri casi rider null e reason 'none' (ordine non in consegna, senza rider o senza
@@ -140,7 +141,8 @@ begin
   end if;
   if v_order.status = 'in_consegna' and v_order.rider_id is not null then
     if exists (select 1 from public.orders o2
-                where o2.rider_id = v_order.rider_id and o2.status = 'in_consegna' and o2.id <> v_order.id) then
+                where o2.rider_id = v_order.rider_id and o2.status = 'in_consegna' and o2.id <> v_order.id
+                  and o2.user_id is distinct from v_order.user_id) then
       v_reason := 'other_delivery_first';
     else
       select * into v_loc from public.rider_locations l

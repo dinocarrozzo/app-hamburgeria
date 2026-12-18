@@ -986,7 +986,8 @@ eq_out "(p) il report del turno resta leggibile senza il nome" "null|12.50|pos"
 # --------------------------------------------------------------------------------------------
 # (q) zone di consegna (0021): l'admin crea una zona per Lequile, il cliente la legge e ordina
 #     sotto il minimo (below_minimum), senza zona (invalid_zone), poi sopra il minimo (tariffa
-#     della zona); orario di consegna che esclude adesso (delivery_closed) e asporto accettato.
+#     della zona); orario di consegna che esclude adesso (delivery_closed) e asporto accettato;
+#     zone tutte sospese (delivery_unavailable).
 # --------------------------------------------------------------------------------------------
 aq authenticated "$ADMIN" "insert into public.delivery_zones (location_id, name, fee, min_order, sort_order) values ('$LEQUILE', 'E2E Lequile', 3.00, 20.00, 1) returning id;"
 ok_rc "(q) l'admin crea una zona per Lequile"; ZQ="$OUT"
@@ -1009,7 +1010,10 @@ po_zone e2e00000-0000-4000-8000-000000000e04 delivery "'$ZQ'"; err "(q) consegna
 po_zone e2e00000-0000-4000-8000-000000000e05 pickup null; ok_rc "(q) l'asporto resta sull'orario di apertura"; OQ2="$OUT"
 sq "select delivery_fee || '|' || total from public.orders where id='$OQ2'"; eq_out "(q) asporto: nessuna tariffa" "0.00|10.50"
 aq authenticated "$CUST3" "select public.cancel_order('$OQ2');"; ok_rc "(q) il cliente annulla l'asporto"
-aq authenticated "$ADMIN" "update public.locations set delivery_hours = null where id = '$LEQUILE'; delete from public.delivery_zones where id = '$ZQ';"
+aq authenticated "$ADMIN" "update public.locations set delivery_hours = null where id = '$LEQUILE'; update public.delivery_zones set active = false where id = '$ZQ';"
+ok_rc "(q) l'admin riapre l'orario e sospende l'unica zona"
+po_zone e2e00000-0000-4000-8000-000000000e06 delivery "'$ZQ'"; err "(q) nessuna zona attiva: delivery_unavailable" P0001 delivery_unavailable
+aq authenticated "$ADMIN" "delete from public.delivery_zones where id = '$ZQ';"
 ok_rc "(q) l'admin ripristina orario e zone"
 
 # --------------------------------------------------------------------------------------------

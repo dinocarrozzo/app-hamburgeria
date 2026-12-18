@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(129);
+select plan(132);
 
 -- ===========================================================================
 -- Letture per l'app clienti (0019): my_orders, my_order, my_order_tracking, loyalty_program,
@@ -314,6 +314,21 @@ reset role;
 update public.orders set status = 'pronto', delivered_at = null where id = test_h.o(6);
 set local role authenticated;
 select is(public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat', '40.29', 'altro ordine del rider solo pronto: posizione visibile');
+-- un altro ordine in consegna dello STESSO cliente con lo stesso rider non conta (B5)
+reset role;
+update public.orders set type = 'delivery', status = 'in_consegna', rider_id = '00000000-0000-0000-0001-0000000000a1' where id = test_h.o(3); -- FIXTURE
+set local role authenticated;
+select is(public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat', '40.29', 'due consegne dello stesso cliente con lo stesso rider: posizione visibile');
+select is(coalesce(public.my_order_tracking(test_h.o(5)) ->> 'reason', 'null'), 'null', 'due consegne dello stesso cliente: reason null');
+-- con in più l'ordine di un altro cliente (o6) torna other_delivery_first
+reset role;
+update public.orders set status = 'in_consegna' where id = test_h.o(6);
+set local role authenticated;
+select is(public.my_order_tracking(test_h.o(5)) ->> 'reason', 'other_delivery_first', 'più l''ordine di un altro cliente: other_delivery_first');
+reset role;
+update public.orders set type = 'pickup', status = 'nuovo', rider_id = null where id = test_h.o(3);
+update public.orders set status = 'pronto' where id = test_h.o(6);
+set local role authenticated;
 -- ripristino: o6 di nuovo in consegna con a2
 reset role;
 update public.orders set status = 'in_consegna', rider_id = '00000000-0000-0000-0001-0000000000a2' where id = test_h.o(6);

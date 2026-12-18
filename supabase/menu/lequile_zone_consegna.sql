@@ -1,10 +1,17 @@
 -- Lequile: zone di consegna e orario di consegna (richiede la migrazione 0021). Idempotente.
 -- NON applicato in automatico: lo applica il titolare dal SQL editor dopo la revisione.
+-- ATTENZIONE: da eseguire UNA volta. Rieseguirlo CANCELLA le zone di Lequile create a mano e
+-- RIATTIVA quelle sospese (active = true), riportando tariffe e minimi a questi valori. Quando
+-- arriverà la pagina zone del pannello (Blocco D/E) togliere la delete e l'aggiornamento di
+-- active dall'on conflict.
+-- ORDINE DI RILASCIO: migrazione 0021 -> app clienti che invia p_zone_id -> questo script (con le
+-- zone attive una consegna senza zona riceve invalid_zone).
+-- Il minimo di 20 € del «fuori zona» è un'interpretazione da confermare col titolare (decisions §21).
 -- Regole del titolare: comuni serviti Lequile, Lecce, San Pietro in Lama, San Cesario di Lecce,
 -- San Donato di Lecce, Monteroni di Lecce, consegna 3 €; ordine minimo 10 € a Lequile, 20 € negli
 -- altri comuni; fuori zona («Altro comune») consegna 5 €, minimo 20 €. Asporto senza tariffa né
--- minimo (regola di place_order). Consegne solo dalle 19:30 alle 23:15, tutti i giorni (apertura
--- 18:00–00:30). Le zone di Lequile non elencate qui vengono cancellate (gli ordini non le
+-- minimo (regola di place_order). Consegne con ARRIVO dalle 19:30 alle 23:15, tutti i giorni
+-- (apertura 18:00–00:30): «prima possibile» si accetta se adesso + min_lead_minutes cade nella fascia. Le zone di Lequile non elencate qui vengono cancellate (gli ordini non le
 -- referenziano: tariffa e totale restano salvati sull'ordine).
 begin;
 do $$

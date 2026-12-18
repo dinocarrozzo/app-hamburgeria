@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(88);
+select plan(110);
 
 -- ===========================================================================
 -- Zone e orario di consegna (0021): tabella delivery_zones (RLS, vincoli, una sola zona «fuori
@@ -188,7 +188,9 @@ select is(test_h.place(test_h.l(3), 'delivery', test_h.z('1'), test_h.items(1)),
 reset role;
 update public.delivery_zones set active = false where location_id = test_h.l(2);
 set local role authenticated;
-select is(test_h.place(test_h.l(2), 'delivery', null, test_h.items(1)), 'ERR:invalid_zone', 'sede con tutte le zone inattive: la consegna non torna alla tariffa unica');
+select is(test_h.place(test_h.l(2), 'delivery', null, test_h.items(1)), 'ERR:delivery_unavailable', 'sede con tutte le zone inattive: delivery_unavailable (non torna alla tariffa unica)');
+select is(test_h.place(test_h.l(2), 'delivery', test_h.z('4'), test_h.items(1)), 'ERR:delivery_unavailable', 'tutte inattive, anche indicando una zona: delivery_unavailable');
+select is(test_h.place(test_h.l(2), 'pickup', null, test_h.items(1)), '0.00|8.00|8.00', 'tutte inattive: l''asporto resta possibile');
 reset role;
 update public.delivery_zones set active = true where location_id = test_h.l(2);
 set local role authenticated;
@@ -238,6 +240,48 @@ select is(test_h.place(test_h.l(1), 'pickup', null, test_h.items(1), p_requested
 select is(test_h.place(test_h.l(1), 'delivery', test_h.z('1'), test_h.items(2), p_requested => now()), 'ERR:invalid_time',
   'orario troppo vicino: invalid_time prima di delivery_closed');
 select is(test_h.place(test_h.l(1), 'delivery', test_h.z('99'), test_h.items(2)), 'ERR:invalid_zone', 'zona non valida: invalid_zone prima di delivery_closed');
+-- «prima possibile»: la fascia è l'orario di ARRIVO, si controlla adesso + min_lead_minutes (30)
+reset role;
+update public.locations set delivery_hours = test_h.slot_at(now() + interval '30 minutes') where id = test_h.l(1);
+set local role authenticated;
+select is(test_h.place(test_h.l(1), 'delivery', test_h.z('1'), test_h.items(2)), '3.00|16.00|19.00', '«prima possibile»: adesso+30 dentro la fascia -> accettato');
+reset role;
+update public.locations set delivery_hours = test_h.slot_at(now()) where id = test_h.l(1);
+set local role authenticated;
+select is(test_h.place(test_h.l(1), 'delivery', test_h.z('1'), test_h.items(2)), 'ERR:delivery_closed', '«prima possibile»: adesso dentro ma adesso+30 fuori -> delivery_closed');
+reset role;
+update public.locations set delivery_hours = jsonb_build_object(
+  (array['mon','tue','wed','thu','fri','sat','sun'])[extract(isodow from (now() + interval '30 minutes') at time zone 'Europe/Rome')::int],
+  jsonb_build_array(jsonb_build_array('00:00', to_char(date_trunc('minute', (now() + interval '30 minutes') at time zone 'Europe/Rome'), 'HH24:MI'))))
+ where id = test_h.l(1)
+   and to_char(date_trunc('minute', (now() + interval '30 minutes') at time zone 'Europe/Rome'), 'HH24:MI') <> '00:00';
+set local role authenticated;
+select is(test_h.place(test_h.l(1), 'delivery', test_h.z('1'), test_h.items(2)) in ('ERR:delivery_closed'), true,
+  '«prima possibile»: fascia che finisce al minuto di adesso+30 (fine esclusa) -> delivery_closed');
+set local role authenticated;
+reset role;
+-- funzione interna delivery_arrival_ok: confini con la fascia di Lequile, mezzanotte, cambio d'ora
+select is((select proacl::text || '|' || ('search_path=""' = any(proconfig)) from pg_proc where oid = 'public.delivery_arrival_ok(jsonb,integer,timestamptz,timestamptz)'::regprocedure),
+  '{postgres=X/postgres}|true', 'delivery_arrival_ok: interna (nessun EXECUTE), search_path vuoto');
+select is(public.delivery_arrival_ok('{"wed":[["19:30","23:15"]]}', 30, null, (t || ' Europe/Rome')::timestamptz), e, 'Lequile, «prima possibile» alle ' || t || ': ' || d)
+  from (values ('2026-12-16 22:44:00', true, 'arrivo 23:14 accettato'), ('2026-12-16 22:44:59', true, 'arrivo 23:14:59 accettato'),
+               ('2026-12-16 22:45:00', false, 'arrivo 23:15 fuori'), ('2026-12-16 19:00:00', true, 'arrivo 19:30 accettato'),
+               ('2026-12-16 18:59:59', false, 'arrivo 19:29:59 fuori')) v(t, e, d);
+select is(public.delivery_arrival_ok('{"wed":[["19:30","23:15"]]}', 30, (r || ' Europe/Rome')::timestamptz, '2026-12-16 12:00 Europe/Rome'), e, 'programmato alle ' || r || ': ' || e::text)
+  from (values ('2026-12-16 23:14', true), ('2026-12-16 23:15', false), ('2026-12-16 19:30', true), ('2026-12-16 19:29', false)) v(r, e);
+select is(public.delivery_arrival_ok(null, 30, null, now()), true, 'delivery_hours null: sempre vero (vale l''orario di apertura)');
+select is(public.delivery_arrival_ok('{"wed":[["23:00","24:00"]],"thu":[["00:00","00:30"]]}', 30, null, '2026-12-16 23:50 Europe/Rome'), true,
+  'mezzanotte: mercoledì 23:50 + 30 = giovedì 00:20, fascia di giovedì');
+select is(public.delivery_arrival_ok('{"wed":[["23:00","24:00"]]}', 30, null, '2026-12-16 23:50 Europe/Rome'), false,
+  'mezzanotte: l''arrivo cade giovedì, la fascia di mercoledì non basta');
+select is(public.delivery_arrival_ok('{"sun":[["03:00","03:30"]]}', 30, null, '2027-03-28 00:45+00'), true,
+  'ora legale (28/03/2027): 01:45 CET + 30 min = 03:15 CEST');
+select is(public.delivery_arrival_ok('{"sun":[["02:00","02:30"]]}', 30, null, '2027-03-28 00:45+00'), false,
+  'ora legale: 02:15 non esiste, nessun arrivo nella fascia 02:00–02:30');
+select is(public.delivery_arrival_ok('{"sun":[["02:00","02:30"]]}', 30, null, '2026-10-25 00:45+00'), true,
+  'ora solare (25/10/2026): 02:45 CEST + 30 min = 02:15 CET');
+select is(public.delivery_arrival_ok('{"wed":[["19:30","23:15"]]}', 0, null, '2026-12-16 23:14 Europe/Rome'), true, 'min_lead 0: arrivo = adesso');
+
 -- fascia vuota = nessuna consegna; null = orario di apertura
 reset role;
 update public.locations set delivery_hours = '{}' where id = test_h.l(1);
