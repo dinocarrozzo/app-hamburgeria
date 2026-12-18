@@ -110,7 +110,7 @@ void main() {
       expect(app.location, '/');
     });
 
-    testWidgets('collegamento ad app aperta: valido, non valido, riservato', (t) async {
+    testWidgets('collegamento ad app aperta: valido, non valido, ordine rifiutato', (t) async {
       final app = await pumpCustomerApp(t);
       app.links.controller.add('hamburgeria://menu?location=$orderId');
       await t.pumpAndSettle();
@@ -118,9 +118,10 @@ void main() {
       app.links.controller.add('hamburgeria://PROMO/$orderId');
       await t.pumpAndSettle();
       expect(app.location, '/');
+      await app.go('/menu');
       app.links.controller.add('hamburgeria://orders/$orderId');
       await t.pumpAndSettle();
-      expect(app.location, '/login?next=%2Forders%2F$orderId');
+      expect(app.location, '/', reason: 'orders/<uuid> non si apre da un link esterno');
     });
   });
 

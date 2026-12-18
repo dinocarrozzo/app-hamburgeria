@@ -1,8 +1,9 @@
 /// Collegamenti `hamburgeria://` -> percorso del router.
 ///
 /// Elenco CHIUSO identico a `campaign_deep_link_ok` (supabase/migrations/0015): promo, news,
-/// product con UUID, menu con `?location=<uuid>` facoltativo; in più `orders/<uuid>`, che
-/// l'app costruisce da sola per il tocco sulle notifiche d'ordine (mai ricevuto da fuori).
+/// product con UUID, menu con `?location=<uuid>` facoltativo. `orders/<uuid>` NON è
+/// accettato da fuori (non è nell'elenco del server): il tocco sulle notifiche d'ordine
+/// costruisce il percorso con [routeForOrderId], senza passare da qui.
 /// UUID solo minuscoli (come li restituisce Postgres). Il confronto è sulla stringa grezza:
 /// `Uri` normalizzerebbe in minuscolo schema e host e accetterebbe forme che il server
 /// rifiuta. Tutto il resto -> null (l'app apre la home).
@@ -10,7 +11,7 @@ library;
 
 const _uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-final _itemLink = RegExp('^hamburgeria://(promo|news|product|orders)/($_uuid)\$');
+final _itemLink = RegExp('^hamburgeria://(promo|news|product)/($_uuid)\$');
 final _menuLink = RegExp('^hamburgeria://menu(?:\\?location=($_uuid))?\$');
 final _uuidOnly = RegExp('^$_uuid\$');
 

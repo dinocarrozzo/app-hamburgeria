@@ -16,8 +16,8 @@ void main() {
       expect(routeForLink('hamburgeria://menu?location=$id'), '/menu?location=$id');
     });
 
-    test("orders/<uuid> (costruito dall'app per le notifiche d'ordine)", () {
-      expect(routeForLink('hamburgeria://orders/$id'), '/orders/$id');
+    test('orders/<uuid> rifiutato dai link esterni (non è nell\'elenco del server)', () {
+      expect(routeForLink('hamburgeria://orders/$id'), isNull);
     });
 
     test('spazi attorno ignorati', () {

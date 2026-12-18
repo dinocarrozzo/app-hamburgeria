@@ -183,6 +183,32 @@ void main() {
       app.auth.emitRaw('u-2');
       await t.pumpAndSettle();
       expect(app.push.rows['tok-1'], 'u-2');
+      final log = app.push.log.entries;
+      expect(log.indexOf('unregister:tok-1'), greaterThan(log.indexOf('register:tok-1')),
+          reason: 'al cambio utente lo stato del vecchio utente si azzera (annullamento)');
+      expect(log.lastIndexOf('register:tok-1'), greaterThan(log.indexOf('unregister:tok-1')));
+    });
+
+    testWidgets('registrazione abbandonata: riprova al ritorno in primo piano', (t) async {
+      final app = await pumpCustomerApp(t);
+      app.push.registerError = StateError('rete');
+      app.auth.emitRaw('u-1');
+      await t.pumpAndSettle();
+      // 5 tentativi: subito, poi dopo 30 s, 2 min, 10 min, 10 min.
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(minutes: 11));
+        await t.pumpAndSettle();
+      }
+      int attempts() => app.push.log.entries.where((e) => e == 'register:tok-1').length;
+      expect(attempts(), 5);
+      await t.pump(const Duration(hours: 1));
+      expect(attempts(), 5, reason: 'abbandonata: nessun altro tentativo da sola');
+      app.push.registerError = null;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(attempts(), 6);
+      expect(app.push.rows['tok-1'], 'u-1');
     });
   });
 }
