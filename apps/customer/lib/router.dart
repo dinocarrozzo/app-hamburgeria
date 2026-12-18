@@ -1,0 +1,97 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'auth/account_gate.dart';
+import 'auth/login_page.dart';
+import 'auth/reset_password_page.dart';
+import 'auth/session.dart';
+import 'auth/signup_page.dart';
+import 'auth/verify_code_page.dart';
+import 'home/home_page.dart';
+import 'home/splash_page.dart';
+import 'legal/privacy_page.dart';
+import 'menu/menu_page.dart';
+import 'orders/orders_page.dart';
+import 'profile/profile_page.dart';
+import 'shell/app_shell.dart';
+import 'shell/coming_soon_page.dart';
+
+/// Notifica il router quando cambia lo stato della sessione (rilancia il redirect).
+class _SessionListenable extends ChangeNotifier {
+  void changed() => notifyListeners();
+}
+
+/// Router dell'app (piano B4). Creato una volta per `ProviderScope`.
+final routerProvider = Provider<GoRouter>((ref) {
+  final refresh = _SessionListenable();
+  ref.listen<SessionStatus>(sessionStatusProvider, (_, _) => refresh.changed());
+  final router = GoRouter(
+    initialLocation: '/splash',
+    refreshListenable: refresh,
+    // Ogni navigazione legge lo stato attuale: niente valori vecchi catturati qui.
+    redirect: (context, state) =>
+        accountRedirect(uri: state.uri, status: ref.read(sessionStatusProvider)),
+    errorBuilder: (context, state) => NotFoundPage(onHome: () => GoRouter.of(context).go('/')),
+    routes: appRoutes,
+  );
+  ref.onDispose(() {
+    router.dispose();
+    refresh.dispose();
+  });
+  return router;
+});
+
+String? _next(GoRouterState s) => s.uri.queryParameters['next'];
+
+final appRoutes = <RouteBase>[
+  GoRoute(path: '/splash', builder: (_, s) => SplashPage(next: _next(s))),
+  GoRoute(path: '/login', builder: (_, s) => LoginPage(next: _next(s))),
+  GoRoute(path: '/signup', builder: (_, s) => SignupPage(next: _next(s))),
+  GoRoute(
+    path: '/verify',
+    builder: (_, s) => VerifyCodePage(next: _next(s), justSent: s.uri.queryParameters['sent'] == '1'),
+  ),
+  GoRoute(path: '/reset', builder: (_, s) => ResetPasswordPage(next: _next(s))),
+  GoRoute(path: '/privacy', builder: (_, _) => const PrivacyPage()),
+  // Struttura pronta per i Blocchi C, D ed E.
+  GoRoute(path: '/product/:id', builder: (_, _) => const ComingSoonPage(title: 'Prodotto')),
+  GoRoute(path: '/news/:id', builder: (_, _) => const ComingSoonPage(title: 'Novità')),
+  GoRoute(path: '/promo/:id', builder: (_, _) => const ComingSoonPage(title: 'Promozione')),
+  GoRoute(path: '/cart', builder: (_, _) => const ComingSoonPage(title: 'Carrello')),
+  GoRoute(path: '/checkout', builder: (_, _) => const ComingSoonPage(title: 'Conferma ordine')),
+  GoRoute(path: '/loyalty', builder: (_, _) => const ComingSoonPage(title: 'Punti e premi')),
+  StatefulShellRoute.indexedStack(
+    builder: (_, _, shell) => AppShell(navigationShell: shell),
+    branches: [
+      StatefulShellBranch(routes: [GoRoute(path: '/', builder: (_, _) => const HomePage())]),
+      StatefulShellBranch(routes: [
+        GoRoute(
+          path: '/menu',
+          builder: (_, s) => MenuPage(locationId: s.uri.queryParameters['location']),
+        ),
+      ]),
+      StatefulShellBranch(routes: [
+        GoRoute(
+          path: '/orders',
+          builder: (_, _) => const OrdersPage(),
+          routes: [
+            GoRoute(path: ':id', builder: (_, _) => const ComingSoonPage(title: 'Ordine')),
+          ],
+        ),
+      ]),
+      StatefulShellBranch(routes: [
+        GoRoute(
+          path: '/profile',
+          builder: (_, _) => const ProfilePage(),
+          routes: [
+            GoRoute(
+              path: 'delete',
+              builder: (_, _) => const ComingSoonPage(title: 'Elimina account'),
+            ),
+          ],
+        ),
+      ]),
+    ],
+  ),
+];

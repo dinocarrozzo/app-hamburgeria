@@ -1,0 +1,219 @@
+import 'dart:async';
+
+import 'package:customer/auth/auth_failure.dart';
+import 'package:customer/auth/auth_repository.dart';
+import 'package:customer/core/deep_link_binding.dart';
+import 'package:customer/profile/profile_repository.dart';
+import 'package:customer/push/push_registrar.dart';
+import 'package:customer/push/push_token_source.dart';
+
+/// Registro condiviso per verificare l'ordine delle chiamate.
+class CallLog {
+  final List<String> entries = [];
+}
+
+class FakeAuthRepository implements AuthRepository {
+  FakeAuthRepository({this.userId, this.email, CallLog? log}) : log = log ?? CallLog();
+
+  final CallLog log;
+  String? userId;
+  String? email;
+  final _raw = StreamController<String?>.broadcast();
+
+  /// Utente che `signIn`, `verifySignupCode` e `resetPasswordWithCode` collegano.
+  String signedInUserId = 'u-1';
+
+  final List<({String email, String password})> signIns = [];
+  final List<Map<String, String>> signUps = [];
+  final List<({String email, String code})> verifications = [];
+  final List<String> resends = [];
+  final List<String> resetRequests = [];
+  final List<({String email, String code, String password})> resets = [];
+
+  Object? signInError;
+  Object? signUpError;
+  Object? verifyError;
+  Object? resendError;
+  Object? resetRequestError;
+  Object? resetError;
+  Object? signOutError;
+  Completer<void>? signInGate;
+  Completer<void>? signUpGate;
+  SignUpResult signUpResult = SignUpResult.confirmationRequired;
+
+  @override
+  String? get currentUserId => userId;
+
+  @override
+  String? get currentEmail => email;
+
+  /// Eventi grezzi dell'auth (come `onAuthStateChange`), con id ripetuti ammessi.
+  void emitRaw(String? id) {
+    userId = id;
+    _raw.add(id);
+  }
+
+  @override
+  Stream<String?> userIdChanges() => distinctUserIds(_raw.stream, initial: userId);
+
+  @override
+  Future<void> signIn({required String email, required String password}) async {
+    signIns.add((email: email, password: password));
+    log.entries.add('signIn');
+    await signInGate?.future;
+    if (signInError != null) throw signInError!;
+    emitRaw(signedInUserId);
+  }
+
+  @override
+  Future<SignUpResult> signUp({
+    required String email,
+    required String password,
+    required String fullName,
+    required String phone,
+  }) async {
+    signUps.add({'email': email, 'password': password, 'full_name': fullName, 'phone': phone});
+    await signUpGate?.future;
+    if (signUpError != null) throw signUpError!;
+    if (signUpResult == SignUpResult.signedIn) emitRaw(signedInUserId);
+    return signUpResult;
+  }
+
+  @override
+  Future<void> verifySignupCode({required String email, required String code}) async {
+    verifications.add((email: email, code: code));
+    if (verifyError != null) throw verifyError!;
+    emitRaw(signedInUserId);
+  }
+
+  @override
+  Future<void> resendSignupCode(String email) async {
+    resends.add(email);
+    if (resendError != null) throw resendError!;
+  }
+
+  @override
+  Future<void> sendPasswordResetCode(String email) async {
+    resetRequests.add(email);
+    if (resetRequestError != null) throw resetRequestError!;
+  }
+
+  @override
+  Future<void> resetPasswordWithCode({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    resets.add((email: email, code: code, password: newPassword));
+    if (resetError != null) throw resetError!;
+    emitRaw(signedInUserId);
+  }
+
+  @override
+  Future<void> signOut() async {
+    log.entries.add('signOut');
+    if (signOutError != null) throw signOutError!;
+    emitRaw(null);
+  }
+}
+
+AuthFailure failure(AuthFailureKind kind) => AuthFailure(kind);
+
+class FakeProfileRepository implements ProfileRepository {
+  FakeProfileRepository([Map<String, CustomerProfile>? profiles]) : profiles = profiles ?? {};
+
+  final Map<String, CustomerProfile> profiles;
+  int loadCount = 0;
+  Object? error;
+
+  @override
+  Future<CustomerProfile> load(String userId) async {
+    loadCount++;
+    if (error != null) throw error!;
+    final p = profiles[userId];
+    if (p == null) throw StateError('profilo non trovato');
+    return p;
+  }
+}
+
+/// Errore come quello dell'RPC senza sessione.
+class FakeNotAuthenticated implements Exception {}
+
+/// Modella l'RPC: `register` assegna il token all'utente della sessione; `unregister`
+/// richiede una sessione e cancella solo i token di quell'utente.
+class FakePushBackend implements PushBackend {
+  FakePushBackend({CallLog? log, String? Function()? sessionUser})
+      : log = log ?? CallLog(),
+        sessionUser = sessionUser ?? (() => 'u-test');
+
+  final CallLog log;
+  final String? Function() sessionUser;
+  final Map<String, String> rows = {};
+  final List<({String token, String platform, String app})> registered = [];
+  final List<String> unregistered = [];
+  Object? registerError;
+
+  @override
+  Future<void> register({required String token, required String platform, required String app}) async {
+    log.entries.add('register:$token');
+    if (registerError != null) throw registerError!;
+    final user = sessionUser();
+    if (user == null) throw FakeNotAuthenticated();
+    rows[token] = user;
+    registered.add((token: token, platform: platform, app: app));
+  }
+
+  @override
+  Future<void> unregister(String token) async {
+    log.entries.add('unregister:$token');
+    final user = sessionUser();
+    if (user == null) throw FakeNotAuthenticated();
+    if (rows[token] == user) {
+      rows.remove(token);
+      unregistered.add(token);
+    }
+  }
+}
+
+class FakePushTokenSource implements PushTokenSource {
+  FakePushTokenSource({this.token = 'tok-1', this.platform = 'android'});
+
+  String? token;
+  Object? tokenError;
+  final refresh = StreamController<String>.broadcast();
+  int permissionRequests = 0;
+
+  @override
+  final String platform;
+
+  @override
+  Future<String?> currentToken() async {
+    if (tokenError != null) throw tokenError!;
+    return token;
+  }
+
+  @override
+  Stream<String> onTokenRefresh() => refresh.stream;
+
+  @override
+  Future<PushPermission> requestPermission() async {
+    permissionRequests++;
+    return PushPermission.granted;
+  }
+
+  @override
+  Future<PushPermission> permissionStatus() async => PushPermission.granted;
+}
+
+class FakeLinkSource implements LinkSource {
+  FakeLinkSource({this.initial});
+
+  String? initial;
+  final controller = StreamController<String>.broadcast();
+
+  @override
+  Future<String?> initialLink() async => initial;
+
+  @override
+  Stream<String> links() => controller.stream;
+}
