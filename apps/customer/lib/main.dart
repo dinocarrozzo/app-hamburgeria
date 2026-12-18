@@ -8,7 +8,12 @@ import 'app.dart';
 import 'auth/auth_repository.dart';
 import 'core/app_config.dart';
 import 'core/deep_link_binding.dart';
+import 'core/key_value_store.dart';
 import 'core/supabase_client.dart';
+import 'loyalty/loyalty_repository.dart';
+import 'menu/menu_repository.dart';
+import 'news/campaigns_repository.dart';
+import 'news/news_repository.dart';
 import 'profile/profile_repository.dart';
 import 'push/firebase_messaging_facade.dart';
 import 'push/messaging_facade.dart';
@@ -31,11 +36,17 @@ Future<void> main() async {
     initializeFirebase: () => Firebase.initializeApp(),
     createMessaging: FirebaseMessagingFacade.new,
   );
+  final store = await SharedPreferencesStore.open();
   runApp(ProviderScope(
     overrides: [
       // Ogni repository va sovrascritto qui (decisions §3).
       authRepositoryProvider.overrideWithValue(SupabaseAuthRepository(client)),
       profileRepositoryProvider.overrideWithValue(SupabaseProfileRepository(client)),
+      menuRepositoryProvider.overrideWithValue(SupabaseMenuRepository(client)),
+      newsRepositoryProvider.overrideWithValue(SupabaseNewsRepository(client)),
+      campaignsRepositoryProvider.overrideWithValue(SupabaseCampaignsRepository(client)),
+      loyaltyRepositoryProvider.overrideWithValue(SupabaseLoyaltyRepository(client)),
+      keyValueStoreProvider.overrideWithValue(store),
       pushBackendProvider.overrideWithValue(SupabasePushBackend(client)),
       pushTokenSourceProvider.overrideWithValue(push.source),
       messagingFacadeProvider.overrideWithValue(push.messaging),

@@ -11,7 +11,10 @@ import 'auth/verify_code_page.dart';
 import 'home/home_page.dart';
 import 'home/splash_page.dart';
 import 'legal/privacy_page.dart';
+import 'loyalty/loyalty_page.dart';
 import 'menu/menu_page.dart';
+import 'menu/product_page.dart';
+import 'news/news_pages.dart';
 import 'orders/orders_page.dart';
 import 'profile/profile_page.dart';
 import 'shell/app_shell.dart';
@@ -54,13 +57,23 @@ final appRoutes = <RouteBase>[
   ),
   GoRoute(path: '/reset', builder: (_, s) => ResetPasswordPage(next: _next(s))),
   GoRoute(path: '/privacy', builder: (_, _) => const PrivacyPage()),
-  // Struttura pronta per i Blocchi C, D ed E.
-  GoRoute(path: '/product/:id', builder: (_, _) => const ComingSoonPage(title: 'Prodotto')),
-  GoRoute(path: '/news/:id', builder: (_, _) => const ComingSoonPage(title: 'Novità')),
-  GoRoute(path: '/promo/:id', builder: (_, _) => const ComingSoonPage(title: 'Promozione')),
+  // Blocco C: prodotto, novità, promozioni, fedeltà. Struttura pronta per D ed E.
+  GoRoute(
+    path: '/product/:id',
+    builder: (_, s) =>
+        ProductPage(productId: s.pathParameters['id']!, locationId: s.uri.queryParameters['location']),
+  ),
+  GoRoute(
+    path: '/news',
+    builder: (_, s) => NewsListPage(locationId: s.uri.queryParameters['location']),
+    routes: [
+      GoRoute(path: ':id', builder: (_, s) => NewsDetailPage(newsId: s.pathParameters['id']!)),
+    ],
+  ),
+  GoRoute(path: '/promo/:id', builder: (_, s) => CampaignPage(campaignId: s.pathParameters['id']!)),
   GoRoute(path: '/cart', builder: (_, _) => const ComingSoonPage(title: 'Carrello')),
   GoRoute(path: '/checkout', builder: (_, _) => const ComingSoonPage(title: 'Conferma ordine')),
-  GoRoute(path: '/loyalty', builder: (_, _) => const ComingSoonPage(title: 'Punti e premi')),
+  GoRoute(path: '/loyalty', builder: (_, _) => const LoyaltyPage()),
   StatefulShellRoute.indexedStack(
     builder: (_, _, shell) => AppShell(navigationShell: shell),
     branches: [
