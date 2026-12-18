@@ -138,6 +138,17 @@ void main() {
           'Consegne dalle 19:30 alle 23:15 · ordini a domicilio entro le 22:45');
     });
 
+    test('il giorno è quello di Roma (00:30 di giovedì a Roma è ancora mercoledì in UTC)', () {
+      final loc = Location(id: 'x', name: 'X', openingHours: lequileHours, deliveryHours: const {
+        'thu': [
+          ['19:30', '23:15'],
+        ],
+      });
+      expect(deliveryWindowText(loc, rome(2026, 12, 17, 0, 30)),
+          'Consegne dalle 19:30 alle 23:15 · ordini a domicilio entro le 22:45');
+      expect(deliveryWindowText(loc, rome(2026, 12, 16, 23, 30)), 'Oggi niente consegne a domicilio');
+    });
+
     test('senza delivery_hours nessun testo; giorno vuoto detto', () {
       expect(deliveryWindowText(Location(id: 'x', name: 'X', openingHours: lequileHours), DateTime.utc(2026)), isNull);
       final loc = Location(id: 'x', name: 'X', openingHours: lequileHours, deliveryHours: const {'wed': []});

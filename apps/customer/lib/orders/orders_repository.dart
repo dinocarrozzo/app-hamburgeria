@@ -59,7 +59,7 @@ class SupabaseOrdersRepository implements OrdersRepository {
 
   @override
   Stream<void> changes(String userId) {
-    late final RealtimeChannel channel;
+    RealtimeChannel? channel;
     late final StreamController<void> controller;
     controller = StreamController<void>.broadcast(
       onListen: () {
@@ -78,7 +78,11 @@ class SupabaseOrdersRepository implements OrdersRepository {
           if (status == RealtimeSubscribeStatus.subscribed) controller.add(null);
         });
       },
-      onCancel: () => _client.removeChannel(channel),
+      onCancel: () {
+        final c = channel;
+        channel = null;
+        if (c != null) _client.removeChannel(c);
+      },
     );
     return controller.stream;
   }

@@ -136,7 +136,12 @@ void main() {
   });
 
   testWidgets('asporto: niente comune, tariffa né minimo; pagamento al ritiro', (t) async {
-    final app = await openCheckout(t, cart: const Cart(locationId: lequileId, locationName: 'Lequile', lines: [cokeLine]));
+    // comune ricordato (consegna 3 €): con l'asporto non deve contare
+    final store = MemoryKeyValueStore();
+    await const CheckoutMemory(address: 'Via Verdi 9', zoneId: zoneLequileId).save(store);
+    final app = await openCheckout(t,
+        store: store, cart: const Cart(locationId: lequileId, locationName: 'Lequile', lines: [cokeLine]));
+    expect(find.descendant(of: find.byKey(const Key('total-row')), matching: find.text('5,50 €')), findsOneWidget);
     await t.tap(find.text('Asporto'));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('field-zone')), findsNothing);

@@ -149,6 +149,14 @@ void main() {
         expect(v.fingerprint(), isNot(base));
       }
     });
+
+    test("impronta: un altro orario programmato è un altro ordine", () {
+      final a = draft(time: DateTime.utc(2026, 12, 16, 20, 30));
+      final b = draft(time: DateTime.utc(2026, 12, 16, 20, 45));
+      expect(a.fingerprint(), isNot(b.fingerprint()));
+      // stessi minuti, secondi diversi: stesso orario inviato, stessa impronta
+      expect(draft(time: DateTime.utc(2026, 12, 16, 20, 30, 10)).fingerprint(), a.fingerprint());
+    });
   });
 
   group('errori di place_order', () {
