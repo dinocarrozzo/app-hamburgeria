@@ -217,6 +217,21 @@ class PushRegistrar {
     }
   }
 
+  /// Ferma la registrazione SOLO in locale, senza alcuna chiamata al server: annulla rinnovi,
+  /// ritenti e il risultato di una registrazione in corso. Serve all'eliminazione dell'account
+  /// (la cascata di `auth.users` toglie già i token): annullare il token prima della RPC, se
+  /// poi questa viene rifiutata (`open_orders`, rete), cancellerebbe la riga e con lei il
+  /// consenso alle promozioni. Dopo un'eliminazione fallita basta `start(userId)`.
+  void stopLocal() {
+    _generation++;
+    _startedFor = null;
+    _cancelRefresh();
+    _cancelRetry();
+    _lastToken = null;
+    _inFlight = null;
+    _inFlightToken = null;
+  }
+
   Future<void> _unregisterTokens(
     Future<bool>? inFlight,
     String? inFlightToken,

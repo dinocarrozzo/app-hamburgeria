@@ -512,9 +512,10 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
 - **Firebase (push):** come per i tablet (§6), ma nella console Firebase si aggiunge una **nuova app
   Android** `it.hamburgeria.app` nello **stesso progetto**; il suo `google-services.json` va in
   `apps/customer/android/app/` (ignorato da git; c'è `google-services.json.example` con valori finti).
-  Senza il file l'app si compila e funziona **senza push**. iOS: `GoogleService-Info.plist` in
-  `apps/customer/ios/Runner/` (ignorato da git) e chiave APNs in Firebase (guide passo per passo:
-  9d per Android, 9e per iOS).
+  Senza il file l'app si compila e funziona **senza push**. iOS: `GoogleService-Info.plist` va
+  **aggiunto al progetto in Xcode** (copiarlo soltanto nella cartella **non** basta: senza il
+  passaggio in Xcode l'app parte «senza push» e non avvisa), più la chiave APNs in Firebase (guide
+  passo per passo: 9d per Android, 9e per iOS). Il file è ignorato da git.
 - **Firma Android di rilascio:** come §9b, con `apps/customer/android/key.properties` (senza, l'APK di
   rilascio è firmato con la chiave di debug e **non** va distribuito). Usare una chiave diversa da
   quella dell'app di gestione è consigliato.
@@ -580,13 +581,16 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
     avere esattamente lo stesso valore** (sezione 5): `set_marketing_consent` accetta un «sì» solo con
     la versione in vigore, altrimenti l'app dice «L'informativa sulle promozioni è cambiata: aggiorna
     l'app…». Quando cambia il testo: nuova versione nel file, nuova build dell'app, poi lo stesso
-    valore sul server. L'interruttore è **spento** per impostazione predefinita, si sceglie solo con le
-    notifiche attive (per dispositivo) e dopo un nuovo accesso, se l'ultima scelta era «sì», la home
+    valore sul server. L'interruttore è **spento** per impostazione predefinita, **concedere** richiede le
+    notifiche attive (per dispositivo), mentre il **ritiro** è sempre possibile (anche con le notifiche
+    spente) purché l'app riesca a leggere il token del telefono: senza token il server non è raggiungibile
+    (0020) e l'app lo dice con un messaggio. Dopo un nuovo accesso, se l'ultima scelta era «sì», la home
     chiede «Vuoi continuare a ricevere le promozioni?» (nulla si riattiva da solo).
   - **Profilo:** nome e telefono modificabili (email in sola lettura), «Scarica i miei dati» (file
     `i-miei-dati-hamburgeria.json` da `export_my_data`, con il foglio di condivisione; sul web si
     scarica), «Elimina account» solo per i clienti (si conferma scrivendo ELIMINA; il token push si
-    annulla prima, poi `delete_my_account`, uscita e pulizia di tutto ciò che l'app ha salvato sul
+    ferma solo sul telefono, senza toccare il server: lo toglie la cascata dell'eliminazione, e se questa
+    viene rifiutata il consenso resta; poi `delete_my_account`, uscita e pulizia di tutto ciò che l'app ha salvato sul
     telefono).
   - **iOS e `send-push` (A3, non fatto):** perché le notifiche arrivino sugli iPhone servono la
     chiave APNs (.p8) caricata in Firebase (app iOS `it.hamburgeria.app` nello stesso progetto),
@@ -664,8 +668,23 @@ quando serve.
    Chiave di autenticazione APNs*: carica il file `.p8` con Key ID e Team ID.
 5. **Chi compila e firma l'app per iPhone**: serve **o** un Mac con Xcode **o** un servizio in cloud
    (per esempio Codemagic, a pagamento a consumo). Da scegliere insieme: è la decisione che cambia
-   di più i costi e i tempi. Chi compila deve poter mettere `GoogleService-Info.plist` in
-   `apps/customer/ios/Runner/` e collegare l'account Apple per la firma.
+   di più i costi e i tempi. Chi compila deve poter **aggiungere
+   `GoogleService-Info.plist` al progetto in Xcode** (passi qui sotto) e collegare l'account Apple per la
+   firma.
+
+   **Come si aggiunge `GoogleService-Info.plist` (chi ha il Mac, una volta sola):**
+   1. Apri `apps/customer/ios/Runner.xcworkspace` con Xcode (il file `.xcworkspace`, non `.xcodeproj`).
+   2. Nella colonna a sinistra clicca con il tasto destro sulla cartella **Runner** (quella con
+      l'icona gialla) → **Add Files to "Runner"…**
+   3. Scegli `GoogleService-Info.plist`. Nella finestra spunta **Copy items if needed** e, sotto
+      «Add to targets», tieni la spunta su **Runner**. Premi **Add**.
+   4. Controllo: clicca il progetto **Runner** in alto a sinistra → target **Runner** → scheda
+      **Build Phases** → apri **Copy Bundle Resources**: nell'elenco deve esserci
+      `GoogleService-Info.plist`. Se manca, premi «+» e aggiungilo.
+   5. Il file resta fuori da git (è già escluso): va aggiunto in questo modo su ogni Mac o servizio di
+      compilazione, che deve averlo prima di compilare.
+   6. **Prova:** avvia l'app su un iPhone: nel registro (la console di Xcode) **non** deve comparire
+      «Firebase non configurato o non disponibile». Se compare, il file non è nel progetto.
 6. **TestFlight**: l'app firmata si carica su App Store Connect e si prova su iPhone veri con
    TestFlight, prima di pubblicarla.
 7. **Scheda dell'App Store** (da confermare con un professionista dove indicato): nome, ID dell'app,
@@ -886,17 +905,16 @@ Questa è la prova che si fa **una volta sola, in sequenza, con un telefono vero
 - [ ] **App costruita davvero:** `flutter build apk --release` e `flutter build appbundle --release` con la **vera chiave di firma** (non quella di debug) riescono; l'APK si installa **sopra** una versione già installata senza disinstallarla (stessa firma); nelle impostazioni di Android l'app chiede **solo** notifiche e posizione (mai «Foto e file», mai posizione «sempre»).
 - [ ] **Ordine in asporto** completo: scelta dell'orario, accettazione dal pannello con un orario, «Pronto», «Ritirato/Consegnato»; sul pannello il nome e il telefono del cliente sono quelli del profilo.
 - [ ] **Pagine pubbliche:** l'informativa privacy e la pagina «come cancellare l'account» (da `docs/legal/`, già riviste da un professionista e senza riquadro rosso) si aprono **dal telefono, senza accedere**; i loro indirizzi sono nelle schede di Google Play e App Store; il testo dell'informativa elenca i fornitori davvero usati.
-- [ ] **iPhone (solo dopo la sezione 9e):** il workflow «iOS build» termina in verde; l'app firmata si installa da TestFlight; l'accesso con codice funziona; il permesso notifiche appare dopo la pagina di spiegazione e una notifica di prova arriva con l'app chiusa (se non arriva, controllare chiave APNs in Firebase e blocco `apns` di `send-push`); il permesso di posizione mostra il testo italiano «Serve solo a indicare al rider dove consegnare…»; `hamburgeria://menu` aperto da Note o Safari apre l'app.
+- [ ] **iPhone (solo dopo la sezione 9e):** il workflow «iOS build» termina in verde; `GoogleService-Info.plist` è nel progetto (9e, punto 5) e nel registro di Xcode **non** compare «Firebase non configurato o non disponibile»; l'app firmata si installa da TestFlight; l'accesso con codice funziona; il permesso notifiche appare dopo la pagina di spiegazione e una notifica di prova arriva con l'app chiusa (se non arriva, controllare chiave APNs in Firebase e blocco `apns` di `send-push`); il permesso di posizione mostra il testo italiano «Serve solo a indicare al rider dove consegnare…»; `hamburgeria://menu` aperto da Note o Safari apre l'app.
 
 ## 12. Limiti noti e passi successivi
 
 - **Nessuna schermata per le impostazioni di sede** (orari, consegna, preavviso, `orders_supported`): si usa SQL (sezione 10).
-- **Nessuna app per clienti né per rider**: Fase 2 e 3. Le notifiche ai clienti (`order_accepted`, `order_time_changed`, `order_status`, `rider_near`, campagne) e ai rider (`delivery_available`, `delivery_cancelled`, `delivery_released`) sono già accodate e hanno i testi, ma nessuna app le riceve ancora. **Promemoria Fase 2 (app clienti):** creare i canali Android `orders`, `promotions` e `info` con gli stessi id di `push_templates.ts` (finché mancano Android usa il canale di riserva di FCM); per iOS aggiungere in `send-push` la configurazione APNs (`apns-expiration` per la scadenza, oggi `android.ttl` vale solo su Android; `mutable-content` ed estensione Notification Service per l'immagine); la versione dell'informativa mostrata dovrà arrivare dall'app. **Promemoria Fase 3 (app rider):** canale `deliveries`. Il pannello (Blocco D) ha le sezioni **Promozioni** (solo admin), **Rider** e **Mappa** (staff della propria sede e admin): vedi «Pannello: promozioni, rider e mappa» più sotto.
+- **App per i rider:** non esiste ancora (Fase 3). Le notifiche ai rider (`delivery_available`, `delivery_cancelled`, `delivery_released`) sono già accodate e hanno i testi, ma nessuna app le riceve ancora; promemoria Fase 3: canale `deliveries`. L'app clienti (Fase 2) esiste e riceve le notifiche ai clienti (canali Android `orders`, `promotions` e `info` creati dall'app, come in `push_templates.ts`). **Ancora da fare per iPhone:** in `send-push` il blocco APNs (`apns-expiration` per la scadenza, oggi `android.ttl` vale solo su Android; `mutable-content` ed estensione Notification Service per l'immagine) e la chiave APNs in Firebase (9e). Il pannello (Blocco D) ha le sezioni **Promozioni** (solo admin), **Rider** e **Mappa** (staff della propria sede e admin): vedi «Pannello: promozioni, rider e mappa» più sotto.
 - **App Android per i tablet:** le APK (debug e release) si compilano in questo ambiente, ma **nulla è stato provato su un dispositivo** (consegna reale delle push, suono del canale, tocco ad app chiusa, permesso di Android 13, firma con la chiave definitiva): vedi la checklist della sezione 9b. Un tocco su una notifica arrivato a pannello chiuso o prima dell'accesso apre l'ordine al **prossimo accesso di qualunque utente staff/admin entro 2 minuti** (l'avviso è del tablet, non della persona); se l'ordine è di un'altra sede il pannello mostra «Ordine non trovato». Registrazione del token: dopo 5 tentativi falliti (circa 23 minuti) l'app non ritenta più in background; riprova solo quando torna in primo piano, a un nuovo accesso o al riavvio dell'app. Il canale `new_orders` non si può modificare dopo la prima installazione: per cambiare suono serve un nuovo id di canale (app e `push_templates.ts`). L'app usa ancora il token di registrazione FCM (`getToken`, deprecato in `firebase_messaging` 17 a favore degli «installation ID»): `send-push` invia a quel token; il passaggio al nuovo modello richiederà di cambiare insieme app e funzione.
 - **Cancellazione dell'account (0020):** `delete_my_account()` (solo ruolo `customer`; staff, admin e rider → `forbidden`, li gestisce l'admin) rifiuta con `open_orders` se c'è un ordine non concluso, poi anonimizza gli ordini (nome, email, indirizzo, note, nota e coordinate a null, telefono vuoto; restano importi, righe, stato, orari, sede e campi del rider per report e contabilità) e cancella l'utente da `auth.users`: le cascate tolgono profilo, token, punti, registro dei consensi e coda. **Limite noto da verificare su staging:** il proprietario delle funzioni deve poter cancellare da `auth.users` (checklist sezione 11); se non può, la chiamata fallisce per intero e serve il ripiego con Edge Function. Cancellare un utente a mano da Dashboard **non** anonimizza gli ordini: usare la RPC (o, da SQL editor, `select public.anonymize_customer_orders('<id>')` prima, ripetibile). Errori: `open_orders`, `forbidden`, `account_deletion_unavailable` (nulla cambiato). **Dati fuori dal database:** log di autenticazione e delle API di Supabase e backup/PITR conservano i dati per la loro durata di conservazione e non vengono toccati: va detto nell'informativa. Il registro dei consensi si cancella con l'account (alternativa «una riga anonima di prova» da confermare con il titolare, decisions §20.1). Dopo l'eliminazione l'app clienti (Blocco E) fa `signOut` e pulisce i dati locali (carrello, cache, preferenze), anche se l'uscita fallisce per la rete.
 - **Elementi della specifica non modellati:** rettifica manuale dei punti, sovrapprezzo delle opzioni per sede, indirizzi salvati.
 - **Fedeltà:** l'app legge la regola attiva e i premi con `loyalty_program()` (anche da ospite: modalità, valore, nomi delle categorie; mai id o regole inattive), la tabella `loyalty_rules` resta solo dell'admin; `loyalty_balance` restituisce `int`; i punti usano la categoria **attuale** del prodotto al completamento; un `p_reward_id` malformato fallisce nel client (22P02) prima di arrivare alla funzione.
-- **Zona di consegna non modellata:** il costo di consegna è fisso per sede, senza zone o distanze.
 - **Verifica in due passaggi (2FA) per il pannello:** consigliata; si attiva in Supabase Auth (MFA), non è imposta dal codice.
 - **Rinvii `order_unseen`:** si fermano dopo 6 per ordine (poi nessun altro avviso per quell'ordine). Gli ordini programmati con sede chiusa notificano `new_order` all'arrivo. Gli admin con un token staff ricevono gli avvisi di **tutte** le sedi.
 - **Interruttore dei token push:** vedi la sezione sulle notifiche; i token cancellati per errore si ri-registrano al primo avvio dell'app (decisions §13).

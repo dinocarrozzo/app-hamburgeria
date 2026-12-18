@@ -7,3 +7,15 @@ service-account*.json
 
 # Firebase reale: non va mai nel repository
 apps/*/android/app/google-services.json
+
+# Chiavi e certificati Apple e di firma: mai nel repository
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+*.cer
+*.certSigningRequest
+*.keystore
+*.jks
+key.properties
+apps/*/ios/Runner/GoogleService-Info.plist

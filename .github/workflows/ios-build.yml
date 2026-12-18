@@ -34,12 +34,14 @@ jobs:
       run:
         working-directory: apps/customer
     steps:
-      - uses: actions/checkout@v4
+      # Azioni fissate a un commit preciso (catena di fornitura): v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       # Stessa versione di Flutter usata per sviluppare (Dart 3.14.2 = Flutter 3.50.2,
       # vedi `environment: sdk: ^3.14.2` in apps/customer/pubspec.yaml). Se si aggiorna
       # Flutter in locale, aggiornare anche qui.
-      - uses: subosito/flutter-action@v2
+      # v2.18.0 (stesso criterio: commit fissato)
+      - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           flutter-version: "3.50.2"
           channel: stable

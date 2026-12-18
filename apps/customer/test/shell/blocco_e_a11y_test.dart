@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:customer/profile/profile_repository.dart';
 import 'package:customer/push/push_token_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +9,41 @@ import '../support/fakes.dart';
 import '../support/harness.dart';
 import '../support/orders_fakes.dart';
 import '../support/tracking_fakes.dart';
+
+/// Profilo e uscita che restano in attesa finché il test non li libera.
+class _SlowProfiles extends FakeProfileRepository {
+  _SlowProfiles() : super({'u-1': profile1});
+
+  final loadGate = Completer<void>();
+  final exportGate = Completer<void>();
+
+  @override
+  Future<CustomerProfile> load(String userId) async {
+    await loadGate.future;
+    return super.load(userId);
+  }
+
+  @override
+  Future<Map<String, dynamic>> exportData() async {
+    await exportGate.future;
+    return super.exportData();
+  }
+}
+
+class _SlowSignOut extends FakeAuthRepository {
+  _SlowSignOut() : super(userId: 'u-1');
+
+  final gate = Completer<void>();
+
+  @override
+  Future<void> signOut() async {
+    await gate.future;
+    return super.signOut();
+  }
+}
+
+Finder spinner(String label) =>
+    find.byWidgetPredicate((w) => w is CircularProgressIndicator && w.semanticsLabel == label);
 
 /// Accessibilità delle schermate del Blocco E (piano §1): tracciamento (con e senza mappa),
 /// pagina delle notifiche, scelta delle promozioni, profilo, modifica ed eliminazione;
@@ -63,5 +101,29 @@ void main() {
     final node = t.getSemantics(find.byKey(const Key('tracking-title')));
     expect(node.flagsCollection.isLiveRegion, isTrue);
     handle.dispose();
+  });
+
+  testWidgets('profilo: gli indicatori di caricamento hanno un\'etichetta per i lettori di schermo (mn-6)', (t) async {
+    final profiles = _SlowProfiles();
+    final auth = _SlowSignOut();
+    final app = await pumpCustomerApp(t, auth: auth, profiles: profiles);
+    app.router.go('/profile');
+    // l'indicatore gira: niente pumpAndSettle finché è visibile
+    await t.pump(const Duration(milliseconds: 500));
+    expect(spinner('Caricamento del profilo'), findsOneWidget);
+    profiles.loadGate.complete();
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const Key('profile-export')));
+    await t.tap(find.byKey(const Key('profile-export')));
+    await t.pump();
+    expect(spinner('Preparo i tuoi dati'), findsOneWidget);
+    profiles.exportGate.complete();
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const Key('profile-signout')));
+    await t.tap(find.byKey(const Key('profile-signout')));
+    await t.pump();
+    expect(spinner('Uscita in corso'), findsOneWidget);
+    auth.gate.complete();
+    await t.pumpAndSettle();
   });
 }

@@ -23,8 +23,17 @@ class DeviceConsentState {
   /// Consenso registrato sul token (false anche se il token non è ancora registrato).
   final bool granted;
 
-  /// Si può scegliere solo con le notifiche attive e un token (D9).
-  bool get canChoose => token != null && permission == PushPermission.granted;
+  /// Concedere richiede notifiche attive e un token (D9).
+  bool get canGrant => token != null && permission == PushPermission.granted;
+
+  /// Il ritiro è SEMPRE possibile se il telefono è riconoscibile (token) e il consenso è
+  /// attivo, anche con le notifiche spente (GDPR art. 7(3)): `set_marketing_consent(token,
+  /// false, ...)` (0020) richiede solo il token. Senza token il server non è raggiungibile
+  /// (0020 non offre un altro modo: `push_tokens` si scrive solo con il token).
+  bool get canWithdraw => token != null && granted;
+
+  /// Si può salvare una scelta (concedere o ritirare).
+  bool get canChoose => canGrant || canWithdraw;
 }
 
 final deviceConsentProvider = FutureProvider<DeviceConsentState>(
@@ -58,6 +67,11 @@ String describeConsentError(Object e) => switch (rpcErrorCode(e)) {
     };
 
 const _notificationsNeeded = 'Attiva le notifiche per ricevere le promozioni';
+const _activeButNotificationsOff = 'Promozioni attive su questo telefono, ma le notifiche sono spente';
+const _withdrawOnlyHint =
+    'Le notifiche sono spente: puoi ritirare il consenso, ma per concederlo di nuovo devi riattivarle';
+const _phoneUnknown =
+    'Non riusciamo a riconoscere questo telefono per le notifiche: riprova più tardi o scrivi al locale per ritirare il consenso';
 
 /// Apre la scelta del consenso (piano E3). Restituisce true se la scelta è stata salvata.
 Future<bool> showConsentSheet(BuildContext context) async {
@@ -109,6 +123,12 @@ class _ConsentSheetState extends ConsumerState<ConsentSheet> {
     }
   }
 
+  Widget? _switchHint(DeviceConsentState s) {
+    if (s.token == null) return const Text(_phoneUnknown);
+    if (!s.canGrant) return Text(s.granted ? _withdrawOnlyHint : _notificationsNeeded);
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -155,9 +175,10 @@ class _ConsentSheetState extends ConsumerState<ConsentSheet> {
               key: const Key('consent-switch'),
               contentPadding: EdgeInsets.zero,
               title: const Text('Sì, voglio ricevere le promozioni'),
-              subtitle: canChoose ? null : const Text(_notificationsNeeded),
+              subtitle: _switchHint(s),
               value: canChoose && (_value ?? false),
-              onChanged: canChoose && !_saving ? (v) => setState(() => _value = v) : null,
+              // senza notifiche si può solo ritirare: concedere resta bloccato (D9)
+              onChanged: canChoose && !_saving ? (v) => setState(() => _value = v && !s.canGrant ? false : v) : null,
             ),
           ],
           if (_error != null) ...[
@@ -190,11 +211,13 @@ class PromotionsTile extends ConsumerWidget {
     final s = ref.watch(deviceConsentProvider).value;
     final subtitle = s == null
         ? null
-        : !s.canChoose
-            ? _notificationsNeeded
-            : s.granted
-                ? 'Promozioni attive su questo telefono'
-                : 'Promozioni non attive';
+        : s.token != null && s.granted && !s.canGrant
+            ? _activeButNotificationsOff
+            : !s.canChoose
+                ? _notificationsNeeded
+                : s.granted
+                    ? 'Promozioni attive su questo telefono'
+                    : 'Promozioni non attive';
     return ListTile(
       key: const Key('consent-open'),
       leading: const Icon(Icons.local_offer_outlined),

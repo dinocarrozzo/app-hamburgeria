@@ -100,7 +100,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return [
       profile.when(
         loading: () => const ListTile(
-          leading: CircularProgressIndicator(),
+          leading: CircularProgressIndicator(semanticsLabel: 'Caricamento del profilo'),
           title: Text('Carico il profilo…'),
         ),
         error: (_, _) => Column(
@@ -136,7 +136,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ListTile(
         key: const Key('profile-export'),
         leading: _exporting
-            ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+            ? const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2, semanticsLabel: 'Preparo i tuoi dati'),
+              )
             : const Icon(Icons.download_outlined),
         title: const Text('Scarica i miei dati'),
         subtitle: const Text('Un file con profilo, ordini, punti e scelte sulle promozioni'),
@@ -146,7 +150,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ListTile(
         key: const Key('profile-signout'),
         leading: _signingOut
-            ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+            ? const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2, semanticsLabel: 'Uscita in corso'),
+              )
             : const Icon(Icons.logout),
         title: const Text('Esci'),
         enabled: !_signingOut,

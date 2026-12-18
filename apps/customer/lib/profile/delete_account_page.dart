@@ -29,22 +29,30 @@ String describeDeleteError(Object e) => switch (rpcErrorCode(e)) {
       _ => isNetworkError(e) ? networkErrorMessage : genericErrorMessage,
     };
 
-/// Eliminazione dell'account (piano E4): annullamento del token PRIMA della RPC (dopo, la
-/// sessione non può più farlo; la cascata lo toglie comunque), poi `delete_my_account`, poi
-/// `signOut` e pulizia dei dati locali (anche se `signOut` fallisce per la rete). Se la RPC
-/// fallisce non si è cancellato nulla: il token si registra di nuovo e l'utente resta dentro.
+/// Eliminazione dell'account (piano E4): la registrazione del token si ferma SOLO in locale
+/// (nessuna chiamata al server: la cascata di `auth.users` toglie i token, e annullarlo prima
+/// della RPC perderebbe il consenso se questa viene rifiutata, MD-2), poi `delete_my_account`,
+/// poi `signOut` e pulizia dei dati locali (anche se `signOut` fallisce per la rete). Se la RPC
+/// fallisce non cambia nulla sul server: la registrazione riparte (stesso token, il consenso
+/// resta) e l'utente resta dentro.
 /// Restituisce null se riuscita, altrimenti l'errore.
 Future<Object?> deleteMyAccount(Ref ref, {void Function()? beforeSignOut}) async {
   final registrar = ref.read(pushRegistrarProvider);
   final auth = ref.read(authRepositoryProvider);
   final userId = auth.currentUserId;
-  await registrar.unregister();
+  registrar.stopLocal();
   try {
     await ref.read(profileRepositoryProvider).deleteAccount();
   } catch (e) {
-    debugPrint('Eliminazione account non riuscita (${e.runtimeType})');
-    if (userId != null) unawaited(registrar.start(userId));
-    return e;
+    // Risposta persa dopo un'eliminazione riuscita: il tentativo seguente trova l'account già
+    // sparito e il server risponde `not_authenticated`. L'utente non esiste più (o la sessione
+    // non vale più): uscita e pulizia come dopo un successo, mai un account "fantasma".
+    if (rpcErrorCode(e) != 'not_authenticated') {
+      debugPrint('Eliminazione account non riuscita (${e.runtimeType})');
+      if (userId != null) unawaited(registrar.start(userId));
+      return e;
+    }
+    debugPrint('Eliminazione: account già sparito (not_authenticated), si esce');
   }
   beforeSignOut?.call();
   try {

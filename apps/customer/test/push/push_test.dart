@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:customer/auth/session.dart';
+import 'package:customer/cart/cart_controller.dart' show pendingOrderStoreKey;
+import 'package:customer/checkout/checkout_memory.dart' show checkoutMemoryKey;
 import 'package:customer/push/push_registrar.dart';
 import 'package:customer/push/push_setup.dart';
 import 'package:customer/push/push_token_source.dart';
@@ -9,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
 import '../support/harness.dart';
+import '../support/menu_fixtures.dart' show MemoryKeyValueStoreWith;
 
 void main() {
   group('PushRegistrar (adattato dall\'admin)', () {
@@ -152,11 +155,14 @@ void main() {
 
     testWidgets('signOut remoto fallito ma sessione locale cancellata: ospite, nessun avviso',
         (t) async {
-      final app = await pumpCustomerApp(t, userId: 'u-1');
+      final store = MemoryKeyValueStoreWith({checkoutMemoryKey: '{}', pendingOrderStoreKey: '{}'});
+      final app = await pumpCustomerApp(t, userId: 'u-1', store: store);
       app.auth.signOutError = StateError('rete');
       await app.go('/profile');
       await t.tap(find.byKey(const Key('profile-signout')));
       await t.pumpAndSettle();
+      expect(store.values.containsKey(checkoutMemoryKey), isFalse, reason: 'indirizzo cancellato dal telefono');
+      expect(store.values.containsKey(pendingOrderStoreKey), isFalse);
       expect(find.text('Uscita non riuscita: controlla la connessione e riprova'), findsNothing);
       expect(find.byKey(const Key('profile-login')), findsOneWidget);
       expect(app.push.rows, isEmpty);

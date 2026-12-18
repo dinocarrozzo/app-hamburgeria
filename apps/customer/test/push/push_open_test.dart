@@ -124,6 +124,17 @@ void main() {
       expect(find.text('Accettato, in lavorazione'), findsOneWidget);
     });
 
+    testWidgets('un tipo d\'ordine in primo piano rilegge l\'elenco degli ordini', (tester) async {
+      final messaging = FakeMessaging();
+      final app = await pumpCustomerApp(tester, userId: 'u-1', messaging: messaging);
+      await app.go('/orders');
+      final before = app.orders.listCalls.length;
+      expect(before, greaterThan(0));
+      messaging.foreground.add(const PushMessage(data: {'kind': 'order_status', 'order_id': order1Id}, title: 'Ordine pronto'));
+      await tester.pumpAndSettle();
+      expect(app.orders.listCalls.length, before + 1);
+    });
+
     testWidgets('promozione in primo piano: banner, nessuna rilettura degli ordini', (tester) async {
       final messaging = FakeMessaging();
       final app = await pumpCustomerApp(tester, userId: 'u-1', messaging: messaging);

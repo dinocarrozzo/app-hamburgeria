@@ -90,6 +90,46 @@ void main() {
       expect(app.consent.calls, isEmpty);
     });
 
+    testWidgets('notifiche spente ma consenso attivo: il ritiro resta possibile (GDPR art. 7(3))', (tester) async {
+      final tokens = FakePushTokenSource()..status = PushPermission.denied;
+      final consent = FakeConsentRepository()..devices['tok-1'] = true;
+      final app = await openSheetFromProfile(tester, consent: consent, tokens: tokens);
+      expect(consentSwitch(tester).value, isTrue, reason: 'lo stato reale, non «spento»');
+      expect(consentSwitch(tester).onChanged, isNotNull);
+      expect(tester.widget<FilledButton>(key('consent-save')).onPressed, isNotNull);
+      await tester.tap(key('consent-switch'));
+      await tester.pumpAndSettle();
+      expect(consentSwitch(tester).value, isFalse);
+      // ma senza notifiche non si può tornare a concedere
+      await tester.tap(key('consent-switch'));
+      await tester.pumpAndSettle();
+      expect(consentSwitch(tester).value, isFalse, reason: 'concedere resta bloccato (D9)');
+      await tester.tap(key('consent-save'));
+      await tester.pumpAndSettle();
+      expect(app.consent.calls.single, (token: 'tok-1', granted: false, policyVersion: fileVersion()));
+      expect(app.consent.devices['tok-1'], isFalse);
+    });
+
+    testWidgets('notifiche spente e consenso attivo: la riga del profilo dice la verità', (tester) async {
+      final tokens = FakePushTokenSource()..status = PushPermission.denied;
+      final consent = FakeConsentRepository()..devices['tok-1'] = true;
+      final app = await pumpCustomerApp(tester, userId: 'u-1', consent: consent, tokens: tokens);
+      await app.go('/profile');
+      await tester.ensureVisible(key('consent-open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Promozioni attive su questo telefono, ma le notifiche sono spente'), findsOneWidget);
+      expect(find.text('Attiva le notifiche per ricevere le promozioni'), findsNothing);
+    });
+
+    testWidgets('token non leggibile: nessuna scelta possibile, messaggio chiaro', (tester) async {
+      final tokens = FakePushTokenSource()..tokenError = StateError('boom');
+      final app = await openSheetFromProfile(tester, tokens: tokens);
+      expect(consentSwitch(tester).onChanged, isNull);
+      expect(tester.widget<FilledButton>(key('consent-save')).onPressed, isNull);
+      expect(find.textContaining('Non riusciamo a riconoscere questo telefono'), findsOneWidget);
+      expect(app.consent.calls, isEmpty);
+    });
+
     testWidgets('senza token (web): interruttore disattivato', (tester) async {
       final tokens = FakePushTokenSource(token: null)..status = PushPermission.notApplicable;
       await openSheetFromProfile(tester, tokens: tokens);

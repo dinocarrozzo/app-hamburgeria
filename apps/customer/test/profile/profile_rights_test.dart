@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:customer/cart/cart_controller.dart';
+import 'package:customer/cart/cart_models.dart';
 import 'package:customer/checkout/checkout_memory.dart';
 import 'package:customer/profile/export_data.dart';
 import 'package:customer/profile/profile_repository.dart';
@@ -94,13 +95,19 @@ void main() {
       expect(key('delete-confirm'), findsNothing);
     });
 
-    testWidgets('solo con ELIMINA scritto esatto; ordine: token, RPC, uscita; dati locali puliti', (tester) async {
+    testWidgets('solo con ELIMINA scritto esatto; ordine: RPC, uscita (il token non si tocca sul server); dati locali puliti', (tester) async {
       final store = MemoryKeyValueStoreWith(
           {cartStoreKey: '{}', checkoutMemoryKey: '{}', 'last_location_id': 'x', 'u-1-segreto': 'x'});
       final log = CallLog();
       final auth = FakeAuthRepository(userId: 'u-1', log: log);
       final profiles = FakeProfileRepository({'u-1': profile1});
       final app = await pumpCustomerApp(tester, auth: auth, profiles: profiles, store: store);
+      app.container.read(cartProvider.notifier).replace(const Cart(
+            locationId: lequileId,
+            locationName: 'Lequile',
+            lines: [CartLine(productId: cocaId, name: 'Coca Cola', unitPriceCents: 250, quantity: 1)],
+          ));
+      expect(app.container.read(cartProvider).lines, isNotEmpty);
       expect(app.push.registered, isNotEmpty);
       await app.go('/profile');
       await tapKey(tester, 'profile-delete');
@@ -119,7 +126,8 @@ void main() {
       expect(await enabled(), isTrue);
       log.entries.clear();
       await tapKey(tester, 'delete-confirm');
-      expect(log.entries.take(3), ['unregister:tok-1', 'delete_my_account', 'signOut']);
+      expect(log.entries.take(2), ['delete_my_account', 'signOut'],
+          reason: 'nessun unregister_push_token prima della RPC: la cascata toglie il token (MD-2)');
       // dopo l'uscita il ciclo di vita prova (senza sessione, quindi senza effetto) a
       // annullare ancora: mai una nuova registrazione
       expect(log.entries.where((e) => e.startsWith('register:')), isEmpty);
@@ -156,14 +164,34 @@ void main() {
         await tester.enterText(key('delete-word'), 'ELIMINA');
         await tester.pump();
         final registered = app.push.registered.length;
+        app.auth.log.entries.clear();
         await tapKey(tester, 'delete-confirm');
         expect(find.text(text), findsOneWidget);
+        expect(app.auth.log.entries.where((e) => e.startsWith('unregister:')), isEmpty,
+            reason: 'MD-2: il token (e il consenso su di esso) non si tocca sul server');
+        expect(app.push.rows['tok-1'], 'u-1', reason: 'la riga del token è ancora al suo posto');
         expect(app.auth.log.entries, isNot(contains('signOut')));
         expect(app.location, '/profile/delete');
         expect(store.values.containsKey(cartStoreKey), isTrue);
         expect(app.push.registered.length, registered + 1, reason: 'il telefono torna a ricevere le notifiche');
       });
     }
+
+    testWidgets('risposta persa e poi not_authenticated: l\'account non esiste più, uscita e pulizia come in caso di successo', (tester) async {
+      final store = MemoryKeyValueStoreWith({cartStoreKey: '{}', checkoutMemoryKey: '{}'});
+      final profiles = FakeProfileRepository({'u-1': profile1})..deleteError = rpcError('not_authenticated');
+      final app = await pumpCustomerApp(tester, userId: 'u-1', profiles: profiles, store: store);
+      await app.go('/profile/delete');
+      await tester.enterText(key('delete-word'), 'ELIMINA');
+      await tester.pump();
+      app.auth.log.entries.clear();
+      await tapKey(tester, 'delete-confirm');
+      expect(app.auth.log.entries, contains('signOut'));
+      expect(store.values.containsKey(cartStoreKey), isFalse);
+      expect(store.values.containsKey(checkoutMemoryKey), isFalse);
+      expect(app.location, '/');
+      expect(find.text('Account eliminato'), findsOneWidget);
+    });
 
     testWidgets('rete assente: messaggio generico di rete', (tester) async {
       final profiles = FakeProfileRepository({'u-1': profile1})..deleteError = ClientException();
