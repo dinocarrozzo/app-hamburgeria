@@ -1,8 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Riga pronta per il carrello, costruita dalla scheda prodotto. Il carrello vero
-/// (`CartController`, salvataggio sul telefono, riconciliazione) arriva nel Blocco D, che
-/// sovrascrive [addToCartProvider]; i prezzi qui sono solo un'anteprima.
+import 'cart_controller.dart';
+
+/// Riga pronta per il carrello, costruita dalla scheda prodotto. [unitPriceCents] è il
+/// prezzo di UN pezzo con le aggiunte (anteprima: il totale vero è del server).
 class ProductSelection {
   const ProductSelection({
     required this.locationId,
@@ -10,11 +11,13 @@ class ProductSelection {
     required this.name,
     required this.unitPriceCents,
     required this.quantity,
+    this.locationName,
     this.options = const [],
     this.removedIngredients = const [],
   });
 
   final String locationId;
+  final String? locationName;
   final String productId;
   final String name;
   final int unitPriceCents;
@@ -24,10 +27,22 @@ class ProductSelection {
 }
 
 /// Esito dell'aggiunta al carrello.
-enum AddToCartResult { added, unavailable }
+enum AddToCartResult {
+  added,
 
-/// Aggiunge una riga al carrello. Fino al Blocco D risponde [AddToCartResult.unavailable]
-/// e la scheda prodotto lo spiega al cliente.
-final addToCartProvider = Provider<Future<AddToCartResult> Function(ProductSelection)>(
-  (ref) => (_) async => AddToCartResult.unavailable,
+  /// Carrello non disponibile (errore imprevisto).
+  unavailable,
+
+  /// Il carrello contiene prodotti di un'altra sede: chiedere se svuotarlo.
+  otherLocation,
+
+  /// Troppe righe (50) o quantità oltre 20 per la stessa riga.
+  full,
+}
+
+typedef AddToCart = Future<AddToCartResult> Function(ProductSelection selection, {bool replaceCart});
+
+/// Aggiunge una riga al carrello ([CartController.add]); sovrascrivibile nei test.
+final addToCartProvider = Provider<AddToCart>(
+  (ref) => (s, {replaceCart = false}) async => ref.read(cartProvider.notifier).add(s, replaceCart: replaceCart),
 );

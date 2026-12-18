@@ -1,0 +1,147 @@
+import 'package:customer/checkout/time_slots.dart';
+import 'package:customer/core/opening_hours.dart';
+import 'package:customer/core/rome_time.dart';
+import 'package:customer/menu/menu_models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/menu_fixtures.dart';
+
+DateTime rome(int y, int m, int d, int h, int min, [int s = 0]) =>
+    romeWallClock(y, m, d, h, min).add(Duration(seconds: s));
+
+String hm(DateTime t) => formatRomeHm(t);
+
+void main() {
+  group('ceilToQuarter', () {
+    test('al quarto successivo, al minuto pieno', () {
+      expect(ceilToQuarter(DateTime.utc(2026, 12, 16, 20, 0, 30)), DateTime.utc(2026, 12, 16, 20, 15));
+      expect(ceilToQuarter(DateTime.utc(2026, 12, 16, 20, 15)), DateTime.utc(2026, 12, 16, 20, 15));
+      expect(ceilToQuarter(DateTime.utc(2026, 12, 16, 20, 14)), DateTime.utc(2026, 12, 16, 20, 15));
+      expect(ceilToQuarter(DateTime.utc(2026, 12, 16, 23, 50)), DateTime.utc(2026, 12, 17, 0, 0));
+    });
+  });
+
+  group('fasce di Lequile (apertura 18:00–00:30, consegne 19:30–23:15, anticipo 30)', () {
+    final now = rome(2026, 12, 16, 21, 0); // mercoledì
+
+    test('asporto: da adesso + 30 fino a 00:15 (fine 00:30 esclusa)', () {
+      final s = slots(lequile, OrderType.pickup, now);
+      expect(hm(s.first), '21:30');
+      final today = groupByDay(s, now).first;
+      expect(today.$1, 'Oggi');
+      expect(hm(today.$2.last), '23:45');
+      // 00:00 e 00:15 di giovedì sono «Domani» ma prima delle 18
+      final tomorrow = groupByDay(s, now)[1];
+      expect(tomorrow.$1, 'Domani');
+      expect([for (final x in tomorrow.$2.take(3)) hm(x)], ['00:00', '00:15', '18:00']);
+      expect(s.any((x) => hm(x) == '00:30'), isFalse);
+    });
+
+    test("consegna: fasce come ORARIO DI ARRIVO, ultima alle 23:00", () {
+      final s = slots(lequile, OrderType.delivery, now);
+      final today = groupByDay(s, now).first.$2;
+      expect(hm(today.first), '21:30');
+      expect(hm(today.last), '23:00');
+      final tomorrow = groupByDay(s, now)[1].$2;
+      expect(hm(tomorrow.first), '19:30');
+    });
+
+    test('mai prima di adesso + anticipo, mai oltre 7 giorni', () {
+      final s = slots(lequile, OrderType.pickup, now);
+      expect(s.every((x) => !x.isBefore(now.add(const Duration(minutes: 30)))), isTrue);
+      expect(s.every((x) => !x.isAfter(now.add(const Duration(days: 7)))), isTrue);
+      expect(s.every((x) => toRome(x).minute % 15 == 0), isTrue);
+    });
+
+    test('con i secondi il primo quarto rispetta comunque il minimo (troncamento del server)', () {
+      final s = slots(lequile, OrderType.pickup, rome(2026, 12, 16, 21, 0, 30));
+      expect(hm(s.first), '21:45');
+    });
+
+    test('etichette dei giorni oltre domani', () {
+      final s = slots(lequile, OrderType.pickup, now);
+      final labels = [for (final g in groupByDay(s, now)) g.$1];
+      expect(labels.take(3), ['Oggi', 'Domani', 'ven 18/12']);
+    });
+  });
+
+  group('«prima possibile»', () {
+    test('asporto solo a locale aperto (fine fascia esclusa)', () {
+      expect(asapAvailable(lequile, OrderType.pickup, rome(2026, 12, 17, 0, 29)), isTrue);
+      expect(asapAvailable(lequile, OrderType.pickup, rome(2026, 12, 17, 0, 30)), isFalse);
+      expect(asapAvailable(lequile, OrderType.pickup, rome(2026, 12, 16, 17, 59)), isFalse);
+    });
+
+    test('consegna: adesso + anticipo dentro la fascia (decisions §21.1)', () {
+      expect(asapAvailable(lequile, OrderType.delivery, rome(2026, 12, 16, 22, 44)), isTrue);
+      expect(asapAvailable(lequile, OrderType.delivery, rome(2026, 12, 16, 22, 45)), isFalse);
+      expect(asapAvailable(lequile, OrderType.delivery, rome(2026, 12, 16, 19, 0)), isTrue);
+      expect(asapAvailable(lequile, OrderType.delivery, rome(2026, 12, 16, 18, 59)), isFalse);
+    });
+
+    test('senza delivery_hours vale solo l\'apertura', () {
+      final loc = Location(id: 'x', name: 'X', openingHours: lequileHours);
+      expect(asapAvailable(loc, OrderType.delivery, rome(2026, 12, 16, 23, 50)), isTrue);
+      expect(hm(slots(loc, OrderType.delivery, rome(2026, 12, 16, 23, 0)).first), '23:30');
+    });
+  });
+
+  group('casi limite', () {
+    final always = <String, dynamic>{
+      for (final d in weekDayKeys)
+        d: [
+          ['00:00', '24:00'],
+        ],
+    };
+
+    test('ora legale (28/03/2027): nessuna fascia fra le 02:00 e le 03:00', () {
+      final loc = Location(id: 'x', name: 'X', openingHours: always, minLeadMinutes: 0);
+      final s = slots(loc, OrderType.pickup, rome(2027, 3, 28, 1, 0));
+      final first = s.take(8).map(hm).toList();
+      expect(first, ['01:00', '01:15', '01:30', '01:45', '03:00', '03:15', '03:30', '03:45']);
+    });
+
+    test('ora solare (25/10/2026): le 02:xx compaiono due volte, a 15 minuti reali', () {
+      final loc = Location(id: 'x', name: 'X', openingHours: always, minLeadMinutes: 0);
+      final s = slots(loc, OrderType.pickup, rome(2026, 10, 25, 1, 30));
+      final first = s.take(8).map(hm).toList();
+      expect(first, ['01:30', '01:45', '02:00', '02:15', '02:30', '02:45', '02:00', '02:15']);
+      for (var i = 1; i < 8; i++) {
+        expect(s[i].difference(s[i - 1]), const Duration(minutes: 15));
+      }
+    });
+
+    test('giorno chiuso (lunedì assente) e "24:00" come fine', () {
+      final hours = <String, dynamic>{
+        'tue': [
+          ['20:00', '24:00'],
+        ],
+      };
+      final loc = Location(id: 'x', name: 'X', openingHours: hours, minLeadMinutes: 0);
+      // lunedì 14/12/2026 alle 10: nessuna fascia di lunedì, la prima martedì alle 20
+      final s = slots(loc, OrderType.pickup, rome(2026, 12, 14, 10, 0));
+      expect(hm(s.first), '20:00');
+      expect(dayLabel(s.first, rome(2026, 12, 14, 10, 0)), 'Domani');
+      expect(hm(s.where((x) => toRome(x).day == 15).last), '23:45');
+      expect(s.any((x) => toRome(x).weekday == DateTime.monday), isFalse);
+    });
+
+    test('dati non validi = nessuna fascia', () {
+      final loc = Location(id: 'x', name: 'X', openingHours: {'wed': 'sempre'});
+      expect(slots(loc, OrderType.pickup, rome(2026, 12, 16, 10, 0)), isEmpty);
+    });
+  });
+
+  group('testo delle consegne', () {
+    test('fasce di oggi e ultimo ordine (fine − anticipo)', () {
+      expect(deliveryWindowText(lequile, rome(2026, 12, 16, 12, 0)),
+          'Consegne dalle 19:30 alle 23:15 · ordini a domicilio entro le 22:45');
+    });
+
+    test('senza delivery_hours nessun testo; giorno vuoto detto', () {
+      expect(deliveryWindowText(Location(id: 'x', name: 'X', openingHours: lequileHours), DateTime.utc(2026)), isNull);
+      final loc = Location(id: 'x', name: 'X', openingHours: lequileHours, deliveryHours: const {'wed': []});
+      expect(deliveryWindowText(loc, rome(2026, 12, 16, 12, 0)), 'Oggi niente consegne a domicilio');
+    });
+  });
+}

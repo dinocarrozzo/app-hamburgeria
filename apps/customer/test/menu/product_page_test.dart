@@ -1,4 +1,7 @@
 import 'package:customer/cart/add_to_cart.dart';
+import 'package:customer/cart/cart_controller.dart';
+import 'package:customer/cart/cart_count.dart';
+import 'package:customer/cart/cart_models.dart';
 import 'package:customer/menu/menu_models.dart';
 import 'package:customer/menu/product_page.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,8 +59,12 @@ void main() {
     expect(s.quantity, 2);
     expect(s.options.single.id, 'o-doppio');
     expect(s.removedIngredients.single.id, 'i-cipolla');
-    // fino al Blocco D il carrello non c'è: lo si dice
-    expect(find.text("Il carrello arriverà con il prossimo aggiornamento dell'app"), findsOneWidget);
+    // Blocco D: la riga è nel carrello vero
+    expect(find.text('Aggiunto al carrello'), findsOneWidget);
+    final line = app.container.read(cartProvider).lines.single;
+    expect(line.eachCents, 1300);
+    expect(line.quantity, 2);
+    expect(app.container.read(cartItemCountProvider), 2);
   });
 
   testWidgets('massimo del gruppo: le altre caselle si disattivano', (t) async {
@@ -113,6 +120,30 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Aggiunto al carrello'), findsOneWidget);
     expect(app.location, '/menu?location=$lequileId');
+  });
+
+  testWidgets("prodotto di un'altra sede: conferma prima di svuotare il carrello", (t) async {
+    tall(t);
+    final app = await pumpCustomerApp(t);
+    app.container.read(cartProvider.notifier).replace(const Cart(
+          locationId: lecceId,
+          locationName: 'Lecce',
+          lines: [CartLine(productId: classicId, name: 'Classic', unitPriceCents: 800, quantity: 1)],
+        ));
+    await app.go('/product/$cocaId?location=$lequileId');
+    await t.tap(find.text('Aggiungi al carrello'));
+    await t.pumpAndSettle();
+    expect(find.text('Svuotare il carrello di Lecce?'), findsOneWidget);
+    await t.tap(find.text('No, tienilo'));
+    await t.pumpAndSettle();
+    expect(app.container.read(cartProvider).locationId, lecceId);
+    await t.tap(find.text('Aggiungi al carrello'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Svuota e aggiungi'));
+    await t.pumpAndSettle();
+    final cart = app.container.read(cartProvider);
+    expect(cart.locationId, lequileId);
+    expect(cart.lines.single.productId, cocaId);
   });
 
   testWidgets('sede sospesa: pulsante visibile ma disattivato, con avviso', (t) async {

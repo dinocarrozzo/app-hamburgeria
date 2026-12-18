@@ -1,6 +1,10 @@
 import 'package:customer/app.dart';
 import 'package:customer/auth/auth_repository.dart';
 import 'package:customer/cart/add_to_cart.dart';
+import 'package:customer/cart/cart_controller.dart';
+import 'package:customer/checkout/delivery_zones.dart';
+import 'package:customer/checkout/location_fix.dart';
+import 'package:customer/checkout/order_submitter.dart';
 import 'package:customer/core/deep_link_binding.dart';
 import 'package:customer/core/key_value_store.dart';
 import 'package:customer/core/rome_time.dart';
@@ -8,6 +12,8 @@ import 'package:customer/loyalty/loyalty_repository.dart';
 import 'package:customer/menu/menu_repository.dart';
 import 'package:customer/news/campaigns_repository.dart';
 import 'package:customer/news/news_repository.dart';
+import 'package:customer/orders/order_refresh.dart';
+import 'package:customer/orders/orders_repository.dart';
 import 'package:customer/profile/profile_repository.dart';
 import 'package:customer/push/push_registrar.dart';
 import 'package:customer/push/push_token_source.dart';
@@ -18,6 +24,7 @@ import 'package:go_router/go_router.dart';
 
 import 'fakes.dart';
 import 'menu_fixtures.dart';
+import 'orders_fakes.dart';
 
 /// Ora fissa dei test: mercoledì 16/12/2026 alle 21:00 di Roma (Lequile aperta).
 final defaultNow = romeWallClock(2026, 12, 16, 21, 0);
@@ -33,7 +40,7 @@ const profile1 = CustomerProfile(
 /// Tutto quello che un test può controllare dell'app avviata.
 class TestApp {
   TestApp(this.tester, this.auth, this.profiles, this.push, this.tokens, this.links, this.menu, this.news,
-      this.campaigns, this.loyalty, this.store, this.added);
+      this.campaigns, this.loyalty, this.store, this.added, this.orders, this.zones, this.fix);
 
   final WidgetTester tester;
   final FakeAuthRepository auth;
@@ -49,6 +56,9 @@ class TestApp {
 
   /// Righe passate al carrello dalla scheda prodotto.
   final List<ProductSelection> added;
+  final FakeOrdersRepository orders;
+  final FakeDeliveryZonesRepository zones;
+  final FakeLocationFix fix;
 
   ProviderContainer get container =>
       ProviderScope.containerOf(tester.element(find.byType(CustomerApp)));
@@ -78,9 +88,17 @@ Future<TestApp> pumpCustomerApp(
   FakeLoyaltyRepository? loyalty,
   MemoryKeyValueStore? store,
   DateTime? now,
-  AddToCartResult addResult = AddToCartResult.unavailable,
+  /// null = il carrello vero (Blocco D).
+  AddToCartResult? addResult,
+  FakeOrdersRepository? orders,
+  FakeDeliveryZonesRepository? zones,
+  FakeLocationFix? fix,
   bool settle = true,
 }) async {
+  final o = orders ?? FakeOrdersRepository();
+  final z = zones ?? FakeDeliveryZonesRepository();
+  final f = fix ?? FakeLocationFix();
+  var keys = 0;
   final callLog = log ?? auth?.log ?? CallLog();
   final a = auth ?? FakeAuthRepository(userId: userId, log: callLog);
   final p = profiles ?? FakeProfileRepository({'u-1': profile1});
@@ -112,13 +130,23 @@ Future<TestApp> pumpCustomerApp(
       loyaltyRepositoryProvider.overrideWithValue(y),
       keyValueStoreProvider.overrideWithValue(kv),
       clockProvider.overrideWithValue(() => clock),
-      addToCartProvider.overrideWithValue((s) async {
-        added.add(s);
-        return addResult;
-      }),
+      addToCartProvider.overrideWith((ref) => (s, {replaceCart = false}) async {
+            added.add(s);
+            return addResult ?? ref.read(cartProvider.notifier).add(s, replaceCart: replaceCart);
+          }),
+      ordersRepositoryProvider.overrideWithValue(o),
+      deliveryZonesRepositoryProvider.overrideWithValue(z),
+      locationFixProvider.overrideWithValue(f),
+      orderSubmitterProvider.overrideWith((ref) => OrderSubmitter(
+            repository: o,
+            store: kv,
+            newKey: () => 'key-${++keys}',
+            timeout: const Duration(seconds: 5),
+          )),
+      orderPollIntervalProvider.overrideWithValue(const Duration(seconds: 12)),
     ],
     child: const CustomerApp(),
   ));
   if (settle) await tester.pumpAndSettle();
-  return TestApp(tester, a, p, backend, tokens, l, m, n, c, y, kv, added);
+  return TestApp(tester, a, p, backend, tokens, l, m, n, c, y, kv, added, o, z, f);
 }

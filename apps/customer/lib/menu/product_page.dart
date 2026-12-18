@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../cart/add_to_cart.dart';
+import '../cart/cart_controller.dart';
 import '../cart/cart_count.dart';
 import '../core/load_errors.dart';
 import '../core/money.dart';
@@ -65,6 +66,7 @@ class _ProductViewState extends ConsumerState<_ProductView> {
     final p = _product;
     final selection = ProductSelection(
       locationId: widget.found.location.id,
+      locationName: widget.found.location.name,
       productId: p.id,
       name: p.name,
       unitPriceCents: _choice.unitPriceCents(p),
@@ -72,22 +74,50 @@ class _ProductViewState extends ConsumerState<_ProductView> {
       options: [for (final o in _choice.selectedOptions(p)) (id: o.id, name: o.name, priceCents: o.extraPriceCents)],
       removedIngredients: [for (final i in _choice.removedIngredients(p)) (id: i.id, name: i.name)],
     );
-    AddToCartResult result;
-    try {
-      result = await ref.read(addToCartProvider)(selection);
-    } catch (_) {
-      result = AddToCartResult.unavailable;
+    final add = ref.read(addToCartProvider);
+    Future<AddToCartResult> attempt({bool replace = false}) async {
+      try {
+        return await add(selection, replaceCart: replace);
+      } catch (_) {
+        return AddToCartResult.unavailable;
+      }
+    }
+
+    var result = await attempt();
+    if (result == AddToCartResult.otherLocation && mounted) {
+      final other = ref.read(cartProvider).locationName;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(other == null ? 'Svuotare il carrello?' : 'Svuotare il carrello di $other?'),
+          content: Text('Un carrello contiene prodotti di una sola sede. '
+              'Per aggiungere questo prodotto di ${widget.found.location.name} '
+              'il carrello attuale verrà svuotato.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('No, tienilo')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Svuota e aggiungi')),
+          ],
+        ),
+      );
+      result = ok == true ? await attempt(replace: true) : AddToCartResult.otherLocation;
     }
     if (!mounted) return;
     setState(() => _adding = false);
     final messenger = ScaffoldMessenger.of(context);
-    if (result == AddToCartResult.added) {
-      messenger.showSnackBar(const SnackBar(content: Text('Aggiunto al carrello')));
-      if (context.canPop()) context.pop();
-    } else {
-      messenger.showSnackBar(
-        const SnackBar(content: Text("Il carrello arriverà con il prossimo aggiornamento dell'app")),
-      );
+    switch (result) {
+      case AddToCartResult.added:
+        messenger.showSnackBar(const SnackBar(content: Text('Aggiunto al carrello')));
+        if (context.canPop()) context.pop();
+      case AddToCartResult.otherLocation:
+        messenger.showSnackBar(const SnackBar(content: Text('Carrello lasciato com\'era')));
+      case AddToCartResult.full:
+        messenger.showSnackBar(const SnackBar(
+          content: Text('Il carrello è pieno: al massimo 50 righe e 20 pezzi per riga'),
+        ));
+      case AddToCartResult.unavailable:
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Non siamo riusciti ad aggiungerlo al carrello. Riprova.')),
+        );
     }
   }
 

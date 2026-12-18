@@ -2,7 +2,9 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Android 13+: permesso per mostrare le notifiche (chiesto dopo una spiegazione, Blocco E). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- La posizione "mentre usi l'app" (D16) arriva con il checkout nel Blocco D. -->
+    <!-- Posizione facoltativa di consegna (piano D16): solo «mentre usi l'app», mai in background. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
 
     <!-- allowBackup=false e fullBackupContent=false: niente copia della sessione nei backup
          (fino ad Android 11). dataExtractionRules: lo stesso da Android 12 in poi, anche per

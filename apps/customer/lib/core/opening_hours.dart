@@ -38,6 +38,20 @@ List<(int, int)> _slots(Map<String, dynamic> hours, String key) {
   ];
 }
 
+/// Fasce (minuti dalla mezzanotte, fine esclusa) del giorno [key] ordinate per inizio;
+/// null con dati non validi o senza orario (Blocco D: testo delle fasce di consegna).
+List<(int, int)>? daySlotMinutes(Map<String, dynamic>? hours, String key) {
+  if (hours == null) return null;
+  try {
+    return [..._slots(hours, key)]..sort((a, b) => a.$1.compareTo(b.$1));
+  } on FormatException {
+    return null;
+  }
+}
+
+/// `HH:MM` da minuti dalla mezzanotte (1440 -> `24:00`).
+String minutesText(int minutes) => minutes == _endOfDay ? '24:00' : _hmText(minutes);
+
 /// La sede è aperta all'istante [instant]? Stessa semantica di `opening_hours_contains`:
 /// giorno assente = chiuso, dati non validi = chiuso, fascia che finisce adesso = chiusa.
 bool isOpenAt(Map<String, dynamic>? hours, DateTime instant) {

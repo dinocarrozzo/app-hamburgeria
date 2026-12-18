@@ -1,0 +1,106 @@
+/// Orari dell'ordine (piano D1/D14, decisions §21.1): fasce di 15 minuti calcolate
+/// SEMPRE nell'ora di Roma, con le stesse regole di `place_order`:
+/// - programmato: almeno adesso + `min_lead_minutes`, al massimo adesso + 7 giorni, dentro
+///   l'orario di apertura; per la consegna anche dentro `delivery_hours` (orario di ARRIVO);
+/// - «prima possibile»: sede aperta adesso; per la consegna anche l'arrivo stimato (adesso +
+///   `min_lead_minutes`) dentro `delivery_hours`.
+/// `delivery_hours` null = nessun limite oltre all'orario di apertura (`delivery_arrival_ok`).
+library;
+
+import '../core/opening_hours.dart';
+import '../core/rome_time.dart';
+import '../menu/menu_models.dart';
+
+enum OrderType {
+  delivery('delivery'),
+  pickup('pickup');
+
+  const OrderType(this.wire);
+
+  /// Valore di `p_type`.
+  final String wire;
+}
+
+const _quarter = Duration(minutes: 15);
+
+/// Primo quarto d'ora (:00, :15, :30, :45 di Roma, che per Roma coincidono con quelli UTC)
+/// non prima di [t]. Si lavora al minuto pieno: un orario con secondi va al minuto dopo,
+/// perché il server tronca l'orario richiesto al minuto e lo vuole ≥ adesso + anticipo.
+DateTime ceilToQuarter(DateTime t) {
+  final u = t.toUtc();
+  var minute = DateTime.utc(u.year, u.month, u.day, u.hour, u.minute);
+  if (minute.isBefore(u)) minute = minute.add(const Duration(minutes: 1));
+  final rest = minute.minute % 15;
+  return rest == 0 ? minute : minute.add(Duration(minutes: 15 - rest));
+}
+
+bool _arrivalOk(Location loc, DateTime arrival) =>
+    loc.deliveryHours == null || isOpenAt(loc.deliveryHours, arrival);
+
+/// L'istante [t] è un orario programmabile per [type]? (stessa regola delle fasce)
+bool slotAllowed(Location loc, OrderType type, DateTime t, DateTime nowUtc) {
+  final earliest = nowUtc.add(Duration(minutes: loc.minLeadMinutes));
+  if (t.isBefore(earliest) || t.isAfter(nowUtc.add(const Duration(days: 7)))) return false;
+  if (!isOpenAt(loc.openingHours, t)) return false;
+  return type == OrderType.pickup || _arrivalOk(loc, t);
+}
+
+/// Fasce da 15 minuti offerte per [type] (piano D1), in ordine.
+List<DateTime> slots(Location loc, OrderType type, DateTime nowUtc) {
+  final now = nowUtc.toUtc();
+  final end = now.add(const Duration(days: 7));
+  final out = <DateTime>[];
+  for (var t = ceilToQuarter(now.add(Duration(minutes: loc.minLeadMinutes))); !t.isAfter(end); t = t.add(_quarter)) {
+    if (slotAllowed(loc, type, t, now)) out.add(t);
+  }
+  return out;
+}
+
+/// «Prima possibile» si può scegliere adesso?
+bool asapAvailable(Location loc, OrderType type, DateTime nowUtc) {
+  if (!isOpenAt(loc.openingHours, nowUtc)) return false;
+  if (type == OrderType.pickup) return true;
+  return _arrivalOk(loc, nowUtc.add(Duration(minutes: loc.minLeadMinutes)));
+}
+
+/// Giorno di una fascia rispetto ad adesso: «Oggi», «Domani», «sab 19/12».
+String dayLabel(DateTime slot, DateTime nowUtc) {
+  final a = toRome(slot);
+  final n = toRome(nowUtc);
+  final days = DateTime.utc(a.year, a.month, a.day).difference(DateTime.utc(n.year, n.month, n.day)).inDays;
+  if (days == 0) return 'Oggi';
+  if (days == 1) return 'Domani';
+  const short = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
+  return '${short[a.weekday - 1]} ${formatRomeDayMonth(slot)}';
+}
+
+/// Fasce raggruppate per giorno (etichetta, fasce), nell'ordine.
+List<(String, List<DateTime>)> groupByDay(List<DateTime> all, DateTime nowUtc) {
+  final out = <(String, List<DateTime>)>[];
+  for (final s in all) {
+    final label = dayLabel(s, nowUtc);
+    if (out.isNotEmpty && out.last.$1 == label) {
+      out.last.$2.add(s);
+    } else {
+      out.add((label, [s]));
+    }
+  }
+  return out;
+}
+
+/// Testo delle fasce di consegna di oggi (ora di Roma) con l'ultimo ordine a domicilio:
+/// «Consegne dalle 19:30 alle 23:15 · ordini a domicilio entro le 22:45» (prima delle 22:45: alle 22:45 l'arrivo cadrebbe alle 23:15, fuori fascia). Null senza
+/// `delivery_hours`; «Oggi niente consegne a domicilio» con il giorno vuoto.
+String? deliveryWindowText(Location loc, DateTime nowUtc) {
+  final hours = loc.deliveryHours;
+  if (hours == null) return null;
+  final r = toRome(nowUtc);
+  final day = daySlotMinutes(hours, weekDayKeys[r.weekday - 1]);
+  if (day == null) return null;
+  if (day.isEmpty) return 'Oggi niente consegne a domicilio';
+  final parts = [for (final (s, e) in day) 'dalle ${minutesText(s)} alle ${minutesText(e)}'];
+  final lastEnd = day.last.$2;
+  final lastOrder = lastEnd - loc.minLeadMinutes;
+  final tail = lastOrder >= 0 ? ' · ordini a domicilio entro le ${minutesText(lastOrder)}' : '';
+  return 'Consegne ${parts.join(' e ')}$tail';
+}

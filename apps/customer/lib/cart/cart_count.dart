@@ -2,9 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Numero di articoli nel carrello. Segnaposto (0) finché il carrello non arriva nel
-/// Blocco D, che sovrascriverà questo provider con il conteggio vero.
-final cartItemCountProvider = Provider<int>((ref) => 0);
+import 'cart_controller.dart';
+
+/// Numero di articoli (somma delle quantità) nel carrello.
+final cartItemCountProvider = Provider<int>((ref) => ref.watch(cartProvider).itemCount);
 
 /// Pulsante del carrello con il numero di articoli (piano B4).
 class CartButton extends ConsumerWidget {
