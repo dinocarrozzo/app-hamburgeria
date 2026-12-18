@@ -55,7 +55,8 @@ sealed class DeliveryTerms {
   const DeliveryTerms();
 }
 
-/// Consegna non offerta (il server ha risposto `delivery_unavailable`: zone tutte sospese).
+/// Consegna non offerta: la sede non consegna, oppure in questa apertura della cassa il
+/// server ha risposto `delivery_unavailable` (zone tutte sospese, che la RLS non mostra).
 class DeliveryUnavailable extends DeliveryTerms {
   const DeliveryUnavailable();
 }
@@ -137,18 +138,9 @@ final deliveryZonesRepositoryProvider = Provider<DeliveryZonesRepository>(
   (ref) => throw UnimplementedError('deliveryZonesRepositoryProvider non sovrascritto'),
 );
 
+/// Zone attive della sede. La cassa le rilegge a ogni apertura (revisione D, MD2): tariffa
+/// e minimo mostrati sono quelli di adesso, non di quando l'app è partita.
 final deliveryZonesProvider = FutureProvider.family<List<DeliveryZone>, String>(
   (ref, locationId) async => sortZones(await ref.watch(deliveryZonesRepositoryProvider).activeZones(locationId)),
   retry: (_, _) => null,
 );
-
-/// Sedi per cui il server ha risposto `delivery_unavailable` in questa sessione dell'app.
-class DeliveryUnavailableLocations extends Notifier<Set<String>> {
-  @override
-  Set<String> build() => const {};
-
-  void mark(String locationId) => state = {...state, locationId};
-}
-
-final deliveryUnavailableProvider =
-    NotifierProvider<DeliveryUnavailableLocations, Set<String>>(DeliveryUnavailableLocations.new);

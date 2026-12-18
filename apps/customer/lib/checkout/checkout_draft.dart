@@ -3,6 +3,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import '../cart/cart_models.dart';
 import 'time_slots.dart';
 
@@ -74,9 +76,13 @@ class CheckoutDraft {
       };
 
   /// Impronta stabile di TUTTO ciò che si invia (sede, righe, premio, ogni campo): stessa
-  /// impronta = stessa chiave di idempotenza (piano D15). È il JSON canonico dei parametri,
-  /// con le chiavi in ordine alfabetico.
-  String fingerprint() => jsonEncode(_canonical(params()));
+  /// impronta = stessa chiave di idempotenza (piano D15). È lo SHA-256 del JSON canonico
+  /// dei parametri (chiavi in ordine alfabetico): sul telefono si salva solo questo, mai
+  /// nome, telefono, indirizzo o coordinate in chiaro (revisione D, MD1).
+  String fingerprint() => sha256.convert(utf8.encode(canonicalJson())).toString();
+
+  /// JSON canonico dei parametri (solo in memoria: serve all'impronta).
+  String canonicalJson() => jsonEncode(_canonical(params()));
 
   static Object? _canonical(Object? v) {
     if (v is Map) {

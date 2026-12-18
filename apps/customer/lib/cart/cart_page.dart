@@ -112,9 +112,7 @@ class _CartPageState extends ConsumerState<CartPage> with CartReconciler {
     final status = location == null ? null : locationStatus(location, ref.watch(clockProvider)());
     final canOrder = status?.canOrder ?? false;
     final zones = location == null ? null : ref.watch(deliveryZonesProvider(location.id)).value;
-    final terms = location == null || zones == null
-        ? null
-        : deliveryTerms(location, zones, unavailable: ref.watch(deliveryUnavailableProvider).contains(location.id));
+    final terms = location == null || zones == null ? null : deliveryTerms(location, zones);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Carrello'),

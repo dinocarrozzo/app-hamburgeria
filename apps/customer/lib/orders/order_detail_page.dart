@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/session.dart';
 import '../cart/cart_page.dart' show optionsLine, removedLine;
+import '../checkout/order_submitter.dart' show pendingOrderTtl;
 import '../core/errors.dart';
 import '../core/load_errors.dart';
 import '../core/money.dart';
@@ -137,6 +138,8 @@ class _OrderDetailPageState extends ConsumerState<OrderDetailPage> with WidgetsB
 
   Future<void> _cancel() async {
     if (_cancelling) return;
+    // Guardia PRIMA della finestra: due tocchi nello stesso frame ne aprono una sola (mn7).
+    setState(() => _cancelling = true);
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -148,8 +151,11 @@ class _OrderDetailPageState extends ConsumerState<OrderDetailPage> with WidgetsB
         ],
       ),
     );
-    if (ok != true || !mounted) return;
-    setState(() => _cancelling = true);
+    if (!mounted) return;
+    if (ok != true) {
+      setState(() => _cancelling = false);
+      return;
+    }
     final messenger = ScaffoldMessenger.of(context);
     try {
       await ref.read(ordersRepositoryProvider).cancel(widget.orderId);
@@ -193,9 +199,9 @@ class _OrderDetailPageState extends ConsumerState<OrderDetailPage> with WidgetsB
       padding: const EdgeInsets.all(16),
       children: [
         if (widget.justPlaced)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 16),
-            child: _PlacedBanner(),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: _PlacedBanner(alreadyThere: _wasAlreadyThere(o, now)),
           ),
         Semantics(
           liveRegion: true,
@@ -250,8 +256,16 @@ class _OrderDetailPageState extends ConsumerState<OrderDetailPage> with WidgetsB
   }
 }
 
+/// L'ordine restituito da `place_order` era già sul server prima di questo invio (stessa
+/// chiave di un tentativo precedente): già lavorato dal locale o creato oltre la validità
+/// della chiave in sospeso (revisione D, MJ2).
+bool _wasAlreadyThere(CustomerOrder o, DateTime now) =>
+    o.status != OrderStatus.nuovo || now.difference(o.createdAt) > pendingOrderTtl;
+
 class _PlacedBanner extends StatelessWidget {
-  const _PlacedBanner();
+  const _PlacedBanner({required this.alreadyThere});
+
+  final bool alreadyThere;
 
   @override
   Widget build(BuildContext context) {
@@ -265,10 +279,13 @@ class _PlacedBanner extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Ordine inviato!',
+            Text(alreadyThere ? 'Questo ordine era già arrivato' : 'Ordine inviato!',
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(color: scheme.onSecondaryContainer)),
             const SizedBox(height: 4),
-            Text("Il locale deve ancora confermarlo: ti avviseremo con l'orario.",
+            Text(
+                alreadyThere
+                    ? "L'avevi già inviato prima e il locale l'ha ricevuto: non ne abbiamo creato un altro."
+                    : "Il locale deve ancora confermarlo: ti avviseremo con l'orario.",
                 style: TextStyle(color: scheme.onSecondaryContainer)),
           ],
         ),

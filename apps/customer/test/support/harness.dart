@@ -180,6 +180,7 @@ Future<TestApp> pumpCustomerApp(
             repository: o,
             store: kv,
             newKey: () => 'key-${++keys}',
+            clock: () => clock,
             timeout: const Duration(seconds: 5),
           )),
       orderPollIntervalProvider.overrideWithValue(const Duration(seconds: 12)),

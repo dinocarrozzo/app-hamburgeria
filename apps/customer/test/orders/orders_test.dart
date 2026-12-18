@@ -45,6 +45,17 @@ void main() {
           orderTimeText(o(orderRow(timeMode: 'scheduled', requested: '2026-12-17T19:00:00+00:00')), now),
           'Orario richiesto: domani 20:00 — in attesa di conferma');
     });
+
+    test('accettato ma senza orario promesso: niente «in attesa di conferma» (mn8)', () {
+      final now = defaultNow;
+      CustomerOrder o(Map<String, dynamic> r) => CustomerOrder.fromJson(r);
+      expect(orderTimeText(o(orderRow(status: 'accettato')), now), 'Prima possibile');
+      expect(
+          orderTimeText(
+              o(orderRow(status: 'in_preparazione', timeMode: 'scheduled', requested: '2026-12-17T19:00:00+00:00')),
+              now),
+          'Orario richiesto: domani 20:00');
+    });
   });
 
   group('elenco degli ordini', () {
@@ -134,6 +145,39 @@ void main() {
       });
     }
 
+    testWidgets('«Annulla ordine» toccato due volte nello stesso frame: una sola finestra (mn7)', (t) async {
+      tall(t);
+      final app = await pumpCustomerApp(t, userId: 'u-1');
+      await app.go('/orders/$order1Id');
+      final button = t.widget<OutlinedButton>(find.byKey(const Key('cancel-order')));
+      button.onPressed!();
+      button.onPressed!();
+      await t.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await t.tap(find.text('No, tienilo'));
+      await t.pumpAndSettle();
+      expect(app.orders.cancelCalls, isEmpty);
+      // dopo «No» si può aprire di nuovo
+      expect(t.widget<OutlinedButton>(find.byKey(const Key('cancel-order'))).onPressed, isNotNull);
+    });
+
+    testWidgets('conferma: ordine già lavorato restituito dalla stessa chiave -> «era già arrivato» (MJ2)', (t) async {
+      tall(t);
+      final orders = FakeOrdersRepository()..rows = [orderRow(status: 'accettato')];
+      final app = await pumpCustomerApp(t, userId: 'u-1', orders: orders);
+      await app.go('/orders/$order1Id?placed=1');
+      expect(find.text('Questo ordine era già arrivato'), findsOneWidget);
+      expect(find.text('Ordine inviato!'), findsNothing);
+    });
+
+    testWidgets('conferma: ordine nuovo creato da più di 30 minuti -> «era già arrivato» (MJ2)', (t) async {
+      tall(t);
+      final orders = FakeOrdersRepository()..rows = [orderRow(createdAt: '2026-12-16T10:00:00+00:00')];
+      final app = await pumpCustomerApp(t, userId: 'u-1', orders: orders);
+      await app.go('/orders/$order1Id?placed=1');
+      expect(find.text('Questo ordine era già arrivato'), findsOneWidget);
+    });
+
     testWidgets('annullamento rifiutato (già preso in carico): messaggio semplice', (t) async {
       tall(t);
       final orders = FakeOrdersRepository()..cancelError = rpcError('forbidden');
@@ -179,13 +223,17 @@ void main() {
       tall(t);
       final app = await pumpCustomerApp(t, userId: 'u-1');
       await app.go('/orders/$order1Id');
+      expect(app.orders.changesController.hasListener, isTrue);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      // anche il canale Realtime si chiude (M15)
+      expect(app.orders.changesController.hasListener, isFalse);
       final calls = app.orders.detailCalls.length;
       await t.pump(const Duration(seconds: 40));
       expect(app.orders.detailCalls.length, calls);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pumpAndSettle();
       expect(app.orders.detailCalls.length, calls + 1);
+      expect(app.orders.changesController.hasListener, isTrue);
     });
 
     testWidgets('ordine di un altro o inesistente: «Ordine non trovato»', (t) async {

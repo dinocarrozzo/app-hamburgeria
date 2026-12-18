@@ -4,6 +4,7 @@ import 'package:customer/cart/cart_controller.dart';
 import 'package:customer/cart/cart_models.dart';
 import 'package:customer/checkout/checkout_draft.dart';
 import 'package:customer/checkout/delivery_zones.dart';
+import 'package:customer/checkout/location_fix.dart';
 import 'package:customer/checkout/order_submitter.dart';
 import 'package:customer/checkout/place_order_errors.dart';
 import 'package:customer/checkout/time_slots.dart';
@@ -11,6 +12,7 @@ import 'package:customer/core/key_value_store.dart';
 import 'package:customer/core/rome_time.dart';
 import 'package:customer/menu/menu_models.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../support/menu_fixtures.dart';
 import '../support/orders_fakes.dart';
@@ -65,6 +67,12 @@ void main() {
       expect(t.lowestMinimumCents, 1000);
     });
 
+    test('«Altro comune» in fondo anche con sort_order e nome che lo metterebbero prima (M19)', () {
+      const early = DeliveryZone(id: 'f', name: 'Aaa', feeCents: 500, sortOrder: -5, isFallback: true);
+      final t = deliveryTerms(lequile, [zoneLecce, early, zoneLequile]) as ZonedDelivery;
+      expect([for (final z in t.zones) z.id], [zoneLequileId, zoneLecceId, 'f']);
+    });
+
     test('tariffa mostrata: della zona scelta; nessuna zona = tariffa unica; nessuna scelta = da scegliere', () {
       final zoned = deliveryTerms(lequile, [zoneLequile, zoneFallback]);
       expect(deliveryFeeFor(zoned, zoneFallbackId), 500);
@@ -82,8 +90,25 @@ void main() {
       expect(missingForMinimum(t, zoneLequileId, 800), 200);
       expect(missingForMinimum(t, zoneLequileId, 1000), 0);
       expect(missingForMinimum(t, zoneLecceId, 1300), 700);
+      // fuori zona: il suo minimo (20 €) vale come quello di ogni altra zona (M03)
+      final f = deliveryTerms(lequile, [zoneLequile, zoneFallback]);
+      expect(missingForMinimum(f, zoneFallbackId, 1300), 700);
+      expect(missingForMinimum(f, zoneFallbackId, 2000), 0);
       expect(missingForMinimum(t, null, 100), 0);
       expect(missingForMinimum(const FlatDelivery(300), null, 100), 0);
+    });
+  });
+
+  group('posizione del telefono', () {
+    test('precisione accettata fino a 100 m compresi, oltre no (M20)', () {
+      expect(maxFixAccuracyMeters, 100);
+      expect(acceptFix(40.31, 18.14, 100), isA<LocationFound>());
+      expect(acceptFix(40.31, 18.14, 12), isA<LocationFound>());
+      final far = acceptFix(40.31, 18.14, 100.5);
+      expect(far, isA<LocationNotFound>());
+      expect((far as LocationNotFound).problem, LocationFixProblem.inaccurate);
+      expect((acceptFix(40.31, 18.14, 0) as LocationNotFound).problem, LocationFixProblem.inaccurate);
+      expect((acceptFix(91, 18.14, 10) as LocationNotFound).problem, LocationFixProblem.failed);
     });
   });
 
@@ -230,10 +255,12 @@ void main() {
     late FakeOrdersRepository repo;
     late MemoryKeyValueStore store;
     late int keys;
+    late DateTime clock;
     OrderSubmitter submitter() => OrderSubmitter(
           repository: repo,
           store: store,
           newKey: () => 'key-${++keys}',
+          clock: () => clock,
           timeout: const Duration(milliseconds: 50),
         );
 
@@ -241,6 +268,7 @@ void main() {
       repo = FakeOrdersRepository();
       store = MemoryKeyValueStore();
       keys = 0;
+      clock = DateTime.utc(2026, 12, 16, 19);
     });
 
     test('riuscito: chiave inviata, poi cancellata', () async {
@@ -279,11 +307,76 @@ void main() {
       expect(repo.placeCalls.map((c) => c['p_idempotency_key']), ['key-1', 'key-2']);
     });
 
-    test('stessi dati dopo un errore del server -> stessa chiave (nessun ordine era stato creato)', () async {
+    test('risposta certa del server (errore) -> chiave scartata: nessun ordine era stato creato', () async {
       repo.placeErrors.add(rpcError('location_closed'));
       await submitter().submit(draft());
+      expect(store.values.containsKey(pendingOrderStoreKey), isFalse);
       await submitter().submit(draft());
+      expect(repo.placeCalls.map((c) => c['p_idempotency_key']), ['key-1', 'key-2']);
+    });
+
+    test('la chiave si salva PRIMA della chiamata (app chiusa a metà: resta sul telefono)', () async {
+      repo.placeGate = Completer<void>();
+      final pending = submitter().submit(draft());
+      await Future<void>.delayed(Duration.zero);
+      expect(submitter().pending()?.key, 'key-1');
+      repo.placeGate!.complete();
+      await pending;
+    });
+
+    test('chiave in sospeso scaduta dopo 30 minuti: gli stessi dati sono un ordine nuovo (MJ2)', () async {
+      repo.placeErrors.add(ClientException());
+      final r1 = await submitter().submit(draft());
+      expect(r1, isA<Unknown>());
+      clock = clock.add(const Duration(minutes: 29));
+      expect(submitter().pending()?.key, 'key-1');
+      clock = clock.add(const Duration(minutes: 2));
+      expect(submitter().pending(), isNull);
+      await submitter().submit(draft());
+      expect(repo.placeCalls.map((c) => c['p_idempotency_key']), ['key-1', 'key-2']);
+    });
+
+    test('senza ora di creazione (formato vecchio) o con l\'ora nel futuro: chiave non riusata', () async {
+      await store.setString(pendingOrderStoreKey, '{"key":"old","fingerprint":"${draft().fingerprint()}"}');
+      expect(submitter().pending(), isNull);
+      await store.setString(pendingOrderStoreKey,
+          '{"key":"old","fingerprint":"x","created_at":"${clock.add(const Duration(hours: 1)).toIso8601String()}"}');
+      expect(submitter().pending(), isNull);
+    });
+
+    test('«Riprova» con la chiave dell\'esito ignoto: la stessa anche se sul telefono è scaduta', () async {
+      repo.placeErrors.add(ClientException());
+      final r1 = await submitter().submit(draft()) as Unknown;
+      clock = clock.add(const Duration(hours: 2));
+      await submitter().submit(draft(), retryKey: r1.key);
       expect(repo.placeCalls.map((c) => c['p_idempotency_key']), ['key-1', 'key-1']);
+    });
+
+    test('sul telefono nessun dato personale: solo chiave, SHA-256 e ora (MD1)', () async {
+      repo.placeErrors.add(ClientException());
+      await submitter().submit(draft(lat: 40.3123, lng: 18.1456));
+      final raw = store.values[pendingOrderStoreKey]!;
+      for (final secret in ['Mario', 'Rossi', '333', 'Via Roma', 'Citofono', 'posta.it', '40.31', '18.14']) {
+        expect(raw, isNot(contains(secret)), reason: secret);
+      }
+      final p = submitter().pending()!;
+      expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(p.fingerprint), isTrue);
+      expect(p.createdAt, clock);
+    });
+
+    test('errori con un codice del server = risposta certa, non «esito ignoto» (MD5)', () async {
+      for (final code in ['PGRST202', '22P02', '42883', 'P0001']) {
+        repo.placeErrors.add(PostgrestException(message: 'boh', code: code));
+        final r = await submitter().submit(draft());
+        expect(r, isA<Failed>(), reason: code);
+        expect((r as Failed).problem.kind, CheckoutProblemKind.generic, reason: code);
+      }
+      for (final code in [null, '', '502', '504']) {
+        repo.placeErrors.add(PostgrestException(message: 'Bad Gateway', code: code));
+        expect(await submitter().submit(draft()), isA<Unknown>(), reason: '$code');
+      }
+      repo.placeErrors.add(const FormatException('html'));
+      expect(await submitter().submit(draft()), isA<Unknown>());
     });
 
     test('idempotency_conflict -> chiave scartata, la prossima è nuova', () async {

@@ -156,6 +156,20 @@ void main() {
       expect(r.cart.lines.single.options.single.name, 'Doppio burger');
     });
 
+    test('anche il prezzo delle aggiunte si ricalcola dal menu (M23)', () {
+      const line = CartLine(
+        productId: bigBaconId,
+        name: 'BigBacon Cheese',
+        unitPriceCents: 900, // prodotto già al prezzo giusto
+        quantity: 2,
+        options: [CartOption(id: 'o-doppio', name: 'Doppio burger', priceCents: 300)], // aggiunta vecchia
+      );
+      final r = reconcileCart(cartOf([line]), lequileMenu);
+      expect(r.pricesChanged, isTrue);
+      expect(r.cart.lines.single.options.single.priceCents, 400);
+      expect(r.cart.lines.single.totalCents, 2600);
+    });
+
     test('tolte: prodotto sparito, opzione sparita, ingrediente non più rimovibile, gruppo obbligatorio non scelto',
         () {
       final lines = [

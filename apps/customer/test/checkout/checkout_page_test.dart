@@ -2,11 +2,14 @@ import 'dart:async';
 
 import 'package:customer/cart/cart_controller.dart';
 import 'package:customer/cart/cart_models.dart';
+import 'package:customer/auth/sign_out.dart';
 import 'package:customer/checkout/checkout_memory.dart';
+import 'package:customer/checkout/delivery_zones.dart';
 import 'package:customer/core/key_value_store.dart';
 import 'package:customer/core/rome_time.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../support/harness.dart';
 import '../support/menu_fixtures.dart';
@@ -77,7 +80,7 @@ void main() {
     expect(find.text('Scegli il comune di consegna'), findsOneWidget);
     expect(submitButton(t).onPressed, isNull);
     expect(find.byKey(const Key('delivery-window')), findsOneWidget);
-    expect(find.text('Consegne dalle 19:30 alle 23:15 · ordini a domicilio entro le 22:45'), findsOneWidget);
+    expect(find.text('Consegne dalle 19:30 alle 23:15 · per oggi ordina prima delle 22:45 (o prenota un orario)'), findsOneWidget);
     // Lecce: minimo 20, il carrello fa 13
     await chooseZone(t, zoneLecceId);
     expect(find.text('Consegna 3 € · minimo 20 €'), findsWidgets);
@@ -215,23 +218,86 @@ void main() {
     expect(app.orders.placeCalls, hasLength(1));
   });
 
-  testWidgets('rete persa: «Riprova» con la stessa chiave; dati cambiati -> chiave nuova', (t) async {
+  testWidgets('esito ignoto: modulo bloccato, «Riprova» rimanda la STESSA bozza con la STESSA chiave (MJ1)',
+      (t) async {
     final orders = FakeOrdersRepository()..placeErrors.addAll([ClientException(), ClientException()]);
+    final app = await openCheckout(t, orders: orders, now: romeWallClock(2026, 12, 16, 12, 0));
+    await chooseZone(t, zoneLequileId);
+    await fillAddress(t);
+    await t.tap(find.byKey(const ValueKey('field-slot-Oggi-null')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('19:30').last);
+    await t.pumpAndSettle();
+    await tapSubmit(t);
+    expect(find.text("Non sappiamo se l'ordine è arrivato. Tocca «Riprova»: non verrà inviato due volte."),
+        findsOneWidget);
+    // modulo bloccato: nessun campo da cambiare, solo «Riprova» o il controllo degli ordini
+    expect(find.byKey(const Key('field-note')), findsNothing);
+    expect(find.byKey(const Key('field-address')), findsNothing);
+    expect(find.byKey(const Key('order-type')), findsNothing);
+    expect(find.byKey(const Key('check-orders')), findsOneWidget);
+    expect(find.text('Riprova'), findsOneWidget);
+    expect(find.byKey(const Key('frozen-summary')), findsOneWidget);
+    // passano i minuti (il timer ridisegna): la bozza resta quella; la chiave sul telefono
+    // scade o sparisce: «Riprova» usa comunque quella dell'esito ignoto
+    await t.pump(const Duration(minutes: 3));
+    app.store.values.remove(pendingOrderStoreKey);
+    await tapSubmit(t);
+    expect(find.text('Riprova'), findsOneWidget);
+    await tapSubmit(t);
+    expect(app.orders.placeCalls, hasLength(3));
+    expect(app.orders.placeCalls.map((c) => c['p_idempotency_key']), ['key-1', 'key-1', 'key-1']);
+    expect(app.orders.placeCalls[1], app.orders.placeCalls[0]);
+    expect(app.orders.placeCalls[2], app.orders.placeCalls[0]);
+    expect(app.orders.placeCalls[2]['p_requested_time'], '2026-12-16T18:30:00.000Z');
+    expect(app.location, '/orders/$order1Id?placed=1');
+  });
+
+  testWidgets('esito ignoto, poi risposta certa (orario scaduto): il modulo si sblocca e la chiave cambia', (t) async {
+    final orders = FakeOrdersRepository()..placeErrors.addAll([ClientException(), rpcError('invalid_time')]);
     final app = await openCheckout(t, orders: orders);
     await chooseZone(t, zoneLequileId);
     await fillAddress(t);
     await tapSubmit(t);
-    expect(find.text("Non sappiamo se l'ordine è arrivato. Tocca «Riprova»: non verrà inviato due volte."),
-        findsOneWidget);
-    expect(find.text('Riprova'), findsOneWidget);
+    expect(find.byKey(const Key('field-note')), findsNothing);
     await tapSubmit(t);
-    expect(app.orders.placeCalls.map((c) => c['p_idempotency_key']), ['key-1', 'key-1']);
+    expect(find.text("L'orario scelto non è più disponibile: scegline un altro"), findsOneWidget);
+    expect(find.byKey(const Key('field-note')), findsOneWidget);
+    expect(find.text('Invia ordine'), findsOneWidget);
     await t.enterText(find.byKey(const Key('field-note')), 'Ben cotto');
     await t.pumpAndSettle();
-    expect(find.text('Invia ordine'), findsOneWidget);
     await tapSubmit(t);
     expect(app.orders.placeCalls.map((c) => c['p_idempotency_key']), ['key-1', 'key-1', 'key-2']);
-    expect(app.location, '/orders/$order1Id?placed=1');
+  });
+
+  testWidgets('esito ignoto: «Controlla i miei ordini»; riaprendo la cassa un avviso lo ricorda', (t) async {
+    final orders = FakeOrdersRepository()..placeErrors.add(ClientException());
+    final app = await openCheckout(t, orders: orders);
+    expect(find.byKey(const Key('previous-uncertain')), findsNothing);
+    await chooseZone(t, zoneLequileId);
+    await fillAddress(t);
+    await tapSubmit(t);
+    await t.tap(find.byKey(const Key('check-orders')));
+    await t.pumpAndSettle();
+    expect(app.router.state.uri.path, '/orders');
+    await app.go('/checkout');
+    expect(find.byKey(const Key('previous-uncertain')), findsOneWidget);
+    expect(find.byKey(const Key('field-note')), findsOneWidget);
+    await t.tap(find.byKey(const Key('previous-check-orders')));
+    await t.pumpAndSettle();
+    expect(app.router.state.uri.path, '/orders');
+  });
+
+  testWidgets('errore del server con un codice non P0001: errore normale, non «esito ignoto» (MD5)', (t) async {
+    final orders = FakeOrdersRepository()..placeErrors.add(PostgrestException(message: 'x', code: 'PGRST202'));
+    await openCheckout(t, orders: orders);
+    await chooseZone(t, zoneLequileId);
+    await fillAddress(t);
+    await tapSubmit(t);
+    expect(find.textContaining('Non sappiamo'), findsNothing);
+    expect(find.byKey(const Key('checkout-message')), findsOneWidget);
+    expect(find.byKey(const Key('field-note')), findsOneWidget);
+    expect(find.text('Invia ordine'), findsOneWidget);
   });
 
   testWidgets('product_unavailable: messaggio e riga evidenziata da togliere', (t) async {
@@ -261,7 +327,7 @@ void main() {
         "aggiungi qualcosa o scegli l'asporto"), findsOneWidget);
   });
 
-  testWidgets('delivery_unavailable: consegna nascosta, si passa all\'asporto', (t) async {
+  testWidgets('delivery_unavailable: consegna nascosta, l\'asporto lo sceglie il cliente (MD4)', (t) async {
     final orders = FakeOrdersRepository()..placeErrors.add(rpcError('delivery_unavailable'));
     final app = await openCheckout(t, orders: orders);
     await chooseZone(t, zoneLequileId);
@@ -271,8 +337,107 @@ void main() {
     expect(find.byKey(const Key('order-type')), findsNothing);
     expect(find.byKey(const Key('field-address')), findsNothing);
     expect(app.zones.calls.length, greaterThanOrEqualTo(2));
+    // nessun invio d'asporto con un secondo tocco: prima la scelta esplicita
+    expect(submitButton(t).onPressed, isNull);
+    await tapSubmit(t);
+    expect(app.orders.placeCalls, hasLength(1));
+    await t.tap(find.byKey(const Key('switch-to-pickup')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('switch-to-pickup')), findsNothing);
+    expect(find.textContaining('Paghi al ritiro'), findsOneWidget);
     await tapSubmit(t);
     expect(app.orders.placeCalls.last['p_type'], 'pickup');
+  });
+
+  testWidgets('delivery_unavailable vale per questa apertura: riaprendo la cassa la consegna torna (MD2)', (t) async {
+    final orders = FakeOrdersRepository()..placeErrors.add(rpcError('delivery_unavailable'));
+    final app = await openCheckout(t, orders: orders);
+    await chooseZone(t, zoneLequileId);
+    await fillAddress(t);
+    await tapSubmit(t);
+    expect(find.byKey(const Key('order-type')), findsNothing);
+    await app.go('/cart');
+    await app.go('/checkout');
+    expect(find.byKey(const Key('order-type')), findsOneWidget);
+    expect(find.byKey(const Key('field-address')), findsOneWidget);
+  });
+
+  testWidgets('zone rilette a ogni apertura: tariffa e minimo di adesso (MD2)', (t) async {
+    final app = await openCheckout(t);
+    final first = app.zones.calls.length;
+    await chooseZone(t, zoneLequileId);
+    expect(find.descendant(of: find.byKey(const Key('fee-row')), matching: find.text('3 €')), findsOneWidget);
+    await app.go('/cart');
+    app.zones.zones = {
+      lequileId: [
+        const DeliveryZone(id: zoneLequileId, name: 'Lequile', feeCents: 400, minOrderCents: 1500, sortOrder: 1),
+        zoneFallback,
+      ],
+    };
+    await app.go('/checkout');
+    expect(app.zones.calls.length, greaterThan(first));
+    await chooseZone(t, zoneLequileId);
+    expect(find.descendant(of: find.byKey(const Key('fee-row')), matching: find.text('4 €')), findsOneWidget);
+    expect(find.text("Mancano 2 € per l'ordine minimo di 15 € a Lequile"), findsOneWidget);
+  });
+
+  testWidgets('comuni in caricamento: invio bloccato, consegna «in caricamento» (mn1)', (t) async {
+    final zones = FakeDeliveryZonesRepository()..gate = Completer<void>();
+    final store = MemoryKeyValueStore();
+    await const CheckoutMemory(address: 'Via Verdi 9', zoneId: zoneLequileId).save(store);
+    tall(t);
+    final app = await pumpCustomerApp(t, userId: 'u-1', zones: zones, store: store);
+    app.container.read(cartProvider.notifier).replace(lequileCart);
+    app.router.go('/checkout');
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Caricamento dei comuni e delle tariffe'), findsOneWidget);
+    expect(find.text('in caricamento'), findsOneWidget);
+    expect(submitButton(t).onPressed, isNull);
+    zones.gate!.complete();
+    await t.pumpAndSettle();
+    expect(find.text('Caricamento dei comuni e delle tariffe'), findsNothing);
+    expect(submitButton(t).onPressed, isNotNull);
+  });
+
+  testWidgets('indirizzo cambiato dopo la posizione: la posizione si toglie (mn5)', (t) async {
+    final app = await openCheckout(t);
+    await chooseZone(t, zoneLequileId);
+    await fillAddress(t);
+    await t.tap(find.byKey(const Key('use-position')));
+    await t.pumpAndSettle();
+    await fillAddress(t, 'Via Garibaldi 12');
+    expect(find.text("Posizione tolta perché hai cambiato l'indirizzo: se sei lì, aggiungila di nuovo"),
+        findsOneWidget);
+    await tapSubmit(t);
+    expect(app.orders.placeCalls.single['p_dest_lat'], isNull);
+    expect(app.orders.placeCalls.single['p_address'], 'Via Garibaldi 12');
+  });
+
+  testWidgets('sessione scaduta: «Accedi di nuovo» porta all\'accesso e poi alla cassa (mn6)', (t) async {
+    final orders = FakeOrdersRepository()..placeErrors.add(rpcError('not_authenticated'));
+    final app = await openCheckout(t, orders: orders);
+    await chooseZone(t, zoneLequileId);
+    await fillAddress(t);
+    await tapSubmit(t);
+    await t.tap(find.byKey(const Key('checkout-sign-in')));
+    await t.pumpAndSettle();
+    expect(app.router.state.uri.path, '/login');
+    expect(app.router.state.uri.queryParameters['next'], '/checkout');
+  });
+
+  testWidgets('fasce dopo mezzanotte con la notte scritta (mn3)', (t) async {
+    await openCheckout(t, now: romeWallClock(2026, 12, 16, 23, 0));
+    await t.tap(find.text('Asporto'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('time-scheduled')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('field-day-Oggi')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Domani').last);
+    await t.pumpAndSettle();
+    expect(find.text('00:00 · notte tra mer 16 e gio 17'), findsOneWidget);
   });
 
   testWidgets('invalid_zone: zone rilette e comune da scegliere di nuovo', (t) async {
@@ -324,13 +489,15 @@ void main() {
     expect(app.orders.placeCalls.single['p_reward_id'], 'r-bibita');
   });
 
-  testWidgets('sede senza zone: tariffa unica, nessuna scelta', (t) async {
-    final app = await openCheckout(t, zones: FakeDeliveryZonesRepository({}));
+  testWidgets('sede senza zone: tariffa unica, nessuna scelta; un comune ricordato non si invia (M04)', (t) async {
+    final store = MemoryKeyValueStore();
+    await const CheckoutMemory(address: 'Via Verdi 9', zoneId: zoneLequileId).save(store);
+    final app = await openCheckout(t, zones: FakeDeliveryZonesRepository({}), store: store);
     expect(find.byKey(const Key('field-zone')), findsNothing);
     expect(find.text('Consegna: 0 €'), findsOneWidget);
-    await fillAddress(t);
     await tapSubmit(t);
     expect(app.orders.placeCalls.single['p_zone_id'], isNull);
+    expect(app.orders.placeCalls.single['p_address'], 'Via Verdi 9');
   });
 
   testWidgets('ospite: la cassa chiede l\'accesso e il carrello resta; dopo l\'accesso torna alla cassa', (t) async {
@@ -349,5 +516,20 @@ void main() {
     await t.pumpAndSettle();
     expect(app.router.state.uri.path, '/checkout');
     expect(find.text('Ordine a Lequile'), findsOneWidget);
+  });
+
+  testWidgets('uscita dall\'account: indirizzo ricordato e chiave in sospeso cancellati, carrello tenuto (MD1)',
+      (t) async {
+    final orders = FakeOrdersRepository()..placeErrors.add(ClientException());
+    final app = await openCheckout(t, orders: orders);
+    await chooseZone(t, zoneLequileId);
+    await fillAddress(t);
+    await tapSubmit(t);
+    await const CheckoutMemory(address: 'Via Roma 3', zoneId: zoneLequileId).save(app.store);
+    expect(app.store.values.containsKey(pendingOrderStoreKey), isTrue);
+    expect(await app.container.read(signOutProvider)(), isTrue);
+    expect(app.store.values.containsKey(pendingOrderStoreKey), isFalse);
+    expect(app.store.values.containsKey(checkoutMemoryKey), isFalse);
+    expect(app.store.values.containsKey(cartStoreKey), isTrue);
   });
 }

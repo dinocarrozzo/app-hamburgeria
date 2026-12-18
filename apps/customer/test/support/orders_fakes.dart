@@ -27,11 +27,13 @@ class FakeDeliveryZonesRepository implements DeliveryZonesRepository {
 
   Map<String, List<DeliveryZone>> zones;
   Object? error;
+  Completer<void>? gate;
   final List<String> calls = [];
 
   @override
   Future<List<DeliveryZone>> activeZones(String locationId) async {
     calls.add(locationId);
+    await gate?.future;
     if (error != null) throw error!;
     return zones[locationId] ?? const [];
   }

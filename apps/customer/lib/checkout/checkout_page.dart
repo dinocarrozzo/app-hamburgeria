@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../auth/auth_repository.dart';
 import '../auth/auth_widgets.dart';
 import '../auth/session.dart';
+import '../auth/sign_out.dart';
 import '../auth/validators.dart';
 import '../cart/cart_controller.dart';
 import '../cart/cart_models.dart';
@@ -65,8 +66,26 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
   bool _prefilled = false;
 
   bool _busy = false;
-  bool _unknown = false;
   String? _message;
+
+  /// Bozza inviata senza risposta certa e la sua chiave: «Riprova» rimanda QUESTA, con il
+  /// modulo bloccato finché il server non risponde davvero (revisione D, MJ1).
+  CheckoutDraft? _frozen;
+  String? _frozenKey;
+
+  /// Un invio precedente (anche prima di un riavvio) è rimasto senza risposta.
+  bool _previousUncertain = false;
+
+  /// Il server ha detto `delivery_unavailable` in questa apertura della cassa: la consegna
+  /// è nascosta finché non si riapre la cassa (revisione D, MD2).
+  bool _deliveryUnavailable = false;
+
+  /// Dopo `delivery_unavailable` l'asporto va scelto dal cliente, mai da solo (MD4).
+  bool _pickupConfirmNeeded = false;
+
+  /// Le zone sono state rilette in questa apertura (MD2).
+  bool _zonesRefreshed = false;
+  bool _signInNeeded = false;
   String? _highlightProductId;
   String? _phoneServerError;
   String? _addressServerError;
@@ -79,6 +98,18 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     _address.text = memory.address;
     _addressNotes.text = memory.addressNotes;
     _zoneId = memory.zoneId;
+    _previousUncertain = ref.read(orderSubmitterProvider).pending() != null;
+    // Tariffe e minimi di adesso: le zone si rileggono a ogni apertura della cassa (MD2).
+    // Dopo il primo frame (un provider non si invalida mentre si costruiscono i widget);
+    // fino ad allora la consegna resta bloccata come «in caricamento».
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final locationId = ref.read(cartProvider).locationId;
+      if (locationId != null && !ref.read(deliveryZonesProvider(locationId)).isLoading) {
+        ref.invalidate(deliveryZonesProvider(locationId));
+      }
+      setState(() => _zonesRefreshed = true);
+    });
     // L'ora corrente cambia le fasce: si ridisegna ogni minuto.
     _minuteTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
@@ -107,13 +138,24 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
   }
 
   void _changed() {
-    // Qualunque cambio dei dati fa sparire l'avviso «non sappiamo»: la chiave cambierà.
-    if (_message != null || _unknown) {
+    if (_message != null || _signInNeeded) {
       setState(() {
         _message = null;
-        _unknown = false;
+        _signInNeeded = false;
       });
     }
+  }
+
+  void _addressChanged() {
+    // Coordinate prese per un altro indirizzo: il rider andrebbe nel posto sbagliato (mn5).
+    if (_lat != null) {
+      setState(() {
+        _lat = null;
+        _lng = null;
+        _fixMessage = "Posizione tolta perché hai cambiato l'indirizzo: se sei lì, aggiungila di nuovo";
+      });
+    }
+    _changed();
   }
 
   Future<void> _useMyPosition() async {
@@ -142,7 +184,9 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     required Cart cart,
     required Location location,
     required DeliveryTerms? terms,
-    required bool asap,
+    required OrderType type,
+    required DateTime? slot,
+    required String? rewardId,
   }) async {
     if (_busy) return;
     _phoneServerError = null;
@@ -150,8 +194,8 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     if (!(_form.currentState?.validate() ?? false)) return;
     final draft = CheckoutDraft(
       cart: cart,
-      type: _type,
-      requestedTime: asap ? null : _slot,
+      type: type,
+      requestedTime: slot,
       customerName: cleanText(_name.text),
       phone: _phone.text.trim(),
       email: _email.text.trim(),
@@ -159,20 +203,32 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
       addressNotes: _addressNotes.text.trim(),
       note: _note.text.trim(),
       zoneId: terms is ZonedDelivery ? _zoneId : null,
-      destLat: _lat,
-      destLng: _lng,
-      rewardId: _rewardId,
+      destLat: type == OrderType.delivery ? _lat : null,
+      destLng: type == OrderType.delivery ? _lng : null,
+      rewardId: rewardId,
     );
+    await _send(draft, location, null);
+  }
+
+  /// Rimanda la bozza congelata con la sua chiave (dopo un esito ignoto).
+  Future<void> _retryFrozen(Location location) async {
+    final draft = _frozen;
+    if (_busy || draft == null) return;
+    await _send(draft, location, _frozenKey);
+  }
+
+  Future<void> _send(CheckoutDraft draft, Location location, String? retryKey) async {
     setState(() {
       _busy = true;
       _message = null;
       _highlightProductId = null;
+      _signInNeeded = false;
     });
-    final result = await ref.read(orderSubmitterProvider).submit(draft);
+    final result = await ref.read(orderSubmitterProvider).submit(draft, retryKey: retryKey);
     if (!mounted) return;
     switch (result) {
       case Placed(:final orderId):
-        if (_type == OrderType.delivery) {
+        if (draft.type == OrderType.delivery) {
           await CheckoutMemory(
             address: draft.address,
             addressNotes: draft.addressNotes,
@@ -185,13 +241,18 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
         ref.invalidate(ordersListProvider);
         if (!mounted) return;
         context.go('/orders/$orderId?placed=1');
-      case Unknown():
+      case Unknown(:final key):
         setState(() {
           _busy = false;
-          _unknown = true;
+          _frozen = draft;
+          _frozenKey = key;
           _message = unknownResultMessage;
         });
       case Failed(:final problem):
+        // Risposta certa: il modulo si sblocca (nessun ordine con quella chiave).
+        _frozen = null;
+        _frozenKey = null;
+        _previousUncertain = false;
         _handle(problem, location);
     }
   }
@@ -199,7 +260,6 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
   void _handle(CheckoutProblem p, Location location) {
     setState(() {
       _busy = false;
-      _unknown = false;
       _message = p.message;
       if (p.recomputeSlots) {
         _slot = null;
@@ -212,8 +272,12 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
           _zoneId = null;
         case CheckoutProblemKind.deliveryUnavailable:
           _zoneId = null;
-          _type = OrderType.pickup;
+          _deliveryUnavailable = true;
+          if (_type == OrderType.delivery) _pickupConfirmNeeded = true;
           _asap = null;
+          _slot = null;
+        case CheckoutProblemKind.signIn:
+          _signInNeeded = true;
         case CheckoutProblemKind.insufficientPoints || CheckoutProblemKind.invalidReward:
           _rewardId = null;
         case CheckoutProblemKind.phoneRequired:
@@ -224,9 +288,6 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
           break;
       }
     });
-    if (p.kind == CheckoutProblemKind.deliveryUnavailable) {
-      ref.read(deliveryUnavailableProvider.notifier).mark(location.id);
-    }
     if (p.reloadZones) ref.invalidate(deliveryZonesProvider(location.id));
     if (p.kind == CheckoutProblemKind.ordersDisabled || p.kind == CheckoutProblemKind.locationNotFound) {
       ref.invalidate(locationsProvider);
@@ -246,6 +307,12 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     watchMenuForReconcile(cart.locationId);
     ref.watch(currentCustomerProvider);
     _prefill();
+    final frozen = _frozen;
+    if (frozen != null) {
+      // Anche se nel frattempo il carrello è cambiato: si rimanda ciò che era partito.
+      final frozenLocation = cartLocation(ref, frozen.cart);
+      if (frozenLocation != null) return _frozenView(frozenLocation, frozen);
+    }
     if (cart.isEmpty) {
       return Scaffold(
         appBar: AppBar(title: const Text('Conferma ordine')),
@@ -281,16 +348,20 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     final now = ref.watch(clockProvider)();
     final status = locationStatus(location, now);
     final zonesAsync = ref.watch(deliveryZonesProvider(location.id));
-    final unavailable = ref.watch(deliveryUnavailableProvider).contains(location.id);
-    final terms = zonesAsync.hasValue ? deliveryTerms(location, zonesAsync.requireValue, unavailable: unavailable) : null;
+    final terms = zonesAsync.hasValue
+        ? deliveryTerms(location, zonesAsync.requireValue, unavailable: _deliveryUnavailable)
+        : null;
+    // Valori ricavati, senza cambiare lo stato nel build (mn9).
     final deliveryOffered = terms is! DeliveryUnavailable;
-    if (!deliveryOffered && _type == OrderType.delivery) _type = OrderType.pickup;
-    final isDelivery = _type == OrderType.delivery;
+    final type = deliveryOffered ? _type : OrderType.pickup;
+    final confirmPickup = !deliveryOffered && _type == OrderType.delivery && _pickupConfirmNeeded;
+    final isDelivery = type == OrderType.delivery;
+    final zonesLoading = isDelivery && (zonesAsync.isLoading || !_zonesRefreshed);
 
     // Orario
-    final asapOk = asapAvailable(location, _type, now);
-    final allSlots = slots(location, _type, now);
-    if (_slot != null && !allSlots.contains(_slot)) _slot = null;
+    final asapOk = asapAvailable(location, type, now);
+    final allSlots = slots(location, type, now);
+    final slot = _slot != null && allSlots.contains(_slot) ? _slot : null;
     final asap = (_asap ?? asapOk) && asapOk;
     final days = groupByDay(allSlots, now);
 
@@ -304,15 +375,17 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     final balance = ref.watch(loyaltyBalanceProvider).value;
     final rewards = ref.watch(loyaltyProgramProvider).value?.rewards ?? const <Reward>[];
     final affordable = [for (final r in rewards) if (balance != null && r.pointsCost <= balance) r];
-    if (_rewardId != null && !affordable.any((r) => r.id == _rewardId)) _rewardId = null;
+    final rewardId = affordable.any((r) => r.id == _rewardId) ? _rewardId : null;
 
     final blockers = <String>[
       if (!status.canOrder) status.orderingNotice ?? 'Non si può ordinare in questa sede',
+      if (confirmPickup) "Le consegne sono sospese: tocca «Ordina d'asporto» per continuare",
+      if (zonesLoading) 'Caricamento dei comuni e delle tariffe',
       if (isDelivery && terms == null && zonesAsync.hasError) 'Non riusciamo a leggere i comuni serviti: riprova',
       if (isDelivery && terms is ZonedDelivery && zone == null) 'Scegli il comune di consegna',
       if (missing > 0)
         'Mancano ${formatEuro(missing)} per l\'ordine minimo di ${formatEuro(zone!.minOrderCents)} a ${zone.label}',
-      if (!asap && _slot == null)
+      if (!asap && slot == null)
         allSlots.isEmpty ? 'Nessun orario disponibile nei prossimi giorni' : 'Scegli un orario',
     ];
     final canSubmit = blockers.isEmpty && !_busy;
@@ -328,6 +401,22 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
             Text('Ordine a ${location.name}', style: theme.textTheme.titleMedium),
             if (reconcileNotice != null) ...[const SizedBox(height: 8), NoticeCard(text: reconcileNotice!)],
             if (status.orderingNotice != null) ...[const SizedBox(height: 8), NoticeCard(text: status.orderingNotice!)],
+            if (_previousUncertain) ...[
+              const SizedBox(height: 8),
+              const NoticeCard(
+                key: Key('previous-uncertain'),
+                text: "L'ultimo invio è rimasto senza risposta: prima di inviare di nuovo controlla in "
+                    '«I miei ordini» che non sia già arrivato.',
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  key: const Key('previous-check-orders'),
+                  onPressed: () => context.go('/orders'),
+                  child: const Text('Controlla i miei ordini'),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             _Section(title: 'Come lo vuoi?'),
             if (deliveryOffered)
@@ -337,7 +426,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
                   ButtonSegment(value: OrderType.delivery, label: Text('Consegna'), icon: Icon(Icons.delivery_dining)),
                   ButtonSegment(value: OrderType.pickup, label: Text('Asporto'), icon: Icon(Icons.storefront)),
                 ],
-                selected: {_type},
+                selected: {type},
                 onSelectionChanged: (s) {
                   setState(() {
                     _type = s.first;
@@ -347,11 +436,28 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
                   _changed();
                 },
               )
-            else
+            else ...[
               const NoticeCard(
                 key: Key('delivery-unavailable'),
                 text: "Le consegne sono sospese in questo momento: puoi ordinare d'asporto",
               ),
+              if (confirmPickup) ...[
+                const SizedBox(height: 8),
+                FilledButton.tonal(
+                  key: const Key('switch-to-pickup'),
+                  onPressed: () {
+                    setState(() {
+                      _type = OrderType.pickup;
+                      _pickupConfirmNeeded = false;
+                      _asap = null;
+                      _slot = null;
+                      _message = null;
+                    });
+                  },
+                  child: const Text("Ordina d'asporto"),
+                ),
+              ],
+            ],
             const SizedBox(height: 16),
             _Section(title: 'I tuoi dati'),
             TextFormField(
@@ -392,7 +498,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
                 ),
                 maxLength: 300,
                 validator: (v) => (v ?? '').trim().isEmpty ? "Scrivi l'indirizzo di consegna" : null,
-                onChanged: (_) => _changed(),
+                onChanged: (_) => _addressChanged(),
               ),
               TextFormField(
                 key: const Key('field-address-notes'),
@@ -462,7 +568,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
                 ],
               ),
             ),
-            if (!asap) ..._slotPickers(days),
+            if (!asap) ..._slotPickers(days, slot, type),
             const SizedBox(height: 16),
             TextFormField(
               key: const Key('field-note'),
@@ -478,7 +584,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
               _Section(title: 'Premio fedeltà'),
               Text('Hai ${pointsText(balance!)}: puoi aggiungere un premio a questo ordine.'),
               RadioGroup<String?>(
-                groupValue: _rewardId,
+                groupValue: rewardId,
                 onChanged: (v) {
                   setState(() => _rewardId = v);
                   _changed();
@@ -512,25 +618,37 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
                 editable: cart.lines[i].productId == _highlightProductId,
                 highlighted: cart.lines[i].productId == _highlightProductId,
               ),
-            if (_rewardId != null)
+            if (rewardId != null)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text('Premio: ${affordable.firstWhere((r) => r.id == _rewardId).name}'),
+                title: Text('Premio: ${affordable.firstWhere((r) => r.id == rewardId).name}'),
                 trailing: const Text('omaggio'),
               ),
             const SizedBox(height: 8),
             _Amount(label: 'Prodotti', cents: subtotal),
             if (isDelivery)
               fee == null
-                  ? const _AmountText(label: 'Consegna', value: 'scegli il comune')
+                  ? _AmountText(label: 'Consegna', value: zonesLoading ? 'in caricamento' : 'scegli il comune')
                   : _Amount(label: 'Consegna', cents: fee, key: const Key('fee-row')),
             _Amount(label: 'Totale stimato', cents: subtotal + (fee ?? 0), bold: true, key: const Key('total-row')),
             const SizedBox(height: 4),
             const Text('Il totale definitivo te lo conferma il locale all\'invio.'),
             const SizedBox(height: 8),
-            Text(paymentText(_type), key: const Key('payment-text')),
+            Text(paymentText(type), key: const Key('payment-text')),
             const SizedBox(height: 16),
             if (_message != null) ...[FormMessage(_message!, key: const Key('checkout-message')), const SizedBox(height: 12)],
+            if (_signInNeeded) ...[
+              OutlinedButton(
+                key: const Key('checkout-sign-in'),
+                onPressed: () async {
+                  // La sessione sul telefono non vale più per il server: si esce e si rientra.
+                  await ref.read(signOutProvider)();
+                  if (context.mounted) context.go('/login?next=${Uri.encodeComponent('/checkout')}');
+                },
+                child: const Text('Accedi di nuovo'),
+              ),
+              const SizedBox(height: 12),
+            ],
             for (final b in blockers)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -538,15 +656,60 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
               ),
             BusyButton(
               key: const Key('submit-order'),
-              label: _unknown ? 'Riprova' : 'Invia ordine',
+              label: 'Invia ordine',
               busy: _busy,
               onPressed: canSubmit
-                  ? () => _submit(cart: cart, location: location, terms: terms, asap: asap)
+                  ? () => _submit(
+                        cart: cart,
+                        location: location,
+                        terms: terms,
+                        type: type,
+                        slot: asap ? null : slot,
+                        rewardId: rewardId,
+                      )
                   : null,
             ),
             const SizedBox(height: 24),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Esito ignoto: modulo bloccato, solo «Riprova» (stessa bozza, stessa chiave) oppure il
+  /// controllo in «I miei ordini» (revisione D, MJ1).
+  Widget _frozenView(Location location, CheckoutDraft draft) {
+    final theme = Theme.of(context);
+    final when = draft.requestedTime == null ? 'prima possibile' : '${dayLabel(draft.requestedTime!, ref.read(clockProvider)()).toLowerCase()} alle ${formatRomeHm(draft.requestedTime!)}';
+    final what = draft.type == OrderType.delivery ? 'Consegna a ${draft.address}' : "Asporto a ${location.name}";
+    return Scaffold(
+      appBar: AppBar(title: const Text('Conferma ordine')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          FormMessage(_message ?? unknownResultMessage, key: const Key('checkout-message')),
+          const SizedBox(height: 16),
+          Text('Il tuo ordine', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text('$what, $when', key: const Key('frozen-summary')),
+          Text('Prodotti: ${formatEuro(draft.cart.subtotalCents)}'),
+          const SizedBox(height: 12),
+          const Text('Finché il locale non risponde i dati restano questi, così l\'ordine non parte due volte. '
+              'Puoi anche controllare se è già arrivato in «I miei ordini».'),
+          const SizedBox(height: 16),
+          BusyButton(
+            key: const Key('submit-order'),
+            label: 'Riprova',
+            busy: _busy,
+            onPressed: () => _retryFrozen(location),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            key: const Key('check-orders'),
+            onPressed: _busy ? null : () => context.go('/orders'),
+            child: const Text('Controlla i miei ordini'),
+          ),
+        ],
       ),
     );
   }
@@ -594,10 +757,10 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     };
   }
 
-  List<Widget> _slotPickers(List<(String, List<DateTime>)> days) {
+  List<Widget> _slotPickers(List<(String, List<DateTime>)> days, DateTime? slot, OrderType type) {
     if (days.isEmpty) return const [Text('Nessun orario disponibile nei prossimi giorni')];
     final now = ref.read(clockProvider)();
-    final selectedDay = _slot == null ? days.first.$1 : dayLabel(_slot!, now);
+    final selectedDay = slot == null ? days.first.$1 : dayLabel(slot, now);
     final daySlots = days.firstWhere((d) => d.$1 == selectedDay, orElse: () => days.first).$2;
     return [
       DropdownButtonFormField<String>(
@@ -614,12 +777,12 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
       ),
       const SizedBox(height: 8),
       DropdownButtonFormField<DateTime>(
-        key: ValueKey('field-slot-$selectedDay-${_slot?.toIso8601String()}'),
-        initialValue: _slot,
+        key: ValueKey('field-slot-$selectedDay-${slot?.toIso8601String()}'),
+        initialValue: slot,
         isExpanded: true,
-        decoration: InputDecoration(labelText: _type == OrderType.delivery ? 'Orario di arrivo' : 'Orario di ritiro'),
+        decoration: InputDecoration(labelText: type == OrderType.delivery ? 'Orario di arrivo' : 'Orario di ritiro'),
         hint: const Text('Scegli'),
-        items: [for (final s in daySlots) DropdownMenuItem(value: s, child: Text(formatRomeHm(s)))],
+        items: [for (final s in daySlots) DropdownMenuItem(value: s, child: Text(slotText(s)))],
         validator: (v) => v == null ? 'Scegli un orario' : null,
         onChanged: (v) {
           setState(() => _slot = v);

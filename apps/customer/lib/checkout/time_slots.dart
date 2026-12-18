@@ -45,12 +45,19 @@ bool slotAllowed(Location loc, OrderType type, DateTime t, DateTime nowUtc) {
   return type == OrderType.pickup || _arrivalOk(loc, t);
 }
 
-/// Fasce da 15 minuti offerte per [type] (piano D1), in ordine.
-List<DateTime> slots(Location loc, OrderType type, DateTime nowUtc) {
+/// Margine oltre all'anticipo per la prima fascia offerta (revisione D, mn2): il cliente
+/// impiega qualche minuto a confermare e l'orologio del telefono può essere un po' indietro;
+/// senza margine la prima fascia sarebbe valida solo nel minuto in cui compare.
+const slotSafetyMargin = Duration(minutes: 3);
+
+/// Fasce da 15 minuti offerte per [type] (piano D1), in ordine: la prima almeno adesso +
+/// anticipo + [margin]; ognuna rispetta [slotAllowed] (la regola del server).
+List<DateTime> slots(Location loc, OrderType type, DateTime nowUtc, {Duration margin = slotSafetyMargin}) {
   final now = nowUtc.toUtc();
   final end = now.add(const Duration(days: 7));
   final out = <DateTime>[];
-  for (var t = ceilToQuarter(now.add(Duration(minutes: loc.minLeadMinutes))); !t.isAfter(end); t = t.add(_quarter)) {
+  final first = ceilToQuarter(now.add(Duration(minutes: loc.minLeadMinutes)).add(margin));
+  for (var t = first; !t.isAfter(end); t = t.add(_quarter)) {
     if (slotAllowed(loc, type, t, now)) out.add(t);
   }
   return out;
@@ -70,8 +77,19 @@ String dayLabel(DateTime slot, DateTime nowUtc) {
   final days = DateTime.utc(a.year, a.month, a.day).difference(DateTime.utc(n.year, n.month, n.day)).inDays;
   if (days == 0) return 'Oggi';
   if (days == 1) return 'Domani';
-  const short = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
-  return '${short[a.weekday - 1]} ${formatRomeDayMonth(slot)}';
+  return '${_shortDays[a.weekday - 1]} ${formatRomeDayMonth(slot)}';
+}
+
+const _shortDays = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
+
+/// Testo di una fascia: «20:30»; dopo mezzanotte (prima delle 6 di Roma) dice anche di quale
+/// notte si tratta, «00:15 · notte tra mer 16 e gio 17» (revisione D, mn3).
+String slotText(DateTime slot) {
+  final r = toRome(slot);
+  final hm = formatRomeHm(slot);
+  if (r.hour >= 6) return hm;
+  final prev = DateTime.utc(r.year, r.month, r.day).subtract(const Duration(days: 1));
+  return '$hm · notte tra ${_shortDays[prev.weekday - 1]} ${prev.day} e ${_shortDays[r.weekday - 1]} ${r.day}';
 }
 
 /// Fasce raggruppate per giorno (etichetta, fasce), nell'ordine.
@@ -89,8 +107,10 @@ List<(String, List<DateTime>)> groupByDay(List<DateTime> all, DateTime nowUtc) {
 }
 
 /// Testo delle fasce di consegna di oggi (ora di Roma) con l'ultimo ordine a domicilio:
-/// «Consegne dalle 19:30 alle 23:15 · ordini a domicilio entro le 22:45» (prima delle 22:45: alle 22:45 l'arrivo cadrebbe alle 23:15, fuori fascia). Null senza
-/// `delivery_hours`; «Oggi niente consegne a domicilio» con il giorno vuoto.
+/// «Consegne dalle 19:30 alle 23:15 · per oggi ordina prima delle 22:45 (o prenota un
+/// orario)». Alle 22:45 l'arrivo cadrebbe alle 23:15, fuori fascia: «prima delle», non
+/// «entro le» (revisione D, mn4). Null senza `delivery_hours`; «Oggi niente consegne a
+/// domicilio» con il giorno vuoto.
 String? deliveryWindowText(Location loc, DateTime nowUtc) {
   final hours = loc.deliveryHours;
   if (hours == null) return null;
@@ -101,6 +121,6 @@ String? deliveryWindowText(Location loc, DateTime nowUtc) {
   final parts = [for (final (s, e) in day) 'dalle ${minutesText(s)} alle ${minutesText(e)}'];
   final lastEnd = day.last.$2;
   final lastOrder = lastEnd - loc.minLeadMinutes;
-  final tail = lastOrder >= 0 ? ' · ordini a domicilio entro le ${minutesText(lastOrder)}' : '';
+  final tail = lastOrder >= 0 ? ' · per oggi ordina prima delle ${minutesText(lastOrder)} (o prenota un orario)' : '';
   return 'Consegne ${parts.join(' e ')}$tail';
 }

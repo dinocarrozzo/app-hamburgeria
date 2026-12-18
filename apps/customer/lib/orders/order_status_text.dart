@@ -30,8 +30,10 @@ String orderTimeText(CustomerOrder o, DateTime nowUtc) {
     return r == null ? 'Prima possibile' : 'Orario richiesto: ${when(r)}';
   }
   final r = o.requestedTime;
-  if (r == null || o.asap) return 'Prima possibile — in attesa di conferma';
-  return 'Orario richiesto: ${when(r)} — in attesa di conferma';
+  // «in attesa di conferma» solo finché il locale non l'ha accettato (revisione D, mn8).
+  final tail = o.status == OrderStatus.nuovo ? ' — in attesa di conferma' : '';
+  if (r == null || o.asap) return 'Prima possibile$tail';
+  return 'Orario richiesto: ${when(r)}$tail';
 }
 
 String _dayPrefix(DateTime t, DateTime nowUtc) {
