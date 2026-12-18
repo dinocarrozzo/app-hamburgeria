@@ -1,0 +1,51 @@
+import 'dart:async';
+
+import 'package:customer/push/messaging_facade.dart';
+import 'package:customer/push/notification_permission.dart';
+import 'package:customer/push/push_token_source.dart';
+
+/// Firebase Messaging finto: i test spingono tocchi e messaggi in primo piano.
+class FakeMessaging implements MessagingFacade {
+  FakeMessaging({this.initial});
+
+  Map<String, dynamic>? initial;
+  final opened = StreamController<Map<String, dynamic>>.broadcast();
+  final foreground = StreamController<PushMessage>.broadcast();
+  int initialReads = 0;
+
+  @override
+  Future<Map<String, dynamic>?> getInitialMessage() async {
+    initialReads++;
+    final value = initial;
+    initial = null;
+    return value;
+  }
+
+  @override
+  Stream<Map<String, dynamic>> get onMessageOpenedApp => opened.stream;
+
+  @override
+  Stream<PushMessage> get onMessage => foreground.stream;
+
+  @override
+  Future<String?> getToken() async => 'tok-1';
+
+  @override
+  Stream<String> get onTokenRefresh => const Stream.empty();
+
+  @override
+  Future<PushPermission> permissionStatus() async => PushPermission.granted;
+
+  @override
+  Future<PushPermission> requestPermission() async => PushPermission.granted;
+}
+
+class FakeAppSettingsOpener implements AppSettingsOpener {
+  int opened = 0;
+
+  @override
+  Future<bool> open() async {
+    opened++;
+    return true;
+  }
+}

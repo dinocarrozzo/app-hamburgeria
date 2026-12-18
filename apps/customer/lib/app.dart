@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'brand.dart';
 import 'config_error_page.dart';
 import 'core/deep_link_binding.dart';
+import 'push/notification_permission.dart';
 import 'push/push_lifecycle.dart';
+import 'push/push_open.dart';
 import 'router.dart';
 import 'theme.dart';
 
@@ -48,7 +50,13 @@ class CustomerApp extends ConsumerWidget {
       darkTheme: buildAppTheme(brightness: Brightness.dark),
       routerConfig: router,
       builder: (context, child) => PushLifecycle(
-        child: DeepLinkBinding(router: router, child: child ?? const SizedBox.shrink()),
+        child: DeepLinkBinding(
+          router: router,
+          child: PushOpenBinding(
+            router: router,
+            child: NewLoginWatcher(router: router, child: child ?? const SizedBox.shrink()),
+          ),
+        ),
       ),
     );
   }

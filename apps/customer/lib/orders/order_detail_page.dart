@@ -10,6 +10,7 @@ import '../core/load_errors.dart';
 import '../core/money.dart';
 import '../core/rome_time.dart';
 import '../loyalty/loyalty_repository.dart';
+import '../push/push_open.dart';
 import '../tracking/tracking_view.dart';
 import '../widgets/price_text.dart';
 import '../widgets/states.dart';
@@ -166,6 +167,10 @@ class _OrderDetailPageState extends ConsumerState<OrderDetailPage> with WidgetsB
 
   @override
   Widget build(BuildContext context) {
+    // Notifica di questo ordine con l'app aperta: si rilegge subito (piano E2).
+    ref.listen(orderPushSignalProvider, (_, next) {
+      if (next != null && next.orderId == widget.orderId) unawaited(_refresher.trigger());
+    });
     final o = _order;
     Widget body;
     if (o == null) {

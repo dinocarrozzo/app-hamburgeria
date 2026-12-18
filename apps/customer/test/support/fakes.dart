@@ -216,14 +216,19 @@ class FakePushTokenSource implements PushTokenSource {
   @override
   Stream<String> onTokenRefresh() => refresh.stream;
 
+  /// Permesso attuale (Blocco E) e risposta del dialogo di sistema.
+  PushPermission status = PushPermission.granted;
+  PushPermission requestResult = PushPermission.granted;
+
   @override
   Future<PushPermission> requestPermission() async {
     permissionRequests++;
-    return PushPermission.granted;
+    status = requestResult;
+    return requestResult;
   }
 
   @override
-  Future<PushPermission> permissionStatus() async => PushPermission.granted;
+  Future<PushPermission> permissionStatus() async => status;
 }
 
 class FakeLinkSource implements LinkSource {

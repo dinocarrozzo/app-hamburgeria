@@ -1,4 +1,6 @@
 // Copiato da apps/admin/lib/push/firebase_messaging_facade.dart (piano Fase 2, D1); adattato per l'app clienti.
+import 'dart:async';
+
 import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'messaging_facade.dart';
@@ -7,7 +9,13 @@ import 'push_token_source.dart';
 /// [MessagingFacade] reale (Android e iOS, solo dopo `Firebase.initializeApp()` riuscito).
 class FirebaseMessagingFacade implements MessagingFacade {
   FirebaseMessagingFacade([FirebaseMessaging? messaging])
-      : _m = messaging ?? FirebaseMessaging.instance;
+      : _m = messaging ?? FirebaseMessaging.instance {
+    // iOS: in primo piano il sistema NON mostra la notifica (alert, badge e suono spenti):
+    // l'app mostra il proprio banner interno (piano D17, E2). Su Android non ha effetto.
+    unawaited(_m
+        .setForegroundNotificationPresentationOptions(alert: false, badge: false, sound: false)
+        .catchError((Object _) {}));
+  }
 
   final FirebaseMessaging _m;
 
@@ -18,7 +26,8 @@ class FirebaseMessagingFacade implements MessagingFacade {
       };
 
   @override
-  Future<PushPermission> requestPermission() async => _map(await _m.requestPermission());
+  Future<PushPermission> requestPermission() async =>
+      _map(await _m.requestPermission(alert: true, badge: true, sound: true));
 
   @override
   Future<PushPermission> permissionStatus() async => _map(await _m.getNotificationSettings());
@@ -43,5 +52,7 @@ class FirebaseMessagingFacade implements MessagingFacade {
   Future<Map<String, dynamic>?> getInitialMessage() async => (await _m.getInitialMessage())?.data;
 
   @override
-  Stream<Map<String, dynamic>> get onMessage => FirebaseMessaging.onMessage.map((m) => m.data);
+  Stream<PushMessage> get onMessage => FirebaseMessaging.onMessage.map(
+        (m) => PushMessage(data: m.data, title: m.notification?.title, body: m.notification?.body),
+      );
 }

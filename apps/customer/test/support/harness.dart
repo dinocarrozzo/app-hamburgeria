@@ -21,6 +21,8 @@ import 'package:customer/router.dart';
 import 'package:customer/core/link_opener.dart';
 import 'package:customer/tracking/map_config.dart';
 import 'package:customer/tracking/tracking_repository.dart';
+import 'package:customer/push/messaging_facade.dart';
+import 'package:customer/push/notification_permission.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -28,6 +30,7 @@ import 'package:go_router/go_router.dart';
 import 'fakes.dart';
 import 'menu_fixtures.dart';
 import 'orders_fakes.dart';
+import 'push_fakes.dart';
 import 'tracking_fakes.dart';
 
 /// Ora fissa dei test: mercoledì 16/12/2026 alle 21:00 di Roma (Lequile aperta).
@@ -68,6 +71,8 @@ class TestApp {
   late final FakeTrackingRepository tracking;
   late final FakeTileProvider tiles;
   late final FakeLinkOpener opener;
+  late final FakeMessaging? messaging;
+  late final FakeAppSettingsOpener settings;
 
   ProviderContainer get container =>
       ProviderScope.containerOf(tester.element(find.byType(CustomerApp)));
@@ -108,7 +113,11 @@ Future<TestApp> pumpCustomerApp(
   String tileUrl = '',
   String tileAttribution = '',
   FakeTileProvider? tiles,
+  /// null = nessun push (web, Firebase non configurato).
+  FakeMessaging? messaging,
+  FakePushTokenSource? tokens,
 }) async {
+  final settings = FakeAppSettingsOpener();
   final tr = tracking ?? FakeTrackingRepository();
   final tp = tiles ?? FakeTileProvider();
   final op = FakeLinkOpener();
@@ -120,7 +129,7 @@ Future<TestApp> pumpCustomerApp(
   final a = auth ?? FakeAuthRepository(userId: userId, log: callLog);
   final p = profiles ?? FakeProfileRepository({'u-1': profile1});
   final backend = FakePushBackend(log: callLog, sessionUser: () => a.userId);
-  final tokens = FakePushTokenSource();
+  final tok = tokens ?? FakePushTokenSource();
   final l = links ?? FakeLinkSource();
   final m = menu ?? FakeMenuRepository();
   final n = news ?? FakeNewsRepository();
@@ -138,7 +147,9 @@ Future<TestApp> pumpCustomerApp(
       authRepositoryProvider.overrideWithValue(a),
       profileRepositoryProvider.overrideWithValue(p),
       pushBackendProvider.overrideWithValue(backend),
-      pushTokenSourceProvider.overrideWithValue(tokens),
+      pushTokenSourceProvider.overrideWithValue(tok),
+      messagingFacadeProvider.overrideWithValue(messaging),
+      appSettingsOpenerProvider.overrideWithValue(settings),
       pushTimeoutProvider.overrideWithValue(const Duration(seconds: 1)),
       linkSourceProvider.overrideWithValue(l),
       menuRepositoryProvider.overrideWithValue(m),
@@ -170,8 +181,10 @@ Future<TestApp> pumpCustomerApp(
     child: const CustomerApp(),
   ));
   if (settle) await tester.pumpAndSettle();
-  return TestApp(tester, a, p, backend, tokens, l, m, n, c, y, kv, added, o, z, f)
+  return TestApp(tester, a, p, backend, tok, l, m, n, c, y, kv, added, o, z, f)
     ..tracking = tr
     ..tiles = tp
-    ..opener = op;
+    ..opener = op
+    ..messaging = messaging
+    ..settings = settings;
 }
