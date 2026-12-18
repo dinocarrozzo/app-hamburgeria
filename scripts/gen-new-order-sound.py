@@ -7,7 +7,7 @@ risultato deterministico (stessi byte a ogni esecuzione).
 
 Uso: python3 scripts/gen-new-order-sound.py [percorso.wav]   (--help: questo testo)
 Predefinito: apps/admin/android/app/src/main/res/raw/new_order.wav
-(il nome deve restare `new_order`: è il `sound` del canale `new_orders` e di push_templates.ts).
+(il nome deve restare `new_order`: era il `sound` del canale `new_orders` (v1); dal canale `new_orders_v2` si usa gen-new-order-alarm.py).
 """
 import math
 import os

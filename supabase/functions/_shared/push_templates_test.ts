@@ -28,7 +28,7 @@ Deno.test('new_order: asap, consegna, plurale, struttura completa', () => {
       priority: 'HIGH',
       ttl: '600s',
       collapse_key: `order_${OID}`,
-      notification: { channel_id: 'new_orders', sound: 'new_order', tag: `order_${OID}` },
+      notification: { channel_id: 'new_orders_v2', sound: 'new_order_alarm', tag: `order_${OID}` },
     },
   });
 });
@@ -75,6 +75,8 @@ Deno.test('order_unseen: testi, stesso tag/canale/suono del new_order', () => {
   assertEquals(m.data, { kind: 'order_unseen', order_id: OID, location_id: 'loc-1' });
   const n = buildMessage(newOrder(), 'TOK', NOW)!;
   assertEquals(m.android.notification, n.android.notification);
+  assertEquals(m.android.notification.channel_id, 'new_orders_v2');
+  assertEquals(m.android.notification.sound, 'new_order_alarm');
   assertEquals(m.android.collapse_key, n.android.collapse_key);
   assertEquals(m.android.ttl, '600s');
   assertEquals(m.android.priority, 'HIGH');

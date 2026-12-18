@@ -288,7 +288,7 @@ select is(public.enqueue_unseen_order_reminders(5), 1, 'rinvii: recupera l''ordi
 reset role;
 select is(test_h.rcp(test_h.oid(3), 'order_unseen'), 'a1,e1', 'rinvii: l''ordine recuperato avvisa a1 ed e1');
 
--- Tetto dei rinvii: al massimo 6 per ordine (si contano le righe già accodate per ordine e destinatario,
+-- Tetto dei rinvii: al massimo 60 per ordine (0022, decisions §27; era 6; si contano le righe già accodate per ordine e destinatario,
 -- in qualsiasi stato; ogni rinvio genera una riga per destinatario). Un ordine al tetto non accoda altro
 -- ma last_alert_at avanza comunque, così la scansione non lo rivaluta a ogni minuto.
 alter table public.orders disable trigger orders_new_order_push;
@@ -296,23 +296,23 @@ insert into public.orders (id, idempotency_key, user_id, location_id, type, time
   (test_h.ro(8), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '2 hours', now() - interval '10 minutes'),
   (test_h.ro(9), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '2 hours', now() - interval '10 minutes');
 alter table public.orders enable trigger orders_new_order_push;
--- R8 ha già 5 rinvii (a1 ed e1, stati misti: inviato, fallito, in coda) e un new_order che non conta
+-- R8 ha già 59 rinvii (a1 ed e1, stati misti: inviato, fallito, in coda) e un new_order che non conta
 insert into public.notifications_outbox (user_id, app, kind, payload, sent_at, failed_at)
 select u, 'staff', 'order_unseen', jsonb_build_object('order_id', test_h.ro(8)),
        case when g in (1, 2) then now() - interval '1 hour' end, case when g = 3 then now() - interval '30 minutes' end
-  from generate_series(1, 5) g, unnest(array[test_h.u('a1'), test_h.u('e1')]) u;
+  from generate_series(1, 59) g, unnest(array[test_h.u('a1'), test_h.u('e1')]) u;
 insert into public.notifications_outbox (user_id, app, kind, payload)
 values (test_h.u('a1'), 'staff', 'new_order', jsonb_build_object('order_id', test_h.ro(8)));
 set local role service_role;
-select is(public.enqueue_unseen_order_reminders(5), 2, 'tetto: R8 (5 rinvii: il 6° parte) e R9 (nessun rinvio) sono avvisati');
+select is(public.enqueue_unseen_order_reminders(5), 2, 'tetto: R8 (59 rinvii: il 60° parte) e R9 (nessun rinvio) sono avvisati');
 reset role;
-select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 12::bigint, 'tetto: R8 ha ora 6 rinvii (12 righe): il 6° è stato accodato');
+select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 120::bigint, 'tetto: R8 ha ora 60 rinvii (120 righe): il 60° è stato accodato');
 select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(9)::text), 2::bigint, 'tetto: R9 ha 1 rinvio (2 righe)');
 update public.orders set last_alert_at = now() - interval '10 minutes' where id in (test_h.ro(8), test_h.ro(9));
 set local role service_role;
-select is(public.enqueue_unseen_order_reminders(5), 1, 'tetto: R8 (6 rinvii) è saltato e non conta nel risultato; R9 riceve il 2°');
+select is(public.enqueue_unseen_order_reminders(5), 1, 'tetto: R8 (60 rinvii) è saltato e non conta nel risultato; R9 riceve il 2°');
 reset role;
-select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 12::bigint, 'tetto: R8 non riceve il 7° rinvio');
+select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 120::bigint, 'tetto: R8 non riceve il 61° rinvio');
 select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(9)::text), 4::bigint, 'tetto: gli altri ordini non sono toccati (R9 ha 2 rinvii)');
 select is((select last_alert_at = now() from public.orders where id = test_h.ro(8)), true, 'tetto: last_alert_at di R8 aggiornato comunque (scansione economica)');
 set local role service_role;

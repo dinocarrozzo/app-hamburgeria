@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FCM cerca il suono "new_order" per NOME (android.notification.sound): impedisce che la
-     riduzione delle risorse della build di rilascio lo elimini. -->
+<!-- FCM cerca il suono per NOME (android.notification.sound): impedisce che la riduzione delle
+     risorse della build di rilascio elimini i suoni. new_order è del canale v1 (new_orders, non più
+     usato dal server ma ancora presente sui tablet già installati), new_order_alarm del canale
+     new_orders_v2. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@raw/new_order" />
+    tools:keep="@raw/new_order,@raw/new_order_alarm" />
