@@ -18,6 +18,8 @@ create table if not exists auth.users (
   email text,
   raw_user_meta_data jsonb default '{}'
 );
+-- data di registrazione (come in Supabase): letta da export_my_data (0020)
+alter table auth.users add column if not exists created_at timestamptz default now();
 
 create or replace function auth.uid() returns uuid
 language sql stable as $$
