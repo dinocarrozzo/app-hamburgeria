@@ -477,8 +477,10 @@ la chiave definitiva, comportamento con l'ottimizzazione batteria.
 App Flutter in `apps/customer` per i clienti: Android (`it.hamburgeria.app`), iOS (bundle
 `it.hamburgeria.app`) e web **solo per sviluppo e prova**. Nome mostrato: «Mister D BigBurgers».
 Stato: Blocco B (scheletro, accesso, tema, navigazione, collegamenti `hamburgeria://`, registrazione
-del token push); menu, carrello, ordini, tracciamento e profilo completo arrivano nei Blocchi C–E
-(piano `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in decisions §22).
+del token push) e Blocco C (home con sede, stato aperto/chiuso e orari, menu per sede, scheda
+prodotto, novità, promozioni, punti e premi); carrello, ordini, tracciamento e profilo completo
+arrivano nei Blocchi D–E (piano `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in
+decisions §22 e §23).
 
 **Configurazione (solo `--dart-define`, mai la service role key):**
 
@@ -523,6 +525,19 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
   per esempio: «Il tuo codice per Mister D BigBurgers è {{ .Token }}. Scade tra un'ora.». Senza questa
   modifica arrivano solo link che l'app non usa. Conferma email attiva, password minima 8 caratteri.
   Per i clienti veri serve un **SMTP personalizzato** (il servizio integrato invia pochissime email).
+- **Menu e sedi (Blocco C):** l'app legge sedi, menu, novità, promozioni e regola punti direttamente
+  dal database (tabelle pubbliche e RPC `loyalty_program`, `public_campaigns`, `public_campaign`):
+  **nome, indirizzo, orari di apertura e di consegna di ogni sede vengono da `locations`** (per
+  Lequile: `supabase/menu/lequile_sede.sql`; al cambio di stagione si aggiorna l'indirizzo, decisions
+  §21), il menu da `location_products` (prezzo della sede = `price_override` se c'è, altrimenti il
+  prezzo base). Una sede con `orders_supported = false` (Lecce) mostra «Solo consultazione» e nessun
+  pulsante d'ordine; con `orders_enabled = false` «Ordini sospesi». Stato aperto/chiuso e orari sono
+  calcolati sempre nell'ora di Roma. L'ultima copia di sedi e menu resta sul telefono: senza rete
+  l'app la mostra con «Sei offline: il menu potrebbe non essere aggiornato». Le **foto** dei prodotti
+  si caricano dall'indirizzo `image_url`: conviene usare immagini già ridimensionate (circa 800 px di
+  lato), senza foto compare un segnaposto. Gli **allergeni** non sono ancora nel menu: la scheda
+  prodotto mostra «Per allergie e intolleranze avvisa il personale». Il pulsante «Aggiungi al
+  carrello» c'è già ma il carrello arriva con il Blocco D (fino ad allora un messaggio lo spiega).
 - **Logo e colori provvisori:** il logo è un segnaposto testuale (`lib/brand.dart`, `BrandWordmark`),
   la palette è carbone e arancio (`lib/theme.dart`, `BrandColors`): si sostituiscono in un punto solo.
 
@@ -634,6 +649,15 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] App clienti Android con il `google-services.json` di `it.hamburgeria.app`: dopo l'accesso compare una riga in `push_tokens` con `app = 'customer'` e `marketing_consent = false`; «Esci» la cancella prima dell'uscita.
 - [ ] Impostazioni di Android → app «Mister D BigBurgers» → Notifiche: canali «Ordini», «Promozioni», «Avvisi del locale».
 - [ ] Un collegamento `hamburgeria://menu` aperto da un'altra app (es. `adb shell am start -a android.intent.action.VIEW -d "hamburgeria://menu"`) apre il menu; un collegamento non valido apre la home.
+
+**App clienti (Fase 2, Blocco C)**
+- [ ] Home da ospite: banner «Registrati…», sede Lequile scelta la prima volta con indirizzo e stato giusti per l'ora di Roma (es. alle 20:00 «Aperto ora · chiude alle 00:30», alle 15:00 «Chiuso: apre alle 18:00»); «Orari» mostra 18:00–00:30 e le consegne 19:30–23:15. Scelta Lecce, chiudendo e riaprendo l'app resta Lecce.
+- [ ] Lecce: «Solo consultazione» in home, nel menu e nella scheda prodotto, nessun pulsante «Aggiungi»; Lequile con `orders_enabled = false` (UPDATE di prova, poi ripristino): «Ordini sospesi».
+- [ ] Menu di Lequile con le categorie reali (Special Burgers, Panini fai da te, …) e i prezzi del PDF; un prodotto reso non disponibile dal pannello sparisce dopo «trascina per aggiornare».
+- [ ] Panino fai da te: «Condimenti a pagamento» con i prezzi extra, «Pane senza glutine +3 €», «Salse» senza limite; il prezzo indicativo cambia con aggiunte e quantità; con un gruppo obbligatorio non scelto il pulsante resta disattivato.
+- [ ] Modalità aereo dopo aver aperto il menu una volta: il menu resta visibile con «Sei offline…».
+- [ ] Novità pubblicata dal pannello per Lequile: compare nella home di Lequile e non in quella di Lecce; promozione inviata: compare in «Promozioni e avvisi» e il tocco sulla notifica (o `adb … -d "hamburgeria://promo/<id>"`) apre la pagina con il pulsante del suo collegamento.
+- [ ] Punti e premi: regola e premi visibili anche da ospite; da registrato saldo, barra verso il premio e movimenti dopo un ordine completato.
 
 ## 12. Limiti noti e passi successivi
 
