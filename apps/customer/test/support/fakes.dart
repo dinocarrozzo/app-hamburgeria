@@ -36,7 +36,10 @@ class FakeAuthRepository implements AuthRepository {
   Object? resendError;
   Object? resetRequestError;
   Object? resetError;
+  /// Errore di `signOut`. Come GoTrue, la sessione locale è già cancellata (null emesso)
+  /// prima dell'errore, salvo [signOutKeepsSession] (uscita davvero non avvenuta).
   Object? signOutError;
+  bool signOutKeepsSession = false;
   Completer<void>? signInGate;
   Completer<void>? signUpGate;
   SignUpResult signUpResult = SignUpResult.confirmationRequired;
@@ -112,8 +115,9 @@ class FakeAuthRepository implements AuthRepository {
   @override
   Future<void> signOut() async {
     log.entries.add('signOut');
-    if (signOutError != null) throw signOutError!;
+    if (signOutError != null && signOutKeepsSession) throw signOutError!;
     emitRaw(null);
+    if (signOutError != null) throw signOutError!;
   }
 }
 
@@ -153,9 +157,13 @@ class FakePushBackend implements PushBackend {
   final List<String> unregistered = [];
   Object? registerError;
 
+  /// Se impostato, `register` attende questo completer (registrazione in corso).
+  Completer<void>? registerGate;
+
   @override
   Future<void> register({required String token, required String platform, required String app}) async {
     log.entries.add('register:$token');
+    await registerGate?.future;
     if (registerError != null) throw registerError!;
     final user = sessionUser();
     if (user == null) throw FakeNotAuthenticated();

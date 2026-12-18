@@ -195,7 +195,8 @@ class PushRegistrar {
   }
 
   /// Da chiamare PRIMA di `signOut`: il telefono smette di ricevere le notifiche dell'utente.
-  /// Limitato dal [timeout]; idempotente; non lancia mai.
+  /// Annulla l'ultimo token registrato, quello di una registrazione in corso (attesa) o, se
+  /// nessuno è noto, il token attuale del telefono. Limitato dal [timeout]; non lancia mai.
   Future<void> unregister() async {
     final inFlight = _inFlight;
     final inFlightToken = _inFlightToken;
@@ -224,6 +225,18 @@ class PushRegistrar {
     final tokens = <String>{?lastToken};
     if (inFlight != null && inFlightToken != null) {
       if (await inFlight) tokens.add(inFlightToken);
+    }
+    // Nessun token noto (registrazione fallita in questa sessione dell'app, o non ancora
+    // partita): il telefono può essere ancora registrato da un avvio precedente, quindi si
+    // legge il token attuale e si annulla comunque. `deleteToken()` non si usa: richiede
+    // anch'esso la rete e forzerebbe un nuovo token a ogni uscita.
+    if (tokens.isEmpty) {
+      try {
+        final current = await source.currentToken();
+        if (current != null && current.isNotEmpty) tokens.add(current);
+      } catch (e) {
+        _log('Token push: lettura per la cancellazione non riuscita (${e.runtimeType})');
+      }
     }
     for (final token in tokens) {
       try {

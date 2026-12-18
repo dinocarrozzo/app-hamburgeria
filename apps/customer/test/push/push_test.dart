@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:customer/auth/session.dart';
 import 'package:customer/push/push_registrar.dart';
 import 'package:customer/push/push_setup.dart';
 import 'package:customer/push/push_token_source.dart';
@@ -43,6 +44,44 @@ void main() {
       timers.single();
       await Future<void>.delayed(Duration.zero);
       expect(backend.registered, hasLength(1));
+      r.dispose();
+    });
+
+    test('uscita senza token noto: legge il token attuale e lo annulla', () async {
+      // Registrazione fallita in questo avvio, ma la riga del telefono esiste da un avvio
+      // precedente: va annullata comunque.
+      final backend = FakePushBackend(sessionUser: () => 'u-1')..registerError = StateError('rete');
+      backend.rows['tok-1'] = 'u-1';
+      final r = PushRegistrar(
+        backend: backend,
+        source: FakePushTokenSource(),
+        log: (_) {},
+        timer: (d, cb) => Timer(const Duration(days: 1), () {}),
+      );
+      await r.start('u-1');
+      await r.unregister();
+      expect(backend.log.entries, contains('unregister:tok-1'));
+      expect(backend.rows, isEmpty);
+      r.dispose();
+    });
+
+    test('uscita durante una registrazione in corso: la attende e annulla quel token', () async {
+      final backend = FakePushBackend(sessionUser: () => 'u-1')..registerGate = Completer<void>();
+      final source = FakePushTokenSource()..token = 'tok-2';
+      final r = PushRegistrar(backend: backend, source: source, log: (_) {});
+      unawaited(r.start('u-1'));
+      await Future<void>.delayed(Duration.zero);
+      expect(backend.log.entries, ['register:tok-2']);
+      // Dopo l'avvio il telefono non ha più un token leggibile: solo l'attesa della
+      // registrazione in corso può far annullare tok-2.
+      source.token = null;
+      final done = r.unregister();
+      await Future<void>.delayed(Duration.zero);
+      expect(backend.log.entries, ['register:tok-2'], reason: 'prima si attende la registrazione');
+      backend.registerGate!.complete();
+      await done;
+      expect(backend.log.entries, ['register:tok-2', 'unregister:tok-2']);
+      expect(backend.rows, isEmpty);
       r.dispose();
     });
 
@@ -99,6 +138,7 @@ void main() {
     testWidgets('«Esci»: annulla il token PRIMA di signOut, poi ospite', (t) async {
       final app = await pumpCustomerApp(t, userId: 'u-1');
       expect(app.push.rows['tok-1'], 'u-1');
+      app.container.read(pendingEmailProvider.notifier).set('vecchia@posta.it');
       await app.go('/profile');
       await t.tap(find.byKey(const Key('profile-signout')));
       await t.pumpAndSettle();
@@ -107,11 +147,29 @@ void main() {
       expect(app.push.unregistered, ['tok-1']);
       expect(app.push.rows, isEmpty);
       expect(find.byKey(const Key('profile-login')), findsOneWidget);
+      expect(app.container.read(pendingEmailProvider), isNull,
+          reason: "l'email in attesa di codice non resta al prossimo utente");
     });
 
-    testWidgets('signOut fallito: resta collegato, avviso e token di nuovo registrato', (t) async {
+    testWidgets('signOut remoto fallito ma sessione locale cancellata: ospite, nessun avviso',
+        (t) async {
       final app = await pumpCustomerApp(t, userId: 'u-1');
       app.auth.signOutError = StateError('rete');
+      await app.go('/profile');
+      await t.tap(find.byKey(const Key('profile-signout')));
+      await t.pumpAndSettle();
+      expect(find.text('Uscita non riuscita: controlla la connessione e riprova'), findsNothing);
+      expect(find.byKey(const Key('profile-login')), findsOneWidget);
+      expect(app.push.rows, isEmpty);
+      expect(app.push.log.entries.where((e) => e.startsWith('register:')), hasLength(1),
+          reason: 'nessuna nuova registrazione dopo l\'uscita');
+    });
+
+    testWidgets('signOut fallito e utente ancora collegato: avviso e token di nuovo registrato',
+        (t) async {
+      final app = await pumpCustomerApp(t, userId: 'u-1');
+      app.auth.signOutError = StateError('rete');
+      app.auth.signOutKeepsSession = true;
       await app.go('/profile');
       await t.tap(find.byKey(const Key('profile-signout')));
       await t.pumpAndSettle();
