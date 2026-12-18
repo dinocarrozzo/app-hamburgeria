@@ -123,14 +123,11 @@ class _SignupPageState extends ConsumerState<SignupPage> {
                   validator: validateEmail,
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('signup-password'),
+                PasswordField(
+                  fieldKey: const Key('signup-password'),
                   controller: _password,
-                  decoration: const InputDecoration(
-                    labelText: 'Password',
-                    helperText: 'Almeno 8 caratteri',
-                  ),
-                  obscureText: true,
+                  label: 'Password',
+                  helperText: 'Almeno 8 caratteri',
                   autofillHints: const [AutofillHints.newPassword],
                   validator: validatePassword,
                 ),

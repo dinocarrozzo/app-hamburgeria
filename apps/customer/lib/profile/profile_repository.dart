@@ -24,7 +24,9 @@ class CustomerProfile {
 
   factory CustomerProfile.fromRow(Map<String, dynamic> row) => CustomerProfile(
         id: row['id'] as String,
-        role: (row['role'] as String?) ?? 'customer',
+        // Ruolo assente: ripiego restrittivo (non cliente), così l'eliminazione self-service
+        // dell'account resta riservata a chi è davvero `customer`.
+        role: (row['role'] as String?) ?? '',
         fullName: row['full_name'] as String?,
         phone: row['phone'] as String?,
         email: row['email'] as String?,

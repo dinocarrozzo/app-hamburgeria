@@ -8,6 +8,11 @@ import 'push/push_lifecycle.dart';
 import 'router.dart';
 import 'theme.dart';
 
+/// L'app è solo in italiano: testi dei widget di sistema (date, «Annulla», «Incolla»,
+/// lettori di schermo) in italiano qualunque sia la lingua del telefono.
+const appLocale = Locale('it');
+const appLocalizationsDelegates = GlobalMaterialLocalizations.delegates;
+
 /// App senza configurazione di Supabase: solo la pagina d'errore.
 class ConfigErrorApp extends StatelessWidget {
   const ConfigErrorApp({super.key, this.missing = const []});
@@ -18,6 +23,9 @@ class ConfigErrorApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: appName,
         debugShowCheckedModeBanner: false,
+        locale: appLocale,
+        supportedLocales: const [appLocale],
+        localizationsDelegates: appLocalizationsDelegates,
         theme: buildAppTheme(),
         darkTheme: buildAppTheme(brightness: Brightness.dark),
         home: ConfigErrorPage(missing: missing),
@@ -33,6 +41,9 @@ class CustomerApp extends ConsumerWidget {
     return MaterialApp.router(
       title: appName,
       debugShowCheckedModeBanner: false,
+      locale: appLocale,
+      supportedLocales: const [appLocale],
+      localizationsDelegates: appLocalizationsDelegates,
       theme: buildAppTheme(),
       darkTheme: buildAppTheme(brightness: Brightness.dark),
       routerConfig: router,

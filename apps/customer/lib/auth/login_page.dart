@@ -102,12 +102,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   validator: validateEmail,
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('login-password'),
+                PasswordField(
+                  fieldKey: const Key('login-password'),
                   controller: _password,
-                  decoration: const InputDecoration(labelText: 'Password'),
-                  obscureText: true,
-                  autofillHints: const [AutofillHints.password],
+                  label: 'Password',
                   textInputAction: TextInputAction.done,
                   onFieldSubmitted: (_) => _submit(),
                   validator: validatePasswordPresent,

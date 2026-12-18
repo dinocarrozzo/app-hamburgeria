@@ -157,23 +157,20 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
                   ),
                   const SizedBox(height: 12),
                 ],
-                TextFormField(
-                  key: const Key('reset-password'),
+                PasswordField(
+                  fieldKey: const Key('reset-password'),
                   controller: _password,
-                  decoration: const InputDecoration(
-                    labelText: 'Nuova password',
-                    helperText: 'Almeno 8 caratteri',
-                  ),
-                  obscureText: true,
+                  label: 'Nuova password',
+                  helperText: 'Almeno 8 caratteri',
                   autofillHints: const [AutofillHints.newPassword],
                   validator: validatePassword,
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  key: const Key('reset-confirm'),
+                PasswordField(
+                  fieldKey: const Key('reset-confirm'),
                   controller: _confirm,
-                  decoration: const InputDecoration(labelText: 'Ripeti la nuova password'),
-                  obscureText: true,
+                  label: 'Ripeti la nuova password',
+                  autofillHints: const [AutofillHints.newPassword],
                   validator: (v) => v == _password.text ? null : 'Le due password non coincidono',
                 ),
               ],

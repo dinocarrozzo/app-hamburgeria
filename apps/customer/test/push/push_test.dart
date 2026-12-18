@@ -4,7 +4,6 @@ import 'package:customer/auth/session.dart';
 import 'package:customer/push/push_registrar.dart';
 import 'package:customer/push/push_setup.dart';
 import 'package:customer/push/push_token_source.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 

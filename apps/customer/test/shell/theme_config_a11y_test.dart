@@ -33,6 +33,16 @@ void main() {
     });
   });
 
+  testWidgets('widget di sistema in italiano (app e pagina di configurazione)', (t) async {
+    await pumpCustomerApp(t);
+    final ctx = t.element(find.byType(Scaffold).first);
+    expect(Localizations.localeOf(ctx), const Locale('it'));
+    expect(MaterialLocalizations.of(ctx).cancelButtonLabel, 'Annulla');
+    await t.pumpWidget(const ConfigErrorApp(missing: ['SUPABASE_URL']));
+    final ctx2 = t.element(find.byType(Scaffold).first);
+    expect(MaterialLocalizations.of(ctx2).cancelButtonLabel, 'Annulla');
+  });
+
   testWidgets('ConfigErrorApp: messaggio semplice e impostazioni mancanti', (t) async {
     await t.pumpWidget(const ConfigErrorApp(missing: ['SUPABASE_URL', 'SUPABASE_ANON_KEY']));
     expect(find.text("L'app non è configurata"), findsOneWidget);

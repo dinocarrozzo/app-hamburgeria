@@ -48,6 +48,8 @@ void main() {
   test('CustomerProfile: solo customer può eliminare (D10)', () {
     expect(CustomerProfile.fromRow({'id': 'a', 'role': 'customer'}).isCustomer, isTrue);
     expect(CustomerProfile.fromRow({'id': 'a', 'role': 'staff'}).isCustomer, isFalse);
+    expect(CustomerProfile.fromRow({'id': 'a'}).isCustomer, isFalse,
+        reason: 'ruolo mancante: trattato come non cliente (ripiego restrittivo)');
   });
 
   testWidgets('pendingEmail parte vuota', (t) async {

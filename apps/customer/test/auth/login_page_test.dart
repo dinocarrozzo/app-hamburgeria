@@ -107,4 +107,19 @@ void main() {
     expect(withNext('/signup', 'https://x'), '/signup');
     expect(withNext('/signup', null), '/signup');
   });
+
+  testWidgets('«Mostra password» rende leggibile la password e torna nascosta', (t) async {
+    await openLogin(t);
+    bool obscured() => t
+        .widget<EditableText>(find.descendant(
+            of: find.byKey(const Key('login-password')), matching: find.byType(EditableText)))
+        .obscureText;
+    expect(obscured(), isTrue);
+    await t.tap(find.byTooltip('Mostra password'));
+    await t.pump();
+    expect(obscured(), isFalse);
+    await t.tap(find.byTooltip('Nascondi password'));
+    await t.pump();
+    expect(obscured(), isTrue);
+  });
 }
