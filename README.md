@@ -477,10 +477,11 @@ la chiave definitiva, comportamento con l'ottimizzazione batteria.
 App Flutter in `apps/customer` per i clienti: Android (`it.hamburgeria.app`), iOS (bundle
 `it.hamburgeria.app`) e web **solo per sviluppo e prova**. Nome mostrato: «Mister D BigBurgers».
 Stato: Blocco B (scheletro, accesso, tema, navigazione, collegamenti `hamburgeria://`, registrazione
-del token push) e Blocco C (home con sede, stato aperto/chiuso e orari, menu per sede, scheda
-prodotto, novità, promozioni, punti e premi); carrello, ordini, tracciamento e profilo completo
-arrivano nei Blocchi D–E (piano `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in
-decisions §22 e §23).
+del token push), Blocco C (home con sede, stato aperto/chiuso e orari, menu per sede, scheda
+prodotto, novità, promozioni, punti e premi) e Blocco D (carrello, cassa per Lequile con consegna o
+asporto, ordini e dettaglio in tempo reale); tracciamento sulla mappa, notifiche e profilo completo
+arrivano nel Blocco E (piano `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in
+decisions §22, §23 e §24).
 
 **Configurazione (solo `--dart-define`, mai la service role key):**
 
@@ -536,8 +537,24 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
   l'app la mostra con «Sei offline: il menu potrebbe non essere aggiornato». Le **foto** dei prodotti
   si caricano dall'indirizzo `image_url`: conviene usare immagini già ridimensionate (circa 800 px di
   lato), senza foto compare un segnaposto. Gli **allergeni** non sono ancora nel menu: la scheda
-  prodotto mostra «Per allergie e intolleranze avvisa il personale». Il pulsante «Aggiungi al
-  carrello» c'è già ma il carrello arriva con il Blocco D (fino ad allora un messaggio lo spiega).
+  prodotto mostra «Per allergie e intolleranze avvisa il personale».
+- **Carrello, cassa e ordini (Blocco D):** il carrello resta sul telefono (anche per gli ospiti, che
+  alla cassa devono accedere o registrarsi senza perderlo) e contiene prodotti di **una sola sede**
+  (aggiungere da un'altra sede chiede di svuotarlo). Alla cassa di Lequile: consegna o asporto; per la
+  consegna il cliente sceglie il **comune** da `delivery_zones` (le zone attive, in fondo «Altro comune
+  (consegna fuori zona)»), vede tariffa e ordine minimo **prima** di inviare e l'orario delle consegne
+  da `locations.delivery_hours` come orario di **arrivo** («Consegne dalle 19:30 alle 23:15 · ordini a
+  domicilio entro le 22:45»); orario «Prima possibile» o a fasce di 15 minuti calcolate nell'ora di
+  Roma; posizione facoltativa del telefono (permesso «mentre usi l'app»); premio fedeltà facoltativo;
+  pagamento **alla consegna o al ritiro** (contanti o POS, nessun pagamento online: è solo
+  un'informazione, il metodo non si sceglie nell'app). Senza zone attive visibili l'app usa la tariffa
+  unica `locations.delivery_fee`; se le zone sono tutte sospese il server risponde
+  `delivery_unavailable` e l'app nasconde la consegna. Ogni invio ha una chiave di idempotenza
+  conservata sul telefono: doppio tocco, rete persa o «Riprova» non creano due ordini. Gli ordini si
+  leggono solo con `my_orders`/`my_order`; il dettaglio si aggiorna con la Realtime di `orders`
+  (abilitata in 0004, vedi §7) più un controllo ogni 12 secondi a schermata aperta; «Annulla ordine»
+  c'è solo finché l'ordine è «Ricevuto» (`cancel_order`). **Ordine di rilascio delle zone** (§11
+  passo 6): migrazione 0021, poi questa app, poi `supabase/menu/lequile_zone_consegna.sql`.
 - **Logo e colori provvisori:** il logo è un segnaposto testuale (`lib/brand.dart`, `BrandWordmark`),
   la palette è carbone e arancio (`lib/theme.dart`, `BrandColors`): si sostituiscono in un punto solo.
 
@@ -658,6 +675,17 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] Modalità aereo dopo aver aperto il menu una volta: il menu resta visibile con «Sei offline…».
 - [ ] Novità pubblicata dal pannello per Lequile: compare nella home di Lequile e non in quella di Lecce; promozione inviata: compare in «Promozioni e avvisi» e il tocco sulla notifica (o `adb … -d "hamburgeria://promo/<id>"`) apre la pagina con il pulsante del suo collegamento.
 - [ ] Punti e premi: regola e premi visibili anche da ospite; da registrato saldo, barra verso il premio e movimenti dopo un ordine completato.
+
+**App clienti (Fase 2, Blocco D)**
+- [ ] Ospite: aggiunge al carrello, «Vai alla cassa» porta all'accesso; dopo l'accesso torna alla cassa con il carrello intatto. Chiudendo e riaprendo l'app il carrello c'è ancora.
+- [ ] Prodotto di Lecce non aggiungibile; con il carrello di Lequile pieno, un tentativo da un'altra sede (se abilitata) chiede di svuotarlo.
+- [ ] Consegna a Lequile (dopo lo script delle zone): elenco dei comuni con «Consegna 3 € · minimo 10 €» e «Altro comune (consegna fuori zona)» in fondo; con 8 € di prodotti il pulsante resta disattivato con «Mancano 2 €…»; con 10 € l'ordine parte con consegna 3 € e compare nel pannello con l'indirizzo e le note; «Altro comune» → 5 €.
+- [ ] Orari nell'ora di Roma anche con il telefono in un altro fuso: alle 22:50 «Prima possibile» per la consegna è disattivato, per l'asporto no; le fasce di consegna vanno dalle 19:30 alle 23:00, quelle d'asporto fino alle 00:15.
+- [ ] Doppio tocco veloce su «Invia ordine» e modalità aereo subito dopo il tocco: al ritorno della rete «Riprova» restituisce lo **stesso** ordine (una sola riga in `orders`).
+- [ ] Dettaglio dell'ordine aperto sul telefono: accettando dal pannello con un orario, lo stato diventa «Accettato, in lavorazione» e compare «Consegna prevista: …» entro pochi secondi (Realtime) o al massimo 12 s (controllo di riserva); «Annulla ordine» scompare dopo l'accettazione.
+- [ ] «Annulla ordine» su un ordine appena inviato: lo stato diventa «Annullato» e il pannello lo vede annullato; un premio usato torna nei punti.
+- [ ] «Usa la mia posizione» chiede il permesso solo «mentre usi l'app»; negato → messaggio e ordine possibile con il solo indirizzo; le coordinate arrivano sull'ordine (`dest_lat`, `dest_lng`).
+- [ ] «I miei ordini» con più di 20 ordini (utente di prova): «Carica altri» mostra i successivi senza doppioni né buchi.
 
 ## 12. Limiti noti e passi successivi
 
