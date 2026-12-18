@@ -11,6 +11,7 @@ enum AuthFailureKind {
   invalidCode,
   tooManyAttempts,
   weakPassword,
+  samePassword,
   network,
   unknown,
 }
@@ -52,6 +53,8 @@ AuthFailure mapAuthError(Object error) {
         return const AuthFailure(AuthFailureKind.tooManyAttempts);
       case 'weak_password':
         return const AuthFailure(AuthFailureKind.weakPassword);
+      case 'same_password':
+        return const AuthFailure(AuthFailureKind.samePassword);
     }
     if (error.statusCode == '429') return const AuthFailure(AuthFailureKind.tooManyAttempts);
     return const AuthFailure(AuthFailureKind.unknown);

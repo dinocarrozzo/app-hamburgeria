@@ -52,11 +52,14 @@ abstract class AuthRepository {
   Future<void> verifySignupCode({required String email, required String code});
   Future<void> resendSignupCode(String email);
   Future<void> sendPasswordResetCode(String email);
-  Future<void> resetPasswordWithCode({
-    required String email,
-    required String code,
-    required String newPassword,
-  });
+
+  /// Recupero, passo 1: verifica il codice. Se è giusto GoTrue crea la sessione e il codice
+  /// è consumato: il passo 2 non deve più chiederlo.
+  Future<void> verifyRecoveryCode({required String email, required String code});
+
+  /// Recupero, passo 2 (ritentabile senza codice): salva la nuova password dell'utente
+  /// collegato.
+  Future<void> updatePassword(String newPassword);
   Future<void> signOut();
 }
 
@@ -134,15 +137,13 @@ class SupabaseAuthRepository implements AuthRepository {
       _guard(() => _auth.resetPasswordForEmail(cleanText(email)));
 
   @override
-  Future<void> resetPasswordWithCode({
-    required String email,
-    required String code,
-    required String newPassword,
-  }) =>
-      _guard(() async {
-        await _auth.verifyOTP(type: OtpType.recovery, email: cleanText(email), token: code.trim());
-        await _auth.updateUser(UserAttributes(password: newPassword));
-      });
+  Future<void> verifyRecoveryCode({required String email, required String code}) => _guard(
+        () => _auth.verifyOTP(type: OtpType.recovery, email: cleanText(email), token: code.trim()),
+      );
+
+  @override
+  Future<void> updatePassword(String newPassword) =>
+      _guard(() => _auth.updateUser(UserAttributes(password: newPassword)));
 
   @override
   Future<void> signOut() => _guard(() => _auth.signOut());

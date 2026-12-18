@@ -20,7 +20,7 @@ class FakeAuthRepository implements AuthRepository {
   String? email;
   final _raw = StreamController<String?>.broadcast();
 
-  /// Utente che `signIn`, `verifySignupCode` e `resetPasswordWithCode` collegano.
+  /// Utente che `signIn`, `verifySignupCode` e `verifyRecoveryCode` collegano.
   String signedInUserId = 'u-1';
 
   final List<({String email, String password})> signIns = [];
@@ -28,20 +28,26 @@ class FakeAuthRepository implements AuthRepository {
   final List<({String email, String code})> verifications = [];
   final List<String> resends = [];
   final List<String> resetRequests = [];
-  final List<({String email, String code, String password})> resets = [];
+  final List<({String email, String code})> recoveryCodes = [];
+  final List<String> passwordUpdates = [];
 
   Object? signInError;
   Object? signUpError;
   Object? verifyError;
   Object? resendError;
   Object? resetRequestError;
-  Object? resetError;
+  Object? recoveryError;
+  Object? updatePasswordError;
   /// Errore di `signOut`. Come GoTrue, la sessione locale è già cancellata (null emesso)
   /// prima dell'errore, salvo [signOutKeepsSession] (uscita davvero non avvenuta).
   Object? signOutError;
   bool signOutKeepsSession = false;
   Completer<void>? signInGate;
   Completer<void>? signUpGate;
+
+  /// Se impostato, codice, reinvio, richiesta di recupero, verifica del recupero e
+  /// salvataggio della password lo attendono (chiamata in corso).
+  Completer<void>? callGate;
   SignUpResult signUpResult = SignUpResult.confirmationRequired;
 
   @override
@@ -85,6 +91,7 @@ class FakeAuthRepository implements AuthRepository {
   @override
   Future<void> verifySignupCode({required String email, required String code}) async {
     verifications.add((email: email, code: code));
+    await callGate?.future;
     if (verifyError != null) throw verifyError!;
     emitRaw(signedInUserId);
   }
@@ -92,24 +99,30 @@ class FakeAuthRepository implements AuthRepository {
   @override
   Future<void> resendSignupCode(String email) async {
     resends.add(email);
+    await callGate?.future;
     if (resendError != null) throw resendError!;
   }
 
   @override
   Future<void> sendPasswordResetCode(String email) async {
     resetRequests.add(email);
+    await callGate?.future;
     if (resetRequestError != null) throw resetRequestError!;
   }
 
   @override
-  Future<void> resetPasswordWithCode({
-    required String email,
-    required String code,
-    required String newPassword,
-  }) async {
-    resets.add((email: email, code: code, password: newPassword));
-    if (resetError != null) throw resetError!;
+  Future<void> verifyRecoveryCode({required String email, required String code}) async {
+    recoveryCodes.add((email: email, code: code));
+    await callGate?.future;
+    if (recoveryError != null) throw recoveryError!;
     emitRaw(signedInUserId);
+  }
+
+  @override
+  Future<void> updatePassword(String newPassword) async {
+    passwordUpdates.add(newPassword);
+    await callGate?.future;
+    if (updatePasswordError != null) throw updatePasswordError!;
   }
 
   @override

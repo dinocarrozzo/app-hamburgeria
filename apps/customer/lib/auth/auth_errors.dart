@@ -14,6 +14,7 @@ String describeAuthError(Object error) => switch (mapAuthError(error).kind) {
       AuthFailureKind.invalidCode => 'Codice non valido o scaduto: chiedine uno nuovo',
       AuthFailureKind.tooManyAttempts => 'Troppi tentativi: riprova tra qualche minuto',
       AuthFailureKind.weakPassword => 'Password troppo debole: scegline una più lunga e meno comune',
+      AuthFailureKind.samePassword => 'La nuova password deve essere diversa da quella attuale',
       AuthFailureKind.network => networkErrorMessage,
       AuthFailureKind.unknown => genericErrorMessage,
     };

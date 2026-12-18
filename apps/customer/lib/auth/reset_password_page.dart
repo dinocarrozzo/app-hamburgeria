@@ -11,6 +11,11 @@ import 'validators.dart';
 
 /// Recupero password con codice di 6 cifre (D11): email -> codice + nuova password.
 /// La risposta alla richiesta del codice è sempre neutra (non si rivela se l'account esiste).
+///
+/// Il salvataggio è in due passi: prima si verifica il codice (GoTrue crea la sessione e il
+/// codice è consumato), poi si salva la password. Se il salvataggio fallisce (password
+/// debole, uguale alla precedente, rete) si ritenta senza codice: il campo del codice
+/// sparisce e resta solo la password.
 class ResetPasswordPage extends ConsumerStatefulWidget {
   const ResetPasswordPage({super.key, this.next});
 
@@ -28,6 +33,7 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
   bool _codeStep = false;
+  bool _codeVerified = false;
   bool _busy = false;
   String? _error;
   String? _info;
@@ -74,12 +80,13 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
       _busy = true;
       _error = null;
     });
+    final repo = ref.read(authRepositoryProvider);
     try {
-      await ref.read(authRepositoryProvider).resetPasswordWithCode(
-            email: cleanText(_email.text),
-            code: _code.text.trim(),
-            newPassword: _password.text,
-          );
+      if (!_codeVerified) {
+        await repo.verifyRecoveryCode(email: cleanText(_email.text), code: _code.text.trim());
+        _codeVerified = true;
+      }
+      await repo.updatePassword(_password.text);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Password aggiornata: sei dentro')));
@@ -88,6 +95,7 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
       if (mounted) {
         setState(() {
           _busy = false;
+          _info = _codeVerified ? 'Codice verificato: ora scegli la nuova password' : _info;
           _error = describeAuthError(e);
         });
       }
@@ -121,10 +129,11 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
           if (_error != null) ...[const SizedBox(height: 12), FormMessage(_error!)],
           const SizedBox(height: 20),
           BusyButton(
-              key: const Key('reset-send'),
-              label: 'Invia il codice',
-              busy: _busy,
-              onPressed: _requestCode),
+            key: const Key('reset-send'),
+            label: 'Invia il codice',
+            busy: _busy,
+            onPressed: _requestCode,
+          ),
         ] else ...[
           if (_info != null) FormMessage(_info!, isError: false),
           const SizedBox(height: 16),
@@ -133,24 +142,28 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextFormField(
-                  key: const Key('reset-code'),
-                  controller: _code,
-                  decoration: const InputDecoration(labelText: 'Codice di 6 cifre'),
-                  keyboardType: TextInputType.number,
-                  autofillHints: const [AutofillHints.oneTimeCode],
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(6),
-                  ],
-                  validator: validateCode,
-                ),
-                const SizedBox(height: 12),
+                if (!_codeVerified) ...[
+                  TextFormField(
+                    key: const Key('reset-code'),
+                    controller: _code,
+                    decoration: const InputDecoration(labelText: 'Codice di 6 cifre'),
+                    keyboardType: TextInputType.number,
+                    autofillHints: const [AutofillHints.oneTimeCode],
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(6),
+                    ],
+                    validator: validateCode,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 TextFormField(
                   key: const Key('reset-password'),
                   controller: _password,
                   decoration: const InputDecoration(
-                      labelText: 'Nuova password', helperText: 'Almeno 8 caratteri'),
+                    labelText: 'Nuova password',
+                    helperText: 'Almeno 8 caratteri',
+                  ),
                   obscureText: true,
                   autofillHints: const [AutofillHints.newPassword],
                   validator: validatePassword,
@@ -169,21 +182,24 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
           if (_error != null) ...[const SizedBox(height: 12), FormMessage(_error!)],
           const SizedBox(height: 20),
           BusyButton(
-              key: const Key('reset-submit'),
-              label: 'Salva la nuova password',
-              busy: _busy,
-              onPressed: _reset),
-          const SizedBox(height: 8),
-          TextButton(
-            onPressed: _busy
-                ? null
-                : () => setState(() {
+            key: const Key('reset-submit'),
+            label: 'Salva la nuova password',
+            busy: _busy,
+            onPressed: _reset,
+          ),
+          if (!_codeVerified) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
                       _codeStep = false;
                       _error = null;
                       _info = null;
                     }),
-            child: const Text('Non è arrivato? Richiedi un altro codice'),
-          ),
+              child: const Text('Non è arrivato? Richiedi un altro codice'),
+            ),
+          ],
         ],
       ],
     );

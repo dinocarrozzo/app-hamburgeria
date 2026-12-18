@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:customer/auth/auth_failure.dart';
 import 'package:customer/auth/auth_repository.dart';
 import 'package:customer/auth/verify_code_page.dart';
@@ -104,5 +106,21 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(PrivacyPage), findsOneWidget);
     expect(find.textContaining('INFORMATIVA PRIVACY'), findsOneWidget);
+  });
+
+  testWidgets('doppio tocco su «Crea account» nello stesso frame: una sola registrazione',
+      (t) async {
+    final auth = FakeAuthRepository()..signUpGate = Completer<void>();
+    final app = await pumpCustomerApp(t, auth: auth);
+    await app.go('/signup');
+    await fill(t);
+    await t.ensureVisible(find.byKey(const Key('signup-submit')));
+    await t.tap(find.byKey(const Key('signup-submit')));
+    await t.tap(find.byKey(const Key('signup-submit')));
+    await t.pump();
+    expect(app.auth.signUps, hasLength(1));
+    auth.signUpGate!.complete();
+    await t.pumpAndSettle();
+    expect(app.auth.signUps, hasLength(1));
   });
 }
