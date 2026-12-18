@@ -173,7 +173,7 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
     if (row.app !== 'staff') return null;
     const loc = str(p.location_name);
     const data = { kind: row.kind, order_id: orderId, location_id: str(p.location_id) };
-    const opts = { channel: 'new_orders_v3', sound: 'new_order_alarm_v3', ttl: STAFF_TTL, orderId };
+    const opts = { channel: 'new_orders_v4', sound: 'new_order_alarm_v4', ttl: STAFF_TTL, orderId };
     if (row.kind === 'new_order') {
       const n = Number(p.items_count) || 0;
       const when = p.time_mode === 'asap' ? 'prima possibile' : (staffWhen(formatWhen(p.requested_time, now())) ?? 'da definire');

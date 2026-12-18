@@ -28,7 +28,7 @@ Deno.test('new_order: asap, consegna, plurale, struttura completa', () => {
       priority: 'HIGH',
       ttl: '600s',
       collapse_key: `order_${OID}`,
-      notification: { channel_id: 'new_orders_v3', sound: 'new_order_alarm_v3', tag: `order_${OID}` },
+      notification: { channel_id: 'new_orders_v4', sound: 'new_order_alarm_v4', tag: `order_${OID}` },
     },
   });
 });
@@ -75,18 +75,18 @@ Deno.test('order_unseen: testi, stesso tag/canale/suono del new_order', () => {
   assertEquals(m.data, { kind: 'order_unseen', order_id: OID, location_id: 'loc-1' });
   const n = buildMessage(newOrder(), 'TOK', NOW)!;
   assertEquals(m.android.notification, n.android.notification);
-  assertEquals(m.android.notification.channel_id, 'new_orders_v3');
-  assertEquals(m.android.notification.sound, 'new_order_alarm_v3');
+  assertEquals(m.android.notification.channel_id, 'new_orders_v4');
+  assertEquals(m.android.notification.sound, 'new_order_alarm_v4');
   assertEquals(m.android.collapse_key, n.android.collapse_key);
   assertEquals(m.android.ttl, '600s');
   assertEquals(m.android.priority, 'HIGH');
 });
 
-// Rinvii ogni 10 s (decisions §28): affinché il suono RIPARTA a ogni rinvio, la notifica deve poter
+// Rinvii di sicurezza (decisions §28-§29): affinché il suono RIPARTA a ogni rinvio, la notifica deve poter
 // essere ripubblicata con lo stesso tag (Android la sostituisce e, senza setOnlyAlertOnce, la
 // riannuncia con suono e vibrazione). L'API FCM v1 non ha un campo "only alert once": il sistema
 // non lo imposta mai; il test blocca qualunque campo di quel tipo e il tag per ordine.
-Deno.test('rinvii: tag per ordine (stesso ordine = stesso tag, ordini diversi = tag diversi), nessun onlyAlertOnce, canale v3', () => {
+Deno.test('rinvii: tag per ordine (stesso ordine = stesso tag, ordini diversi = tag diversi), nessun onlyAlertOnce, canale v4', () => {
   const unseen = (oid: string, mins: number) =>
     buildMessage({ kind: 'order_unseen', app: 'staff', payload: { order_id: oid, location_name: 'Centro', type: 'pickup', minutes_waiting: mins } }, 'T', NOW)!;
   const a1 = unseen(OID, 0);
@@ -99,8 +99,8 @@ Deno.test('rinvii: tag per ordine (stesso ordine = stesso tag, ordini diversi = 
   assertEquals(a1.android.notification.tag === b.android.notification.tag, false);
   for (const m of [a1, a2, b, buildMessage(newOrder(), 'T', NOW)!]) {
     assertEquals(/only.?alert|silent/i.test(JSON.stringify(m)), false);
-    assertEquals(m.android.notification.channel_id, 'new_orders_v3');
-    assertEquals(m.android.notification.sound, 'new_order_alarm_v3');
+    assertEquals(m.android.notification.channel_id, 'new_orders_v4');
+    assertEquals(m.android.notification.sound, 'new_order_alarm_v4');
   }
 });
 

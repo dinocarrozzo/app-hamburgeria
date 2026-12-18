@@ -107,9 +107,10 @@ Supabase e come impostazioni del database. Nel pannello web va **solo** la chiav
    `app = 'staff'` (payload senza dati personali: sede, tipo, numero di voci, orario, totale).
 2. Il database sveglia `send-push` con una POST via `pg_net` (trigger sull'inserimento in coda e job
    `push-outbox-drain` **ogni 10 secondi** per i ritenti). Il job `enqueue-unseen-order-reminders` (**ogni
-   10 secondi**) accoda `order_unseen` per gli ordini `nuovo` non visti da più della soglia (**10 secondi**,
-   impostazione `unseen_reminder_seconds`), solo a sede aperta, **fino all'accettazione** (tetto di
-   sicurezza: 360 rinvii per ordine, circa un'ora, migrazione 0023).
+   10 secondi**) accoda `order_unseen` come **rete di sicurezza** per gli ordini `nuovo` non visti da più
+   della soglia (impostazione `unseen_reminder_seconds`, **consigliata 45**; senza impostazione il ripiego
+   è 10), solo a sede aperta, **fino all'accettazione** (tetto di sicurezza: 360 rinvii per ordine,
+   migrazione 0023). Il suono principale è la sirena continua di ~45 s del primo avviso (decisions §29).
 3. `send-push` prende i messaggi con `claim_outbox_batch`, compone il testo italiano
    (`supabase/functions/_shared/push_templates.ts`), li invia con FCM HTTP v1, cancella i token non
    validi e chiude ogni messaggio con `finish_outbox` (ritenti con backoff, abbandono dopo 5 tentativi).
@@ -228,7 +229,7 @@ Il database legge l'URL delle funzioni e il segreto da impostazioni (`app.settin
 ```sql
 alter database postgres set "app.settings.functions_url" = 'https://<ref>.supabase.co/functions/v1';
 alter database postgres set "app.settings.webhook_secret" = '<stesso valore di WEBHOOK_SECRET>';
-alter database postgres set "app.settings.unseen_reminder_seconds" = '10';  -- facoltativa: 10..3600 secondi, predefinita 10 (un rinvio ogni 10 s finché l'ordine non è accettato); sostituisce unseen_reminder_minutes, che i job non leggono più
+alter database postgres set "app.settings.unseen_reminder_seconds" = '45';  -- CONSIGLIATA 45 (10..3600; ripiego 10 se manca: con 10 la sirena di 45 s verrebbe riavviata ogni 10 s); sostituisce unseen_reminder_minutes, che i job non leggono più
 alter database postgres set "app.settings.promo_images_base_url" = 'https://<ref>.supabase.co/storage/v1/object/public/promo-images'; -- obbligatoria per le immagini delle campagne
 alter database postgres set "app.settings.marketing_policy_version" = 'marketing-2026-12-v1'; -- uguale alla prima riga di apps/customer/assets/legal/informativa_marketing.md
 select public.schedule_push_jobs();
@@ -265,7 +266,7 @@ select vault.create_secret('https://<ref>.supabase.co/functions/v1', 'functions_
 select vault.create_secret('<stesso valore di WEBHOOK_SECRET>', 'webhook_secret');
 select vault.create_secret('https://<ref>.supabase.co/storage/v1/object/public/promo-images', 'promo_images_base_url');
 select vault.create_secret('marketing-2026-12-v1', 'marketing_policy_version');
-select vault.create_secret('10', 'unseen_reminder_seconds');   -- facoltativa (10..3600, predefinita 10)
+select vault.create_secret('45', 'unseen_reminder_seconds');   -- CONSIGLIATA 45 (10..3600; ripiego 10 se manca)
 -- per cambiare un valore: select vault.update_secret(id, '<nuovo valore>') con l'id letto da vault.secrets
 ```
 
@@ -370,8 +371,8 @@ con «Accesso non autorizzato».
 
 Stesso codice del pannello (`apps/admin`), compilato come app nativa **«Hamburgeria Gestione»**
 (package `it.hamburgeria.staff`, Android 7.0+/API 24, verticale e orizzontale). In più rispetto al web:
-push FCM con canale **«Nuovi ordini»** (`new_orders_v3`, importanza massima, **suono di allarme** di ~4 s
-`res/raw/new_order_alarm_v3.wav` sul volume **sveglia**, vibrazione lunga, visibile sul blocco schermo), il tocco sulla notifica apre l'ordine
+push FCM con canale **«Nuovi ordini»** (`new_orders_v4`, importanza massima, **sirena continua** di ~45 s
+`res/raw/new_order_alarm_v4.wav` sul volume **sveglia**, vibrazione lunga e ripetitiva, visibile sul blocco schermo), il tocco sulla notifica apre l'ordine
 con la finestra di accettazione (anche ad app chiusa: l'ordine si apre dopo l'accesso, se entro 2
 minuti), schermo sempre acceso dalla prima apertura della sezione Ordini fino all'uscita (la shell
 tiene montate le sezioni già visitate, anche passando a Menu), nessun backup cloud dei dati
@@ -380,20 +381,34 @@ aggiorna in tempo reale e suona il proprio avviso.
 
 **Allarme dei nuovi ordini: volume e ripetizione (per il titolare).**
 
-- **Ripetizione:** finché l'ordine non è accettato il tablet riceve un nuovo avviso **ogni 10 secondi** (per
-  circa un'ora, poi si ferma). Il suono dura ~4 s, quindi finisce prima del successivo. Le notifiche dello
+- **Suono:** una sirena a due toni alternati (2,4 e 3 kHz, ogni quarto di secondo), **continua per ~45 secondi** senza pause. Un nuovo ordine fa partire la sirena; il tablet vibra a lungo.
+- **Rinvii di sicurezza:** se l'ordine non è accettato, ogni `unseen_reminder_seconds` (**imposta 45**, sezione 5; senza l'impostazione il ripiego è 10 s e la sirena verrebbe riavviata ogni 10 s) il tablet riceve un nuovo avviso e la sirena riparte. Le notifiche dello
   stesso ordine si **sostituiscono** a vista (sul tablet ne vedi una sola, con «In attesa da N min»), ma
-  **il suono riparte a ogni rinvio**: l'app non usa «avvisa una sola volta». Chi accetta l'ordine ferma tutto.
+  **il suono riparte a ogni rinvio**: l'app non usa «avvisa una sola volta». Chi accetta l'ordine ferma i rinvii (tetto 360 per ordine).
 - **Volume:** il suono è già al massimo del file (picco -1 dBFS, energia alta a 2-3 kHz, dove l'orecchio sente
   meglio) e usa il canale **sveglia**; ma il volume vero lo decide il **tablet**. Porta il **volume della
   sveglia al massimo** (Impostazioni → Suoni; oppure i tasti del volume mentre suona la sveglia). Se non basta
   ancora, serve un **altoparlante** (cavo o Bluetooth) collegato al tablet: nessuna app può superare il volume
   massimo dell'hardware. «Non disturbare» e un volume sveglia a zero silenziano comunque l'allarme.
-- **Rischio da verificare sul tablet:** Android può **limitare le notifiche troppo frequenti** della stessa app
-  (volume ridotto o suono saltato quando ne arrivano molte di seguito; il comportamento cambia per produttore e
-  versione). Con rinvii ogni 10 secondi non l'abbiamo potuto provare: fai la prova sul tablet dello staff per
-  5 minuti e controlla che il suono riparta davvero a **ogni** rinvio. Se salta, si allunga la soglia
-  (`unseen_reminder_seconds` = 20 o 30, senza nuova migrazione).
+- **Rischi da conoscere:** (1) **Android può fermare il suono se la notifica viene toccata, fatta scorrere via o scartata**; riparte al rinvio successivo. (2) **Il suono finisce con la durata del file** (45 s): per ripetersi serve il rinvio. (3) **Se l'ordine viene accettato da un altro dispositivo**, il suono già in corso **finisce da solo** (fino a 45 s); i rinvii si fermano subito. (4) Non provato su un tablet: fai la prova (checklist sotto) e controlla che la sirena parta per intero e riparta al rinvio.
+
+### Requisiti dell'allarme dello staff da mantenere nelle versioni future
+
+**Ogni modifica futura all'app staff (`apps/admin`) o alla funzione `send-push` deve conservare questi requisiti** (elenco completo e motivazioni: `docs/superpowers/decisions.md` §29):
+
+1. **Suono continuo di ~45 s** (40–50 s), senza silenzi lunghi, picco ≈ -1 dBFS, nessun clipping, generato da `scripts/gen-new-order-alarm.py`.
+2. **Ripetuto fino all'accettazione** dell'ordine.
+3. **Canale con volume sveglia** (`USAGE_ALARM`, importanza massima, vibrazione lunga e ripetitiva); per cambiarlo serve un nuovo id di canale e i vecchi suoni restano nel pacchetto.
+4. **Notifica sempre visibile** (`VISIBILITY_PUBLIC`).
+5. **Rinvio di sicurezza**: `unseen_reminder_seconds` = 45, stesso **tag per ordine** (il rinvio sostituisce la notifica senza accumularne), nessun «avvisa una sola volta».
+6. **Canale e suono coincidenti** in `StaffApplication.kt`, `AndroidManifest.xml` e `push_templates.ts`.
+7. **Nessun materiale con copyright.**
+
+Li verificano `apps/admin/test/android_channel_consistency_test.dart` e `supabase/functions/_shared/push_templates_test.ts`.
+
+### Possibili miglioramenti (non implementati)
+
+Per una sirena che continua davvero finché l'ordine è `nuovo` (e si ferma da sola se lo accetta un altro dispositivo) serve un **servizio in primo piano** sul tablet che riproduce il suono in loop, oppure **`FLAG_INSISTENT`** sulla notifica. Entrambi richiedono codice Kotlin che costruisce la notifica da un messaggio FCM **dati** (oggi `send-push` invia un blocco `notification` mostrato dal sistema) e le autorizzazioni dei servizi in primo piano di Android 14+. Dettagli in decisions §29.
 
 **Strumenti (una volta per computer):** `bash scripts/setup-env.sh` installa anche l'Android SDK in
 `/opt/android-sdk` (scaricato da `dl.google.com`, licenze dell'SDK accettate dallo script) e configura
@@ -482,7 +497,7 @@ la chiave definitiva, comportamento con l'ottimizzazione batteria.
 - [ ] Tocco sulla notifica con app in background: si apre l'ordine con «Accetta ordine».
 - [ ] App chiusa del tutto (scorrendola via) e **tablet riavviato**: la notifica arriva; il tocco apre
       l'app e, dopo l'accesso (se richiesto), l'ordine.
-- [ ] Dopo la soglia (`unseen_reminder_seconds`: 10 se non impostata) senza accettazione (sede aperta) arriva «Ordine non ancora visto», e si ripete **ogni 10 secondi con il suono che riparte a ogni rinvio** fino all'accettazione (prova almeno 5 minuti sul tablet: Android può limitare le notifiche troppo frequenti; volume sveglia al massimo).
+- [ ] **Impostazione `unseen_reminder_seconds` = 45 presente** (sezione 5; senza, il ripiego è 10 s e la sirena si riavvia ogni 10 s). Un ordine nuovo fa partire la **sirena continua di ~45 s** senza pause; senza accettazione (sede aperta) dopo ~45 s arriva «Ordine non ancora visto» e la sirena riparte, fino all'accettazione (prova almeno 5 minuti; volume sveglia al massimo). Prova anche: tocco/scarto della notifica (il suono si ferma?) e accettazione da un altro dispositivo.
 - [ ] Con l'app aperta nessuna notifica di sistema: suona l'avviso in-app.
 - [ ] Lo schermo non si spegne dopo la prima apertura della sezione Ordini, anche passando a Menu, fino a «Esci»; sulla schermata di accesso si spegne normalmente.
 - [ ] «Esci» e accesso di un collega: le notifiche seguono chi ha acceduto per ultimo.
@@ -930,12 +945,12 @@ Questa è la prova che si fa **una volta sola, in sequenza, con un telefono vero
 
 - **Nessuna schermata per le impostazioni di sede** (orari, consegna, preavviso, `orders_supported`): si usa SQL (sezione 10).
 - **App per i rider:** non esiste ancora (Fase 3). Le notifiche ai rider (`delivery_available`, `delivery_cancelled`, `delivery_released`) sono già accodate e hanno i testi, ma nessuna app le riceve ancora; promemoria Fase 3: canale `deliveries`. L'app clienti (Fase 2) esiste e riceve le notifiche ai clienti (canali Android `orders`, `promotions` e `info` creati dall'app, come in `push_templates.ts`). **Ancora da fare per iPhone:** in `send-push` il blocco APNs (`apns-expiration` per la scadenza, oggi `android.ttl` vale solo su Android; `mutable-content` ed estensione Notification Service per l'immagine) e la chiave APNs in Firebase (9e). Il pannello (Blocco D) ha le sezioni **Promozioni** (solo admin), **Rider** e **Mappa** (staff della propria sede e admin): vedi «Pannello: promozioni, rider e mappa» più sotto.
-- **App Android per i tablet:** le APK (debug e release) si compilano in questo ambiente, ma **nulla è stato provato su un dispositivo** (consegna reale delle push, suono del canale, tocco ad app chiusa, permesso di Android 13, firma con la chiave definitiva): vedi la checklist della sezione 9b. Un tocco su una notifica arrivato a pannello chiuso o prima dell'accesso apre l'ordine al **prossimo accesso di qualunque utente staff/admin entro 2 minuti** (l'avviso è del tablet, non della persona); se l'ordine è di un'altra sede il pannello mostra «Ordine non trovato». Registrazione del token: dopo 5 tentativi falliti (circa 23 minuti) l'app non ritenta più in background; riprova solo quando torna in primo piano, a un nuovo accesso o al riavvio dell'app. Il canale `new_orders_v3` non si può modificare dopo la prima installazione: per cambiare suono serve un nuovo id di canale (app e `push_templates.ts`), com'è già successo da `new_orders` (§27). L'app usa ancora il token di registrazione FCM (`getToken`, deprecato in `firebase_messaging` 17 a favore degli «installation ID»): `send-push` invia a quel token; il passaggio al nuovo modello richiederà di cambiare insieme app e funzione.
+- **App Android per i tablet:** le APK (debug e release) si compilano in questo ambiente, ma **nulla è stato provato su un dispositivo** (consegna reale delle push, suono del canale, tocco ad app chiusa, permesso di Android 13, firma con la chiave definitiva): vedi la checklist della sezione 9b. Un tocco su una notifica arrivato a pannello chiuso o prima dell'accesso apre l'ordine al **prossimo accesso di qualunque utente staff/admin entro 2 minuti** (l'avviso è del tablet, non della persona); se l'ordine è di un'altra sede il pannello mostra «Ordine non trovato». Registrazione del token: dopo 5 tentativi falliti (circa 23 minuti) l'app non ritenta più in background; riprova solo quando torna in primo piano, a un nuovo accesso o al riavvio dell'app. Il canale `new_orders_v4` non si può modificare dopo la prima installazione: per cambiare suono serve un nuovo id di canale (app e `push_templates.ts`), com'è già successo da `new_orders` (§27) e da `new_orders_v3` (§29). L'app usa ancora il token di registrazione FCM (`getToken`, deprecato in `firebase_messaging` 17 a favore degli «installation ID»): `send-push` invia a quel token; il passaggio al nuovo modello richiederà di cambiare insieme app e funzione.
 - **Cancellazione dell'account (0020):** `delete_my_account()` (solo ruolo `customer`; staff, admin e rider → `forbidden`, li gestisce l'admin) rifiuta con `open_orders` se c'è un ordine non concluso, poi anonimizza gli ordini (nome, email, indirizzo, note, nota e coordinate a null, telefono vuoto; restano importi, righe, stato, orari, sede e campi del rider per report e contabilità) e cancella l'utente da `auth.users`: le cascate tolgono profilo, token, punti, registro dei consensi e coda. **Limite noto da verificare su staging:** il proprietario delle funzioni deve poter cancellare da `auth.users` (checklist sezione 11); se non può, la chiamata fallisce per intero e serve il ripiego con Edge Function. Cancellare un utente a mano da Dashboard **non** anonimizza gli ordini: usare la RPC (o, da SQL editor, `select public.anonymize_customer_orders('<id>')` prima, ripetibile). Errori: `open_orders`, `forbidden`, `account_deletion_unavailable` (nulla cambiato). **Dati fuori dal database:** log di autenticazione e delle API di Supabase e backup/PITR conservano i dati per la loro durata di conservazione e non vengono toccati: va detto nell'informativa. Il registro dei consensi si cancella con l'account (alternativa «una riga anonima di prova» da confermare con il titolare, decisions §20.1). Dopo l'eliminazione l'app clienti (Blocco E) fa `signOut` e pulisce i dati locali (carrello, cache, preferenze), anche se l'uscita fallisce per la rete.
 - **Elementi della specifica non modellati:** rettifica manuale dei punti, sovrapprezzo delle opzioni per sede, indirizzi salvati.
 - **Fedeltà:** l'app legge la regola attiva e i premi con `loyalty_program()` (anche da ospite: modalità, valore, nomi delle categorie; mai id o regole inattive), la tabella `loyalty_rules` resta solo dell'admin; `loyalty_balance` restituisce `int`; i punti usano la categoria **attuale** del prodotto al completamento; un `p_reward_id` malformato fallisce nel client (22P02) prima di arrivare alla funzione.
 - **Verifica in due passaggi (2FA) per il pannello:** consigliata; si attiva in Supabase Auth (MFA), non è imposta dal codice.
-- **Rinvii `order_unseen`:** si fermano dopo 360 per ordine (poi nessun altro avviso per quell'ordine; con soglia 10 secondi sono circa un'ora; con una soglia più alta durano di più, es. 30 s = 3 ore). Per un allarme davvero insistente il titolare deve: (1) lasciare `unseen_reminder_seconds` a **10** (predefinita); (2) sul tablet **alzare il volume della sveglia al massimo**, e se non basta usare un altoparlante/Bluetooth (il canale «Nuovi ordini (allarme forte)» usa quel volume, non quello delle notifiche) e il volume delle notifiche; (3) **togliere «Non disturbare»** o consentire l'app «Hamburgeria Gestione» tra le eccezioni; (4) non attivare il risparmio batteria sull'app. I vecchi canali `new_orders` e `new_orders_v2` restano sul tablet ma non sono più usati (si può disattivare da Impostazioni → App → Notifiche). Gli ordini programmati con sede chiusa notificano `new_order` all'arrivo. Gli admin con un token staff ricevono gli avvisi di **tutte** le sedi.
+- **Rinvii `order_unseen`:** si fermano dopo 360 per ordine (poi nessun altro avviso per quell'ordine; con soglia 45 secondi sono circa 4,5 ore; con 10 secondi circa un'ora). Per un allarme davvero insistente il titolare deve: (1) impostare `unseen_reminder_seconds` a **45** (sezione 5; il ripiego 10 riavvierebbe la sirena ogni 10 s); (2) sul tablet **alzare il volume della sveglia al massimo**, e se non basta usare un altoparlante/Bluetooth (il canale «Nuovi ordini (allarme forte)» usa quel volume, non quello delle notifiche) e il volume delle notifiche; (3) **togliere «Non disturbare»** o consentire l'app «Hamburgeria Gestione» tra le eccezioni; (4) non attivare il risparmio batteria sull'app. I vecchi canali `new_orders`, `new_orders_v2` e `new_orders_v3` restano sul tablet ma non sono più usati (si può disattivare da Impostazioni → App → Notifiche). Gli ordini programmati con sede chiusa notificano `new_order` all'arrivo. Gli admin con un token staff ricevono gli avvisi di **tutte** le sedi.
 - **Interruttore dei token push:** vedi la sezione sulle notifiche; i token cancellati per errore si ri-registrano al primo avvio dell'app (decisions §13).
 - **Token push:** il token è del dispositivo e passa a chi lo registra per ultimo; chi conosce il token del tablet di un collega può spostarlo a sé (rischio accettato, decisions §9.1). Se l'uscita dall'app avviene con la sessione già scaduta, il token resta legato all'ultimo utente finché qualcuno non accede sul dispositivo.
 - **Zone e orario di consegna (0021):** una sede con zone (`delivery_zones`, gestite per ora dal SQL editor: la pagina del pannello è rimandata) obbliga il cliente a scegliere il comune; tariffa e ordine minimo vengono dalla zona (il minimo conta solo i prodotti; l'asporto non ha tariffa né minimo). Una sola zona «fuori zona» per sede (`is_fallback`). Una sede **senza** zone resta con la tariffa unica `locations.delivery_fee` e nessun minimo; una sede con zone tutte disattivate non accetta consegne (`delivery_unavailable`). `locations.delivery_hours` (stesso formato di `opening_hours`) è l'orario di **arrivo** delle sole consegne (`delivery_closed`): per «prima possibile» conta adesso + `min_lead_minutes`; null = orario di apertura. La zona non si salva sull'ordine (restano tariffa e totale). **Lequile ha due sedi stagionali** (invernale Via Fitto 1, estiva Via 4 Novembre, area mercatale) ma è **un solo record** di sede: al cambio di stagione si aggiorna a mano `locations.address` (ed eventualmente orari e zone) dal pannello o dal SQL editor.

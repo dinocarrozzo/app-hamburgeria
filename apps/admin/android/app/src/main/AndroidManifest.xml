@@ -34,10 +34,10 @@
             </intent-filter>
         </activity>
         <!-- Canale usato da FCM se un messaggio non ne indica uno (send-push indica sempre
-             `new_orders_v3` per lo staff). Il canale è creato da StaffApplication all'avvio del processo. -->
+             `new_orders_v4` per lo staff). Il canale è creato da StaffApplication all'avvio del processo. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="new_orders_v3" />
+            android:value="new_orders_v4" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
