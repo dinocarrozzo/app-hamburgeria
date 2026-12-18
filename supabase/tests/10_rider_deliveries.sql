@@ -132,20 +132,20 @@ select is((select count(*) from pg_policies where schemaname = 'public' and tabl
   'nessuna policy di scrittura su orders, order_items, rider_events');
 select ok(not has_table_privilege('authenticated', 'public.orders', 'insert,update,delete,truncate,references,trigger'), 'authenticated: ancora solo SELECT su orders');
 
--- place_order: una sola firma (quella vecchia rimossa), 15 parametri, 5 con default
+-- place_order: una sola firma (quella vecchia rimossa); dal 0021 16 parametri, 6 con default
 select is((select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname = 'place_order'), 1::bigint, 'place_order: una sola funzione');
 select is((select pg_get_function_identity_arguments(oid) from pg_proc where pronamespace = 'public'::regnamespace and proname = 'place_order'),
-  'p_idempotency_key uuid, p_location_id uuid, p_type order_type, p_time_mode time_mode, p_requested_time timestamp with time zone, p_phone text, p_email text, p_address text, p_note text, p_items jsonb, p_reward_id uuid, p_customer_name text, p_address_notes text, p_dest_lat double precision, p_dest_lng double precision',
-  'place_order: firma nuova con i parametri in coda');
-select is((select pronargdefaults::int from pg_proc where pronamespace = 'public'::regnamespace and proname = 'place_order'), 5, 'place_order: 5 parametri con default');
+  'p_idempotency_key uuid, p_location_id uuid, p_type order_type, p_time_mode time_mode, p_requested_time timestamp with time zone, p_phone text, p_email text, p_address text, p_note text, p_items jsonb, p_reward_id uuid, p_customer_name text, p_address_notes text, p_dest_lat double precision, p_dest_lng double precision, p_zone_id uuid',
+  'place_order: firma nuova con i parametri in coda (p_zone_id dal 0021)');
+select is((select pronargdefaults::int from pg_proc where pronamespace = 'public'::regnamespace and proname = 'place_order'), 6, 'place_order: 6 parametri con default (p_zone_id dal 0021)');
 
 -- funzioni nuove e ridefinite: definer, search_path vuoto, ACL esatte
 select ok((select prosecdef and 'search_path=""' = any(proconfig) from pg_proc where oid = f::regprocedure), f || ': security definer e search_path vuoto')
-  from unnest(array['public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)',
+  from unnest(array['public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision,uuid)',
                     'public.available_deliveries()', 'public.claim_delivery(uuid)', 'public.release_delivery(uuid)', 'public.complete_delivery(uuid,text)']) f;
 select is((select proacl::text from pg_proc where oid = f::regprocedure), '{postgres=X/postgres,authenticated=X/postgres}',
   f || ': EXECUTE solo a authenticated (niente PUBLIC/anon/service_role)')
-  from unnest(array['public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision)',
+  from unnest(array['public.place_order(uuid,uuid,public.order_type,public.time_mode,timestamptz,text,text,text,text,jsonb,uuid,text,text,double precision,double precision,uuid)',
                     'public.available_deliveries()', 'public.claim_delivery(uuid)', 'public.release_delivery(uuid)', 'public.complete_delivery(uuid,text)']) f;
 select is((select prorettype::regtype::text from pg_proc where oid = f::regprocedure), 'void', f || ' restituisce void')
   from unnest(array['public.claim_delivery(uuid)', 'public.release_delivery(uuid)', 'public.complete_delivery(uuid,text)']) f;

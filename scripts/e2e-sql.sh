@@ -984,6 +984,35 @@ aq authenticated "$STAFF_LEQ" "select coalesce(customer_name, 'null') || '|' || 
 eq_out "(p) il report del turno resta leggibile senza il nome" "null|12.50|pos"
 
 # --------------------------------------------------------------------------------------------
+# (q) zone di consegna (0021): l'admin crea una zona per Lequile, il cliente la legge e ordina
+#     sotto il minimo (below_minimum), senza zona (invalid_zone), poi sopra il minimo (tariffa
+#     della zona); orario di consegna che esclude adesso (delivery_closed) e asporto accettato.
+# --------------------------------------------------------------------------------------------
+aq authenticated "$ADMIN" "insert into public.delivery_zones (location_id, name, fee, min_order, sort_order) values ('$LEQUILE', 'E2E Lequile', 3.00, 20.00, 1) returning id;"
+ok_rc "(q) l'admin crea una zona per Lequile"; ZQ="$OUT"
+aq anon "" "select string_agg(name || ':' || fee || ':' || min_order, ',') from public.delivery_zones where location_id='$LEQUILE'"; eq_out "(q) l'ospite legge la zona" "E2E Lequile:3.00:20.00"
+aq authenticated "$CUST3" "insert into public.delivery_zones (location_id, name, fee) values ('$LEQUILE', 'x', 0);"
+err "(q) il cliente non crea zone" 42501 'new row violates row-level security policy for table "delivery_zones"'
+po_zone() { # po_zone <chiave> <tipo> <zona|null>
+  aq authenticated "$CUST3" "select public.place_order(p_idempotency_key => '$1', p_location_id => '$LEQUILE', p_type => '$2', p_time_mode => 'asap',
+    p_requested_time => null, p_phone => '333 0003333', p_email => null, p_address => 'Via Zona 1, Lequile', p_note => null,
+    p_items => '$ITEMS_R'::jsonb, p_zone_id => $3);"
+}
+po_zone e2e00000-0000-4000-8000-000000000e01 delivery "'$ZQ'"; err "(q) 10.50 € sotto il minimo di 20 €: below_minimum" P0001 below_minimum
+po_zone e2e00000-0000-4000-8000-000000000e02 delivery null; err "(q) Lequile ha zone: senza zona invalid_zone" P0001 invalid_zone
+aq authenticated "$ADMIN" "update public.delivery_zones set min_order = 10.00 where id = '$ZQ';"; ok_rc "(q) l'admin abbassa il minimo a 10 €"
+po_zone e2e00000-0000-4000-8000-000000000e03 delivery "'$ZQ'"; ok_rc "(q) sopra il minimo: ordine accettato"; OQ1="$OUT"
+sq "select delivery_fee || '|' || total from public.orders where id='$OQ1'"; eq_out "(q) tariffa della zona sull'ordine" "3.00|13.50"
+aq authenticated "$CUST3" "select public.cancel_order('$OQ1');"; ok_rc "(q) il cliente annulla l'ordine"
+aq authenticated "$ADMIN" "update public.locations set delivery_hours = '{}' where id = '$LEQUILE';"; ok_rc "(q) l'admin sospende le consegne (delivery_hours vuoto)"
+po_zone e2e00000-0000-4000-8000-000000000e04 delivery "'$ZQ'"; err "(q) consegna fuori orario: delivery_closed" P0001 delivery_closed
+po_zone e2e00000-0000-4000-8000-000000000e05 pickup null; ok_rc "(q) l'asporto resta sull'orario di apertura"; OQ2="$OUT"
+sq "select delivery_fee || '|' || total from public.orders where id='$OQ2'"; eq_out "(q) asporto: nessuna tariffa" "0.00|10.50"
+aq authenticated "$CUST3" "select public.cancel_order('$OQ2');"; ok_rc "(q) il cliente annulla l'asporto"
+aq authenticated "$ADMIN" "update public.locations set delivery_hours = null where id = '$LEQUILE'; delete from public.delivery_zones where id = '$ZQ';"
+ok_rc "(q) l'admin ripristina orario e zone"
+
+# --------------------------------------------------------------------------------------------
 echo
 echo "Risultato: $PASS asserzioni riuscite, $FAIL fallite" | tee -a "$E2E_LOG"
 if [ "$FAIL" -ne 0 ]; then

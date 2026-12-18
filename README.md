@@ -33,7 +33,10 @@ supabase/
                      # 0019 letture per l'app clienti (my_orders, my_order, my_order_tracking,
                      # loyalty_program, public_campaigns/public_campaign; rider_locations non più
                      # leggibile dal cliente), 0020 consenso con versione (set_marketing_consent),
-                     # export_my_data, delete_my_account (Fase 2)
+                     # export_my_data, delete_my_account (Fase 2), 0021 zone di consegna
+                     # (delivery_zones: tariffa e ordine minimo per sede, «fuori zona») e
+                     # orario di consegna (locations.delivery_hours) usati da place_order
+  menu/              # dati reali delle sedi (menu, zone di Lequile): NON applicati in automatico
   seed.sql           # dati iniziali (sedi, menu, regola fedeltà, premio): idempotente
   tests/             # test pgTAP (support/bootstrap.sql = stub di Supabase, solo per i test)
   functions/         # Edge Function send-push (Deno) + _shared
@@ -182,7 +185,7 @@ dallo SQL editor, vedi punto 5). `0015_campaigns.sql` crea anche il bucket Stora
 
 ```
 supabase link --project-ref <ref>
-supabase db push            # chiede la password del database; applica 0001…0020 in ordine
+supabase db push            # chiede la password del database; applica 0001…0021 in ordine
 ```
 
 Poi il **seed, una volta sola**, dallo SQL editor della Dashboard (incolla il contenuto di
@@ -526,7 +529,7 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 3. [ ] Estensioni: `pg_cron`, `pg_net` (e Vault, di solito già attivo) dalla Dashboard; `select extname, extversion from pg_extension;`.
 4. [ ] Secrets della funzione: `FIREBASE_SERVICE_ACCOUNT`, `WEBHOOK_SECRET`, `PROMO_IMAGES_BASE_URL` (sezione 3).
 5. [ ] `supabase functions deploy send-push` **prima** delle migrazioni; subito dopo `curl -X POST https://<ref>.supabase.co/functions/v1/send-push` senza header deve rispondere 401.
-6. [ ] `supabase db push` (applica 0001…0020, ciascuna nella propria transazione), poi `supabase migration list`: locale e remoto coincidono fino a 0020.
+6. [ ] `supabase db push` (applica 0001…0021, ciascuna nella propria transazione), poi `supabase migration list`: locale e remoto coincidono fino a 0021. Poi, dal SQL editor, `supabase/menu/lequile_zone_consegna.sql` (zone e orario di consegna di Lequile) e controllare con un ordine di prova: Lequile 8 € → `below_minimum`, 10 € → consegna 3 €, «Altro comune» → 5 € con minimo 20 €, consegna alle 19:00 → `delivery_closed`, asporto alle 19:00 → accettato.
 7. [ ] Impostazioni (sezione 5): `functions_url`, `webhook_secret`, `promo_images_base_url`, `marketing_policy_version` (ed eventualmente `unseen_reminder_minutes`) con `alter database`; se è negato, gli stessi nomi in **Vault**. Con `alter database` i valori valgono per le nuove connessioni: riavvia il progetto (*Settings → General → Restart*) prima di provare le immagini delle campagne.
 8. [ ] Job: `select public.schedule_push_jobs(); select public.schedule_rider_location_jobs(); select public.schedule_campaign_jobs();` (idempotenti).
 9. [ ] Seed, una volta sola; poi utenti admin, staff e un rider di prova con i ruoli assegnati via SQL (sezione 8).
@@ -580,6 +583,7 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - **Rinvii `order_unseen`:** si fermano dopo 6 per ordine (poi nessun altro avviso per quell'ordine). Gli ordini programmati con sede chiusa notificano `new_order` all'arrivo. Gli admin con un token staff ricevono gli avvisi di **tutte** le sedi.
 - **Interruttore dei token push:** vedi la sezione sulle notifiche; i token cancellati per errore si ri-registrano al primo avvio dell'app (decisions §13).
 - **Token push:** il token è del dispositivo e passa a chi lo registra per ultimo; chi conosce il token del tablet di un collega può spostarlo a sé (rischio accettato, decisions §9.1). Se l'uscita dall'app avviene con la sessione già scaduta, il token resta legato all'ultimo utente finché qualcuno non accede sul dispositivo.
+- **Zone e orario di consegna (0021):** una sede con zone (`delivery_zones`, gestite per ora dal SQL editor: la pagina del pannello è rimandata) obbliga il cliente a scegliere il comune; tariffa e ordine minimo vengono dalla zona (il minimo conta solo i prodotti; l'asporto non ha tariffa né minimo). Una sola zona «fuori zona» per sede (`is_fallback`). Una sede **senza** zone resta con la tariffa unica `locations.delivery_fee` e nessun minimo; una sede con zone tutte disattivate non accetta consegne. `locations.delivery_hours` (stesso formato di `opening_hours`) limita le sole consegne (`delivery_closed`); null = orario di apertura. La zona non si salva sull'ordine (restano tariffa e totale). **Lequile ha due sedi stagionali** (invernale Via Fitto 1, estiva Via 4 Novembre, area mercatale) ma è **un solo record** di sede: al cambio di stagione si aggiorna a mano `locations.address` (ed eventualmente orari e zone) dal pannello o dal SQL editor.
 - **Ordini e posizione per il cliente (0019):** il cliente legge ordini e tracciamento solo con le RPC `my_orders`/`my_order`/`my_order_tracking` (mai `rider_id`, solo `rider_assigned`); la policy di `rider_locations` non ha più il ramo del cliente. La lettura diretta della tabella `orders` resta permessa dalla RLS (il pannello e la Realtime la usano) e contiene `rider_id` (UUID opaco, decisions §15.1 M6). Le campagne inviate o in invio negli ultimi 30 giorni sono pubbliche (`public_campaigns`), visibili a tutti, ospiti compresi, anche quelle destinate a una sola sede: non scriverci nulla di riservato. Il tracciamento mostra la posizione solo se il rider ha una sola consegna in corso e la posizione ha al massimo 5 minuti; altrimenti `reason` = `other_delivery_first` / `stale` / `none`. L'app la rilegge ogni 5–10 s solo con la schermata visibile; per `my_orders` passa come cursore `created_at` e `id` dell'ultima riga, insieme, così come li ha ricevuti. `export_my_data` (ogni ruolo, `scope: 'app_clienti'`) contiene profilo, ordini, punti, registro dei consensi, dispositivi e notifiche dell'app clienti (senza testi né token).
 - **Posizione dei rider (0013):** si salva solo per una consegna `in_consegna` del rider assegnato, con il turno aperto, al massimo ogni 3 secondi (gli invii più rapidi sono ignorati senza errore); la riga sparisce a consegna conclusa, annullata o rilasciata. L'avviso «il rider è vicino» (`rider_near`, sotto 300 m) parte una sola volta per presa in carico e solo se l'ordine ha le coordinate di destinazione; dopo un rilascio e una nuova presa può ripartire. Le coordinate (0,0) (GPS che fallisce) sono ignorate senza errore; l'avviso non parte se l'accuratezza dichiarata supera 150 m. Nessuna app la invia ancora (Fase 3).
 - **Rilascio insieme, prima la funzione:** le migrazioni 0013–0016 e la nuova versione di `send-push` vanno in produzione insieme, **`send-push` per prima** (`supabase functions deploy send-push`, poi `supabase db push`): una `send-push` vecchia chiuderebbe come inviate, senza spedirle, le righe `rider_near`, delivery e campagne. Query di recupero per le righe chiuse come `unknown kind`: «Notifiche push», punto 4.
