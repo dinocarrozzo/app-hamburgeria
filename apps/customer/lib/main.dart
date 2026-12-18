@@ -22,6 +22,7 @@ import 'push/messaging_facade.dart';
 import 'push/push_registrar.dart';
 import 'push/push_setup.dart';
 import 'push/push_token_source.dart';
+import 'tracking/tracking_repository.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -50,6 +51,7 @@ Future<void> main() async {
       loyaltyRepositoryProvider.overrideWithValue(SupabaseLoyaltyRepository(client)),
       ordersRepositoryProvider.overrideWithValue(SupabaseOrdersRepository(client)),
       deliveryZonesRepositoryProvider.overrideWithValue(SupabaseDeliveryZonesRepository(client)),
+      trackingRepositoryProvider.overrideWithValue(SupabaseTrackingRepository(client)),
       keyValueStoreProvider.overrideWithValue(store),
       pushBackendProvider.overrideWithValue(SupabasePushBackend(client)),
       pushTokenSourceProvider.overrideWithValue(push.source),

@@ -18,6 +18,9 @@ import 'package:customer/profile/profile_repository.dart';
 import 'package:customer/push/push_registrar.dart';
 import 'package:customer/push/push_token_source.dart';
 import 'package:customer/router.dart';
+import 'package:customer/core/link_opener.dart';
+import 'package:customer/tracking/map_config.dart';
+import 'package:customer/tracking/tracking_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -25,6 +28,7 @@ import 'package:go_router/go_router.dart';
 import 'fakes.dart';
 import 'menu_fixtures.dart';
 import 'orders_fakes.dart';
+import 'tracking_fakes.dart';
 
 /// Ora fissa dei test: mercoledì 16/12/2026 alle 21:00 di Roma (Lequile aperta).
 final defaultNow = romeWallClock(2026, 12, 16, 21, 0);
@@ -60,6 +64,11 @@ class TestApp {
   final FakeDeliveryZonesRepository zones;
   final FakeLocationFix fix;
 
+  // Blocco E
+  late final FakeTrackingRepository tracking;
+  late final FakeTileProvider tiles;
+  late final FakeLinkOpener opener;
+
   ProviderContainer get container =>
       ProviderScope.containerOf(tester.element(find.byType(CustomerApp)));
 
@@ -94,7 +103,15 @@ Future<TestApp> pumpCustomerApp(
   FakeDeliveryZonesRepository? zones,
   FakeLocationFix? fix,
   bool settle = true,
+  FakeTrackingRepository? tracking,
+  /// Indirizzo delle tessere (vuoto = mappa non configurata, il predefinito dei test).
+  String tileUrl = '',
+  String tileAttribution = '',
+  FakeTileProvider? tiles,
 }) async {
+  final tr = tracking ?? FakeTrackingRepository();
+  final tp = tiles ?? FakeTileProvider();
+  final op = FakeLinkOpener();
   final o = orders ?? FakeOrdersRepository();
   final z = zones ?? FakeDeliveryZonesRepository();
   final f = fix ?? FakeLocationFix();
@@ -144,9 +161,17 @@ Future<TestApp> pumpCustomerApp(
             timeout: const Duration(seconds: 5),
           )),
       orderPollIntervalProvider.overrideWithValue(const Duration(seconds: 12)),
+      trackingRepositoryProvider.overrideWithValue(tr),
+      trackingPollIntervalProvider.overrideWithValue(const Duration(seconds: 5)),
+      mapTileConfigProvider.overrideWithValue(parseMapTileConfig(tileUrl, tileAttribution)),
+      mapTileProviderProvider.overrideWithValue(tp),
+      linkOpenerProvider.overrideWithValue(op),
     ],
     child: const CustomerApp(),
   ));
   if (settle) await tester.pumpAndSettle();
-  return TestApp(tester, a, p, backend, tokens, l, m, n, c, y, kv, added, o, z, f);
+  return TestApp(tester, a, p, backend, tokens, l, m, n, c, y, kv, added, o, z, f)
+    ..tracking = tr
+    ..tiles = tp
+    ..opener = op;
 }

@@ -10,6 +10,7 @@ import '../core/load_errors.dart';
 import '../core/money.dart';
 import '../core/rome_time.dart';
 import '../loyalty/loyalty_repository.dart';
+import '../tracking/tracking_view.dart';
 import '../widgets/price_text.dart';
 import '../widgets/states.dart';
 import 'order_refresh.dart';
@@ -28,7 +29,8 @@ String describeCancelError(Object e) => switch (rpcErrorCode(e)) {
 
 /// Dettaglio dell'ordine in tempo reale (`/orders/:id`): la Realtime di `orders` è solo
 /// un segnale (si rilegge con `my_order`), più un polling di riserva mentre la schermata è
-/// visibile e l'ordine è aperto. La mappa del rider arriva nel Blocco E.
+/// visibile e l'ordine è aperto. In `in_consegna` mostra il tracciamento del rider (Blocco E,
+/// [TrackingView]), che si ferma quando lo stato letto qui cambia.
 class OrderDetailPage extends ConsumerStatefulWidget {
   const OrderDetailPage({super.key, required this.orderId, this.justPlaced = false});
 
@@ -204,6 +206,10 @@ class _OrderDetailPageState extends ConsumerState<OrderDetailPage> with WidgetsB
         if (_error != null) ...[
           const SizedBox(height: 8),
           Text('Non riusciamo ad aggiornare: ${describeLoadError(_error!)}', key: const Key('order-stale')),
+        ],
+        if (o.status == OrderStatus.inConsegna && o.isDelivery) ...[
+          const SizedBox(height: 16),
+          TrackingView(key: ValueKey('tracking-${o.id}'), orderId: o.id),
         ],
         const SizedBox(height: 16),
         Text('${o.isDelivery ? 'Consegna a domicilio' : 'Asporto'} · ${o.locationName}'),
