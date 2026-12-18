@@ -61,3 +61,18 @@ Piano: `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`. Ramo `fase2-app
 
 
 **Revisione finale Fase 2 (2026-12-18):** nessun Critical/Major; corretti MD-1 (ritiro del consenso sempre possibile con token), MD-2 (l'eliminazione rifiutata non tocca più il token sul server: `PushRegistrar.stopLocal`), MD-3 (guida iOS: `GoogleService-Info.plist` nel target Runner) e i Minor facili (risposta persa dopo l'eliminazione, README §12, `.gitignore`, etichette dei caricamenti, `ITSAppUsesNonExemptEncryption`, azioni del workflow fissate a commit, test per M03/M04/M06/M16/M18); vedi decisions §26.1. Aperti: licenze nell'app (mn-5), `apns` in `send-push`, prova iOS e su telefono, testi legali.
+
+
+## Fase 3 (app rider) — piano scritto il 2026-12-19
+Piano: `docs/superpowers/plans/2026-12-19-fase3-app-rider.md`. Ramo `fase3-app-rider`. **Solo piano: nessun codice scritto.** Decisione del titolare registrata in decisions §30 (nessuna mappa nell'app clienti né rider; i clienti non devono poter ricostruire il percorso del rider con più consegne). Decisioni D1–D16 prese su delega (app `apps/rider` solo Android `it.hamburgeria.rider`, nessun pacchetto condiviso, accesso a codice con account creati dall'admin, lettura solo da RPC, allarme dedicato con rinvii dal server, posizione con servizio in primo piano di tipo `location` senza il permesso «sempre»); da confermare le 10 domande aperte (nome, inquadramento dei rider e privacy, telefono, distribuzione, civico, posizione e rifiuto, allarme, turno dimenticato, giri, creazione account).
+
+| Blocco | Stato | Modello |
+|---|---|---|
+| A Modifiche SQL e `send-push` (0024 `ready_at`, elenco minimizzato, `my_deliveries` e chiusura della lettura diretta; 0025 rinvii `delivery_waiting`, chiusura dei turni dimenticati; prova di cancellazione di un rider) | da fare | più capace |
+| B Scheletro `apps/rider`, accesso a codice, controllo del ruolo, push, canali e allarme | da fare | più capace (copie meccaniche: intermedio) |
+| C Turni ed elenco consegne (presa in due passi, Google Maps e telefono) | da fare | intermedio, revisione più capace |
+| D Consegna in corso e posizione (servizio in primo piano, permessi, Android 14, batteria) | da fare | più capace |
+| E Report di fine turno, profilo, uscita, informativa | da fare | intermedio; privacy e uscita più capace |
+| F Build, guida per il titolare, checklist su telefono, modelli legali, revisione finale | da fare | leggero; revisione finale più capace |
+| G (collegato) App clienti senza mappa (§30) | da fare | intermedio |
+
