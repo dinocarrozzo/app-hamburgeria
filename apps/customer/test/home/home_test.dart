@@ -141,7 +141,7 @@ void main() {
     await t.pumpAndSettle();
     expect(app.location, '/news/$newsId');
     expect(find.text('Doppio hamburger e pulled pork artigianale.'), findsOneWidget);
-    await t.pageBack();
+    app.router.pop();
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('loyalty-card')));
     await t.pumpAndSettle();
