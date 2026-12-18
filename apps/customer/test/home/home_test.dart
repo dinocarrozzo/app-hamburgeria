@@ -60,7 +60,7 @@ void main() {
     expect(find.text('Nuovo panino: il Mostro'), findsNothing);
     await t.tap(find.text('Guarda il menu'));
     await t.pumpAndSettle();
-    expect(app.location, '/menu?location=$lecceId');
+    expect(app.location, '/menu');
   });
 
   testWidgets('ultima sede salvata usata alla riapertura', (t) async {
@@ -120,7 +120,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
     final offline = FakeMenuRepository()..locationsError = ClientException();
     await pumpCustomerApp(t, menu: offline, store: store);
-    expect(find.text('Sei offline: il menu potrebbe non essere aggiornato'), findsOneWidget);
+    expect(find.text('Sei offline: il menu potrebbe non essere aggiornato (aggiornato al 16/12)'), findsOneWidget);
     expect(find.text('Ordina a Lequile'), findsOneWidget);
   });
 

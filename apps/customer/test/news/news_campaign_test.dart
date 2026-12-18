@@ -65,7 +65,7 @@ void main() {
 
   testWidgets('collegamento hamburgeria://menu?location=<Lecce> apre il menu di Lecce', (t) async {
     final app = await pumpCustomerApp(t, links: FakeLinkSource(initial: 'hamburgeria://menu?location=$lecceId'));
-    expect(app.location, '/menu?location=$lecceId');
+    expect(app.location, '/menu');
     expect(find.text('Menu · Lecce'), findsOneWidget);
   });
 }

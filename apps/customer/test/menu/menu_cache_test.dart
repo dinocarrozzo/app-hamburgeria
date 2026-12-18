@@ -33,13 +33,13 @@ void main() {
     expect(old.stale, isTrue);
     expect(old.savedAt, DateTime.utc(2026, 12, 18, 10));
     expect(old.data.product('p')!.name, 'Classic');
-    expect(old.staleNotice, 'Sei offline: il menu potrebbe non essere aggiornato');
+    expect(old.staleNotice, 'Sei offline: il menu potrebbe non essere aggiornato (aggiornato al 18/12)');
   });
 
   test('errore non di rete con copia: avviso diverso', () async {
     await cache.menu('lequile', () async => menu);
     final old = await cache.menu('lequile', () async => throw StateError('x'));
-    expect(old.staleNotice, 'Non riusciamo ad aggiornare il menu: potrebbe non essere aggiornato');
+    expect(old.staleNotice, 'Non riusciamo ad aggiornare il menu: potrebbe non essere aggiornato (aggiornato al 18/12)');
   });
 
   test('senza copia: l errore passa', () async {
@@ -71,6 +71,22 @@ void main() {
     store.values[MenuCache.locationsKey] = jsonEncode({'v': 1, 'data': [{'id': 1}]});
     expect(cache.readLocations(), isNull);
     expect(() => cache.locations(() async => throw ClientException()), throwsA(isA<ClientException>()));
+  });
+
+  test('copia scaduta (oltre 7 giorni) o senza data: ignorata', () async {
+    var now = DateTime.utc(2026, 12, 18, 10);
+    final c = MenuCache(store, clock: () => now);
+    await c.menu('lequile', () async => menu);
+    await c.locations(() async => [lequile]);
+    now = DateTime.utc(2026, 12, 25, 10); // 7 giorni esatti: ancora valida
+    expect(c.readMenu('lequile'), isNotNull);
+    now = DateTime.utc(2026, 12, 25, 10, 1);
+    expect(c.readMenu('lequile'), isNull);
+    expect(c.readLocations(), isNull);
+    expect(() => c.menu('lequile', () async => throw ClientException()), throwsA(isA<ClientException>()));
+    store.values[MenuCache.menuKey('lequile')] = jsonEncode({'v': 1, 'data': menu.toJson()});
+    now = DateTime.utc(2026, 12, 18, 10);
+    expect(c.readMenu('lequile'), isNull);
   });
 
   test('pickLocation: preferita, poi quella dove si ordina, poi la prima', () {

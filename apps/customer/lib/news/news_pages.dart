@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/deep_links.dart';
 import '../core/load_errors.dart';
 import '../core/rome_time.dart';
+import '../widgets/home_fallback.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/states.dart';
 import 'campaigns_repository.dart';
@@ -20,28 +21,28 @@ class NewsListPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final news = ref.watch(newsListProvider(locationId));
-    return Scaffold(
-      appBar: AppBar(title: const Text('Novità')),
-      body: news.when(
-        loading: () => const LoadingView(label: 'Caricamento delle novità'),
-        error: (e, _) => ErrorView(
-          message: describeLoadError(e),
-          onRetry: () => ref.invalidate(newsListProvider(locationId)),
-        ),
-        data: (items) => items.isEmpty
-            ? const EmptyView(message: 'Nessuna novità per ora', icon: Icons.campaign_outlined)
-            : RefreshIndicator(
-                onRefresh: () async {
-                  ref.invalidate(newsListProvider(locationId));
-                  try {
-                    await ref.read(newsListProvider(locationId).future);
-                  } catch (_) {}
-                },
-                child: ListView(
-                  padding: const EdgeInsets.all(12),
-                  children: [for (final n in items) NewsTile(item: n)],
+    return HomeOnBack(
+      child: Scaffold(
+        appBar: AppBar(leading: homeLeading(context), title: const Text('Novità')),
+        body: news.when(
+          loading: () => const LoadingView(label: 'Caricamento delle novità'),
+          error: (e, _) =>
+              ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(newsListProvider(locationId))),
+          data: (items) => items.isEmpty
+              ? const EmptyView(message: 'Nessuna novità per ora', icon: Icons.campaign_outlined)
+              : RefreshIndicator(
+                  onRefresh: () async {
+                    ref.invalidate(newsListProvider(locationId));
+                    try {
+                      await ref.read(newsListProvider(locationId).future);
+                    } catch (_) {}
+                  },
+                  child: ListView(
+                    padding: const EdgeInsets.all(12),
+                    children: [for (final n in items) NewsTile(item: n)],
+                  ),
                 ),
-              ),
+        ),
       ),
     );
   }
@@ -56,19 +57,17 @@ class NewsDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final item = ref.watch(newsItemProvider(newsId));
-    return Scaffold(
-      appBar: AppBar(title: const Text('Novità')),
-      body: item.when(
-        loading: () => const LoadingView(),
-        error: (e, _) => ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(newsItemProvider(newsId))),
-        data: (n) => n == null
-            ? const EmptyView(message: 'Questa novità non è più disponibile', icon: Icons.campaign_outlined)
-            : _Article(
-                title: n.title,
-                body: n.body,
-                imageUrl: n.imageUrl,
-                date: formatRomeDate(n.publishedAt),
-              ),
+    return HomeOnBack(
+      child: Scaffold(
+        appBar: AppBar(leading: homeLeading(context), title: const Text('Novità')),
+        body: item.when(
+          loading: () => const LoadingView(),
+          error: (e, _) =>
+              ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(newsItemProvider(newsId))),
+          data: (n) => n == null
+              ? const EmptyView(message: 'Questa novità non è più disponibile', icon: Icons.campaign_outlined)
+              : _Article(title: n.title, body: n.body, imageUrl: n.imageUrl, date: formatRomeDate(n.publishedAt)),
+        ),
       ),
     );
   }
@@ -85,32 +84,37 @@ class CampaignPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final campaign = ref.watch(campaignProvider(campaignId));
-    return Scaffold(
-      appBar: AppBar(title: const Text('Promozione')),
-      body: campaign.when(
-        loading: () => const LoadingView(),
-        error: (e, _) =>
-            ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(campaignProvider(campaignId))),
-        data: (c) {
-          if (c == null) {
-            return const EmptyView(message: 'Questa promozione non è più disponibile', icon: Icons.local_offer_outlined);
-          }
-          final route = routeForLink(c.deepLink);
-          return _Article(
-            title: c.title,
-            body: c.body,
-            imageUrl: c.imageUrl,
-            date: c.sentAt == null ? null : formatRomeDate(c.sentAt!),
-            label: c.isPromotion ? 'Promozione' : 'Avviso',
-            action: route == null || route.startsWith('/promo/$campaignId')
-                ? null
-                : FilledButton(
-                    key: const Key('promo-action'),
-                    onPressed: () => context.go(route),
-                    child: Text(_actionLabel(route)),
-                  ),
-          );
-        },
+    return HomeOnBack(
+      child: Scaffold(
+        appBar: AppBar(leading: homeLeading(context), title: const Text('Promozione')),
+        body: campaign.when(
+          loading: () => const LoadingView(),
+          error: (e, _) =>
+              ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(campaignProvider(campaignId))),
+          data: (c) {
+            if (c == null) {
+              return const EmptyView(
+                message: 'Questa promozione non è più disponibile',
+                icon: Icons.local_offer_outlined,
+              );
+            }
+            final route = routeForLink(c.deepLink);
+            return _Article(
+              title: c.title,
+              body: c.body,
+              imageUrl: c.imageUrl,
+              date: c.sentAt == null ? null : formatRomeDate(c.sentAt!),
+              label: c.isPromotion ? 'Promozione' : 'Avviso',
+              action: route == null || route.startsWith('/promo/$campaignId')
+                  ? null
+                  : FilledButton(
+                      key: const Key('promo-action'),
+                      onPressed: () => context.push(route),
+                      child: Text(_actionLabel(route)),
+                    ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -145,10 +149,7 @@ class _Article extends StatelessWidget {
         ],
         if (label != null) Text(label!, style: theme.textTheme.labelLarge),
         Text(title, style: theme.textTheme.headlineSmall),
-        if (date != null) ...[
-          const SizedBox(height: 4),
-          Text(date!, style: theme.textTheme.bodySmall),
-        ],
+        if (date != null) ...[const SizedBox(height: 4), Text(date!, style: theme.textTheme.bodySmall)],
         const SizedBox(height: 12),
         Text(body),
         if (action != null) ...[const SizedBox(height: 24), action!],

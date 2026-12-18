@@ -53,7 +53,10 @@ List<(int, int)>? daySlotMinutes(Map<String, dynamic>? hours, String key) {
 String minutesText(int minutes) => minutes == _endOfDay ? '24:00' : _hmText(minutes);
 
 /// La sede è aperta all'istante [instant]? Stessa semantica di `opening_hours_contains`:
-/// giorno assente = chiuso, dati non validi = chiuso, fascia che finisce adesso = chiusa.
+/// giorno assente o non elenco = chiuso, fascia che finisce adesso = chiusa. Come in SQL
+/// una fascia senza inizio o fine (non elenco, troppo corta, valori null) si salta, mentre
+/// un orario scritto male rende tutto chiuso (il cast `::time` fallisce). Con il vincolo
+/// `opening_hours_valid` i dati malformati non arrivano comunque al client.
 bool isOpenAt(Map<String, dynamic>? hours, DateTime instant) {
   if (hours == null) return false;
   final r = toRome(instant);
@@ -62,8 +65,11 @@ bool isOpenAt(Map<String, dynamic>? hours, DateTime instant) {
   final tod = r.hour * 60 + r.minute;
   try {
     for (final slot in day) {
-      if (slot is! List || slot.length != 2) return false;
-      if (tod >= _minutes(slot[0]) && tod < _minutes(slot[1])) return true;
+      if (slot is! List) continue;
+      final start = slot.isNotEmpty ? slot[0] : null;
+      final end = slot.length > 1 ? slot[1] : null;
+      if (start == null || end == null) continue;
+      if (tod >= _minutes(start) && tod < _minutes(end)) return true;
     }
   } on FormatException {
     return false;

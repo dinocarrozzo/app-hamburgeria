@@ -53,7 +53,7 @@ void main() {
     expect(find.text('Menu · Lequile'), findsOneWidget);
     await t.tap(find.byKey(const Key('location-$lecceId')));
     await t.pumpAndSettle();
-    expect(app.location, '/menu?location=$lecceId');
+    expect(app.location, '/menu');
     expect(find.text('Menu · Lecce'), findsOneWidget);
     expect(find.text('Smashburger'), findsOneWidget);
   });
@@ -80,7 +80,7 @@ void main() {
     // ricarica con il trascinamento
     await t.fling(find.text('BigBacon Cheese'), const Offset(0, 400), 1000);
     await t.pumpAndSettle();
-    expect(find.text('Sei offline: il menu potrebbe non essere aggiornato'), findsOneWidget);
+    expect(find.text('Sei offline: il menu potrebbe non essere aggiornato (aggiornato al 16/12)'), findsOneWidget);
     expect(find.text('BigBacon Cheese'), findsOneWidget);
   });
 

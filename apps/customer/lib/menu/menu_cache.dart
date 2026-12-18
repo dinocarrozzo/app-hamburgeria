@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/key_value_store.dart';
 import '../core/load_errors.dart';
+import '../core/rome_time.dart';
 import 'menu_models.dart';
 
 /// Dato letto dal server o, se la lettura fallisce, dall'ultima copia salvata
@@ -16,21 +17,26 @@ class Cached<T> {
   final DateTime? savedAt;
   final Object? error;
 
-  /// Avviso da mostrare sopra una copia vecchia.
+  /// Avviso da mostrare sopra una copia vecchia, con la data dell'ultimo aggiornamento
+  /// (giorno e mese di Roma). «Sei offline» solo per gli errori di rete.
   String? get staleNotice {
     if (!stale) return null;
-    return error != null && isNetworkError(error!)
+    final base = error != null && isNetworkError(error!)
         ? 'Sei offline: il menu potrebbe non essere aggiornato'
         : 'Non riusciamo ad aggiornare il menu: potrebbe non essere aggiornato';
+    return savedAt == null ? base : '$base (aggiornato al ${formatRomeDayMonth(savedAt!)})';
   }
 }
 
 /// Copia di sedi e menu sul telefono (piano C1), sopra [KeyValueStore]. Ogni voce ha la
-/// data e la versione di formato: un formato sconosciuto (app vecchia o nuova) si ignora.
+/// data e la versione di formato: un formato sconosciuto (app vecchia o nuova) si ignora,
+/// e così una copia più vecchia di [maxAge] (prezzi e disponibilità di settimane fa) o
+/// senza data.
 class MenuCache {
   MenuCache(this._store, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
   static const formatVersion = 1;
+  static const maxAge = Duration(days: 7);
   static const locationsKey = 'menu_cache.locations';
   static String menuKey(String locationId) => 'menu_cache.menu.$locationId';
 
@@ -48,7 +54,9 @@ class MenuCache {
       if (raw == null) return null;
       final json = jsonDecode(raw);
       if (json is! Map || json['v'] != formatVersion || json['data'] == null) return null;
-      return (json['data'] as Object, DateTime.tryParse(json['saved_at'] as String? ?? ''));
+      final savedAt = DateTime.tryParse(json['saved_at'] as String? ?? '')?.toUtc();
+      if (savedAt == null || _clock().toUtc().difference(savedAt) > maxAge) return null;
+      return (json['data'] as Object, savedAt);
     } catch (_) {
       return null;
     }
@@ -117,4 +125,6 @@ class MenuCache {
   }
 }
 
-final menuCacheProvider = Provider<MenuCache>((ref) => MenuCache(ref.watch(keyValueStoreProvider)));
+final menuCacheProvider = Provider<MenuCache>(
+  (ref) => MenuCache(ref.watch(keyValueStoreProvider), clock: ref.watch(clockProvider)),
+);

@@ -119,7 +119,7 @@ void main() {
     await t.tap(find.text('Aggiungi al carrello'));
     await t.pumpAndSettle();
     expect(find.text('Aggiunto al carrello'), findsOneWidget);
-    expect(app.location, '/menu?location=$lequileId');
+    expect(app.location, '/menu');
   });
 
   testWidgets("prodotto di un'altra sede: conferma prima di svuotare il carrello", (t) async {

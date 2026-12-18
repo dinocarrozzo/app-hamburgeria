@@ -46,6 +46,10 @@ void main() {
       expect(isOpenAt(null, rome(2026, 12, 16, 19, 0)), isFalse);
       expect(isOpenAt({'wed': 'x'}, rome(2026, 12, 16, 19, 0)), isFalse);
       expect(isOpenAt({'wed': [['18:00']]}, rome(2026, 12, 16, 19, 0)), isFalse);
+      // come SQL: la fascia senza fine si salta, le altre valgono
+      expect(isOpenAt({'wed': [['18:00'], 'x', [null, '20:00'], evening]}, rome(2026, 12, 16, 19, 0)), isTrue);
+      // orario scritto male: tutto chiuso (il cast fallisce)
+      expect(isOpenAt({'wed': [['1800', '24:00'], evening]}, rome(2026, 12, 16, 19, 0)), isFalse);
       expect(isOpenAt({'wed': [['18:00', '25:00']]}, rome(2026, 12, 16, 19, 0)), isFalse);
       expect(isOpenAt({'wed': [['ab', '24:00']]}, rome(2026, 12, 16, 19, 0)), isFalse);
     });

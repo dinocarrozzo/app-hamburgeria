@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../cart/cart_count.dart';
 import '../core/load_errors.dart';
-import '../core/rome_time.dart';
+import '../core/current_time.dart';
 import '../home/location_switcher.dart';
 import '../widgets/price_text.dart';
 import '../widgets/remote_image.dart';
@@ -15,7 +15,13 @@ import 'menu_providers.dart';
 
 /// Menu per sede (`/menu?location=<id>`, piano C2): categorie a schede, prodotti con foto,
 /// prezzo e descrizione; avviso fisso per la sede di sola consultazione (nessun pulsante
-/// di aggiunta) e per la copia offline. Sede sconosciuta nell'indirizzo -> sede scelta.
+/// di aggiunta) e per la copia offline.
+///
+/// La sede mostrata è SEMPRE quella scelta (`selectedLocationIdProvider`, la stessa della
+/// home). `?location=<id>` arriva solo da un collegamento o dal pulsante della home: se la
+/// sede esiste diventa la scelta e l'indirizzo torna `/menu` (così la scheda Menu, che
+/// ricorda il proprio indirizzo, non riporta una sede vecchia). Sede sconosciuta
+/// nell'indirizzo -> si resta sulla sede scelta.
 class MenuPage extends ConsumerWidget {
   const MenuPage({super.key, this.locationId});
 
@@ -25,12 +31,19 @@ class MenuPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final locations = ref.watch(locationsProvider);
     final selected = ref.watch(selectedLocationIdProvider);
-    final location = locations.whenData((c) => pickLocation(c.data, locationId ?? selected)).value;
+    final requested = locationId;
+    final known = requested != null && (locations.value?.data.any((l) => l.id == requested) ?? false);
+    if (known) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await ref.read(selectedLocationIdProvider.notifier).select(requested);
+        if (context.mounted && GoRouterState.of(context).uri.queryParameters['location'] == requested) {
+          context.go('/menu');
+        }
+      });
+    }
+    final location = locations.whenData((c) => pickLocation(c.data, known ? requested : selected)).value;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(location == null ? 'Menu' : 'Menu · ${location.name}'),
-        actions: const [CartButton()],
-      ),
+      appBar: AppBar(title: Text(location == null ? 'Menu' : 'Menu · ${location.name}'), actions: const [CartButton()]),
       body: locations.when(
         skipLoadingOnRefresh: true,
         loading: () => const LoadingView(label: 'Caricamento del menu'),
@@ -40,11 +53,7 @@ class MenuPage extends ConsumerWidget {
             : _LocationMenu(
                 key: ValueKey(location.id),
                 location: location,
-                switcher: LocationSwitcher(
-                  locations: cached.data,
-                  currentId: location.id,
-                  onSelected: (id) => context.go('/menu?location=$id'),
-                ),
+                switcher: LocationSwitcher(locations: cached.data, currentId: location.id),
               ),
       ),
     );
@@ -60,7 +69,7 @@ class _LocationMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final menu = ref.watch(menuProvider(location.id));
-    final status = locationStatus(location, ref.watch(clockProvider)());
+    final status = locationStatus(location, ref.watch(currentTimeProvider));
     final header = <Widget>[
       switcher,
       if (status.orderingNotice != null)
@@ -81,20 +90,34 @@ class _LocationMenu extends ConsumerWidget {
     );
     return menu.when(
       skipLoadingOnRefresh: true,
-      loading: () => Column(children: [headerBox, const Expanded(child: LoadingView(label: 'Caricamento del menu'))]),
-      error: (e, _) => Column(children: [
-        headerBox,
-        Expanded(
-          child: ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(menuProvider(location.id))),
-        ),
-      ]),
+      loading: () => Column(
+        children: [
+          headerBox,
+          const Expanded(child: LoadingView(label: 'Caricamento del menu')),
+        ],
+      ),
+      error: (e, _) => Column(
+        children: [
+          headerBox,
+          Expanded(
+            child: ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(menuProvider(location.id))),
+          ),
+        ],
+      ),
       data: (cached) {
-        final categories = [for (final c in cached.data.categories) if (c.products.isNotEmpty) c];
+        final categories = [
+          for (final c in cached.data.categories)
+            if (c.products.isNotEmpty) c,
+        ];
         if (categories.isEmpty) {
-          return Column(children: [
-            headerBox,
-            const Expanded(child: EmptyView(message: 'Il menu di questa sede è vuoto per ora', icon: Icons.restaurant_menu)),
-          ]);
+          return Column(
+            children: [
+              headerBox,
+              const Expanded(
+                child: EmptyView(message: 'Il menu di questa sede è vuoto per ora', icon: Icons.restaurant_menu),
+              ),
+            ],
+          );
         }
         return DefaultTabController(
           key: ValueKey(categories.map((c) => c.id).join()),

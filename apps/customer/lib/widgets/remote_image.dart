@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 /// Immagine da indirizzo web con segnaposto (nessuna immagine, caricamento, errore). Solo
-/// indirizzi http(s); il segnaposto è decorativo (escluso dai lettori di schermo), la foto
+/// indirizzi https; il segnaposto è decorativo (escluso dai lettori di schermo), la foto
 /// vera ha [semanticLabel].
 class RemoteImage extends StatelessWidget {
   const RemoteImage({
@@ -19,19 +19,26 @@ class RemoteImage extends StatelessWidget {
   final double? height;
   final double borderRadius;
 
+  /// Solo https con un host: http sarebbe bloccato da Android/iOS e in chiaro; ogni altro
+  /// schema (`javascript:`, `file:`, `data:`) non si carica.
   static bool isUsable(String? url) {
     final uri = url == null ? null : Uri.tryParse(url.trim());
-    return uri != null && (uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty;
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
   }
 
   @override
   Widget build(BuildContext context) {
     final placeholder = _Placeholder(width: width, height: height);
+    final media = MediaQuery.maybeOf(context);
+    final dpr = media?.devicePixelRatio ?? 1;
+    // Decodifica alla misura mostrata, non alla risoluzione della foto (foto pesanti).
+    final shownWidth = width != null && width!.isFinite ? width! : (media?.size.width ?? 800);
     final child = isUsable(url)
         ? Image.network(
             url!.trim(),
             width: width,
             height: height,
+            cacheWidth: (shownWidth * dpr).round(),
             fit: BoxFit.cover,
             semanticLabel: semanticLabel,
             loadingBuilder: (context, image, progress) => progress == null ? image : placeholder,

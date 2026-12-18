@@ -1,46 +1,24 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/opening_hours.dart';
-import '../core/rome_time.dart';
+import '../core/current_time.dart';
 import '../menu/location_status.dart';
 import '../menu/menu_models.dart';
 
 /// Riquadro della sede: indirizzo, aperto/chiuso (ora di Roma, aggiornato ogni minuto),
-/// stato degli ordini a parole, orari e pulsante verso il menu.
-class LocationCard extends ConsumerStatefulWidget {
+/// stato degli ordini a parole, orari e pulsante verso il menu. L'ora arriva da
+/// [currentTimeProvider] (cambio di minuto e ritorno in primo piano).
+class LocationCard extends ConsumerWidget {
   const LocationCard({super.key, required this.location});
 
   final Location location;
 
   @override
-  ConsumerState<LocationCard> createState() => _LocationCardState();
-}
-
-class _LocationCardState extends ConsumerState<LocationCard> {
-  Timer? _tick;
-
-  @override
-  void initState() {
-    super.initState();
-    _tick = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = widget.location;
-    final now = ref.watch(clockProvider)();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = location;
+    final now = ref.watch(currentTimeProvider);
     final status = locationStatus(l, now);
     final theme = Theme.of(context);
     final badge = status.orderingBadge;
@@ -68,8 +46,7 @@ class _LocationCardState extends ConsumerState<LocationCard> {
                   icon: status.open ? Icons.storefront : Icons.schedule,
                   text: status.openLine,
                 ),
-                if (badge != null)
-                  _StatusChip(key: const Key('ordering-badge'), icon: Icons.info_outline, text: badge),
+                if (badge != null) _StatusChip(key: const Key('ordering-badge'), icon: Icons.info_outline, text: badge),
               ],
             ),
             if (status.orderingNotice != null)
@@ -111,7 +88,9 @@ class _StatusChip extends StatelessWidget {
           children: [
             ExcludeSemantics(child: Icon(icon, size: 18, color: scheme.onSecondaryContainer)),
             const SizedBox(width: 6),
-            Flexible(child: Text(text, style: TextStyle(color: scheme.onSecondaryContainer))),
+            Flexible(
+              child: Text(text, style: TextStyle(color: scheme.onSecondaryContainer)),
+            ),
           ],
         ),
       ),
@@ -160,20 +139,20 @@ class _ScheduleTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final (day, ranges) in schedule)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                spacing: 12,
-                children: [
-                  Text(day[0].toUpperCase() + day.substring(1)),
-                  Text(ranges.isEmpty ? 'Chiuso' : ranges.join(', ')),
-                ],
-              ),
-            ),
-        ],
-      );
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (day, ranges) in schedule)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
+            children: [
+              Text(day[0].toUpperCase() + day.substring(1)),
+              Text(ranges.isEmpty ? 'Chiuso' : ranges.join(', ')),
+            ],
+          ),
+        ),
+    ],
+  );
 }

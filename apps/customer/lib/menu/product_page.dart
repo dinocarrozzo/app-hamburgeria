@@ -7,9 +7,10 @@ import '../cart/cart_controller.dart';
 import '../cart/cart_count.dart';
 import '../core/load_errors.dart';
 import '../core/money.dart';
-import '../core/rome_time.dart';
+import '../core/current_time.dart';
 import '../widgets/price_text.dart';
 import '../widgets/remote_image.dart';
+import '../widgets/home_fallback.dart';
 import '../widgets/states.dart';
 import 'location_status.dart';
 import 'menu_models.dart';
@@ -29,18 +30,23 @@ class ProductPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final key = (productId, locationId);
     final found = ref.watch(productLookupProvider(key));
-    return found.when(
-      loading: () => Scaffold(appBar: AppBar(title: const Text('Prodotto')), body: const LoadingView()),
-      error: (e, _) => Scaffold(
-        appBar: AppBar(title: const Text('Prodotto')),
-        body: ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(productLookupProvider(key))),
+    return HomeOnBack(
+      child: found.when(
+        loading: () => Scaffold(
+          appBar: AppBar(leading: homeLeading(context), title: const Text('Prodotto')),
+          body: const LoadingView(),
+        ),
+        error: (e, _) => Scaffold(
+          appBar: AppBar(leading: homeLeading(context), title: const Text('Prodotto')),
+          body: ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(productLookupProvider(key))),
+        ),
+        data: (p) => p == null
+            ? Scaffold(
+                appBar: AppBar(leading: homeLeading(context), title: const Text('Prodotto')),
+                body: const EmptyView(message: 'Questo prodotto non è più disponibile', icon: Icons.no_food_outlined),
+              )
+            : _ProductView(key: ValueKey('${p.location.id}/${p.product.id}'), found: p),
       ),
-      data: (p) => p == null
-          ? Scaffold(
-              appBar: AppBar(title: const Text('Prodotto')),
-              body: const EmptyView(message: 'Questo prodotto non è più disponibile', icon: Icons.no_food_outlined),
-            )
-          : _ProductView(key: ValueKey('${p.location.id}/${p.product.id}'), found: p),
     );
   }
 }
@@ -125,16 +131,19 @@ class _ProductViewState extends ConsumerState<_ProductView> {
   Widget build(BuildContext context) {
     final p = _product;
     final location = widget.found.location;
-    final status = locationStatus(location, ref.watch(clockProvider)());
+    final status = locationStatus(location, ref.watch(currentTimeProvider));
     final theme = Theme.of(context);
     final problems = _choice.validate(p);
+    // Un gruppo obbligatorio rimasto senza opzioni non si può soddisfare: non si chiede di
+    // scegliere, si dice che il prodotto ora non è disponibile.
+    final blocked = p.groups.any((g) => g.required && g.options.isEmpty);
     final missing = [
       for (final g in p.groups)
         if (problems.any((x) => x.groupId == g.id)) g.name,
     ];
     final removable = p.removableIngredients;
     return Scaffold(
-      appBar: AppBar(title: Text(p.name), actions: const [CartButton()]),
+      appBar: AppBar(leading: homeLeading(context), title: Text(p.name), actions: const [CartButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -155,9 +164,9 @@ class _ProductViewState extends ConsumerState<_ProductView> {
             const SizedBox(height: 8),
             NoticeCard(key: Key('product-notice-${status.ordering.name}'), text: status.orderingNotice!),
           ],
-          if (widget.found.stale) ...[
+          if (widget.found.staleNotice != null) ...[
             const SizedBox(height: 8),
-            const NoticeCard(text: 'Sei offline: il menu potrebbe non essere aggiornato', icon: Icons.cloud_off),
+            NoticeCard(key: const Key('product-stale'), text: widget.found.staleNotice!, icon: Icons.cloud_off),
           ],
           for (final g in p.groups) ...[
             const SizedBox(height: 16),
@@ -178,7 +187,7 @@ class _ProductViewState extends ConsumerState<_ProductView> {
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 value: _choice.removed.contains(i.id),
-                title: Text('Senza ${i.name.toLowerCase()}'),
+                title: Text('Senza ${ingredientPhrase(i.name)}'),
                 onChanged: (_) => setState(() => _choice = _choice.toggleIngredient(i.id)),
               ),
           ] else if (p.ingredients.isNotEmpty) ...[
@@ -197,12 +206,23 @@ class _ProductViewState extends ConsumerState<_ProductView> {
               choice: _choice,
               product: p,
               missing: missing,
+              blocked: blocked,
               enabled: status.canOrder && !_adding && problems.isEmpty,
               onQuantity: (q) => setState(() => _choice = _choice.withQuantity(q)),
               onAdd: _add,
             ),
     );
   }
+}
+
+/// Nome dell'ingrediente dopo «Senza»: abbassa solo l'iniziale di una parola normale
+/// («Cipolla rossa» -> «cipolla rossa») e lascia le sigle («BBQ», «Salsa BBQ» -> «salsa BBQ»).
+String ingredientPhrase(String name) {
+  final n = name.trim();
+  if (n.length < 2) return n;
+  final second = n[1];
+  if (second.toUpperCase() == second && second.toLowerCase() != second) return n;
+  return n[0].toLowerCase() + n.substring(1);
 }
 
 /// Testo della regola del gruppo: «Obbligatorio · scegli 1», «Facoltativo · fino a 3»,
@@ -241,12 +261,12 @@ class _GroupSection extends StatelessWidget {
   final ValueChanged<String> onToggle;
 
   Widget _optionTitle(MenuOption o) => Row(
-        children: [
-          Expanded(child: Text(o.name)),
-          if (o.extraPriceCents > 0)
-            Text(formatExtra(o.extraPriceCents), semanticsLabel: 'più ${euroSpeech(o.extraPriceCents)}'),
-        ],
-      );
+    children: [
+      Expanded(child: Text(o.name)),
+      if (o.extraPriceCents > 0)
+        Text(formatExtra(o.extraPriceCents), semanticsLabel: 'più ${euroSpeech(o.extraPriceCents)}'),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -273,16 +293,18 @@ class _GroupSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          for (final o in g.options)
-            Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: _optionTitle(o)),
+          for (final o in g.options) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: _optionTitle(o)),
         ],
       );
     }
     if (g.options.isEmpty) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        header,
-        const Padding(padding: EdgeInsets.only(top: 6), child: Text('Al momento non disponibile')),
-      ]);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          const Padding(padding: EdgeInsets.only(top: 6), child: Text('Al momento non disponibile')),
+        ],
+      );
     }
     if (g.single && g.required) {
       final value = choice.selectedIn(g.id).firstOrNull;
@@ -334,6 +356,7 @@ class _AddBar extends StatelessWidget {
     required this.choice,
     required this.product,
     required this.missing,
+    required this.blocked,
     required this.enabled,
     required this.onQuantity,
     required this.onAdd,
@@ -342,6 +365,7 @@ class _AddBar extends StatelessWidget {
   final ProductChoice choice;
   final MenuProduct product;
   final List<String> missing;
+  final bool blocked;
   final bool enabled;
   final ValueChanged<int> onQuantity;
   final VoidCallback onAdd;
@@ -374,7 +398,12 @@ class _AddBar extends StatelessWidget {
                         onPressed: q > ProductChoice.minQuantity ? () => onQuantity(q - 1) : null,
                         icon: const Icon(Icons.remove_circle_outline),
                       ),
-                      Text('$q', key: const Key('qty-value'), semanticsLabel: 'Quantità $q', style: theme.textTheme.titleMedium),
+                      Text(
+                        '$q',
+                        key: const Key('qty-value'),
+                        semanticsLabel: 'Quantità $q',
+                        style: theme.textTheme.titleMedium,
+                      ),
                       IconButton(
                         key: const Key('qty-plus'),
                         tooltip: 'Aumenta quantità',
@@ -391,15 +420,17 @@ class _AddBar extends StatelessWidget {
                   ),
                 ],
               ),
-              if (missing.isNotEmpty)
+              if (blocked)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 4),
+                  child: Text('Prodotto non disponibile al momento', key: Key('product-blocked')),
+                )
+              else if (missing.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Text('Scegli: ${missing.join(', ')}', key: const Key('missing-groups')),
                 ),
-              Text(
-                'Il totale definitivo te lo conferma il locale all’invio.',
-                style: theme.textTheme.bodySmall,
-              ),
+              Text('Il totale definitivo te lo conferma il locale all’invio.', style: theme.textTheme.bodySmall),
               const SizedBox(height: 8),
               FilledButton.icon(
                 key: const Key('add-to-cart'),

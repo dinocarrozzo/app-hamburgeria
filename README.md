@@ -672,7 +672,9 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] Lecce: «Solo consultazione» in home, nel menu e nella scheda prodotto, nessun pulsante «Aggiungi»; Lequile con `orders_enabled = false` (UPDATE di prova, poi ripristino): «Ordini sospesi».
 - [ ] Menu di Lequile con le categorie reali (Special Burgers, Panini fai da te, …) e i prezzi del PDF; un prodotto reso non disponibile dal pannello sparisce dopo «trascina per aggiornare».
 - [ ] Panino fai da te: «Condimenti a pagamento» con i prezzi extra, «Pane senza glutine +3 €», «Salse» senza limite; il prezzo indicativo cambia con aggiunte e quantità; con un gruppo obbligatorio non scelto il pulsante resta disattivato.
-- [ ] Modalità aereo dopo aver aperto il menu una volta: il menu resta visibile con «Sei offline…».
+- [ ] Modalità aereo dopo aver aperto il menu una volta: il menu resta visibile con «Sei offline… (aggiornato al gg/mm)»; una copia più vecchia di 7 giorni non si usa.
+- [ ] «Ordina a Lequile», poi Home, scelta Lecce, scheda Menu: mostra Lecce. Lasciando l'app aperta oltre l'orario di chiusura (o tornandoci dopo), lo stato «Aperto/Chiuso» cambia entro il minuto.
+- [ ] `adb … -d "hamburgeria://product/<id>"` ad app chiusa: la scheda ha il pulsante «Torna alla home» (su iOS è l'unica via d'uscita) e il tasto Indietro di Android porta alla home; da una promozione «Vedi il prodotto» e poi indietro si torna alla promozione.
 - [ ] Novità pubblicata dal pannello per Lequile: compare nella home di Lequile e non in quella di Lecce; promozione inviata: compare in «Promozioni e avvisi» e il tocco sulla notifica (o `adb … -d "hamburgeria://promo/<id>"`) apre la pagina con il pulsante del suo collegamento.
 - [ ] Punti e premi: regola e premi visibili anche da ospite; da registrato saldo, barra verso il premio e movimenti dopo un ordine completato.
 

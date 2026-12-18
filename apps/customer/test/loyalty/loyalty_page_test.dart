@@ -21,7 +21,7 @@ void main() {
     expect(find.text('Bibita omaggio'), findsOneWidget);
     expect(find.text('30 punti'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    expect(find.text('Registrati per accumulare punti con i tuoi ordini a Lequile'), findsOneWidget);
+    expect(find.text('Registrati per accumulare punti con i tuoi ordini'), findsOneWidget);
     expect(find.text('Movimenti recenti'), findsNothing);
     expect(app.loyalty.balanceCalls, isEmpty);
     await t.tap(find.text('Accedi'));

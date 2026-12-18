@@ -6,6 +6,7 @@ import '../auth/account_gate.dart';
 import '../auth/session.dart';
 import '../core/load_errors.dart';
 import '../core/rome_time.dart';
+import '../widgets/home_fallback.dart';
 import '../widgets/states.dart';
 import 'loyalty_models.dart';
 import 'loyalty_repository.dart';
@@ -19,40 +20,43 @@ class LoyaltyPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final signedIn = ref.watch(sessionStatusProvider) == SessionStatus.signedIn;
     final program = ref.watch(loyaltyProgramProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Punti e premi')),
-      body: program.when(
-        loading: () => const LoadingView(label: 'Caricamento dei premi'),
-        error: (e, _) => ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(loyaltyProgramProvider)),
-        data: (p) => RefreshIndicator(
-          onRefresh: () async {
-            ref.invalidate(loyaltyProgramProvider);
-            ref.invalidate(loyaltyBalanceProvider);
-            ref.invalidate(loyaltyMovementsProvider);
-            try {
-              await ref.read(loyaltyProgramProvider.future);
-            } catch (_) {}
-          },
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              _HowItWorks(program: p),
-              const SizedBox(height: 16),
-              if (signedIn) _Balance(program: p) else const _GuestInvite(),
-              const SizedBox(height: 16),
-              Text('Premi', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              if (p.rewards.isEmpty)
-                const EmptyView(compact: true, message: 'Nessun premio disponibile al momento')
-              else
-                _Rewards(rewards: p.rewards, balance: signedIn ? ref.watch(loyaltyBalanceProvider).value : null),
-              if (signedIn) ...[
+    return HomeOnBack(
+      child: Scaffold(
+        appBar: AppBar(leading: homeLeading(context), title: const Text('Punti e premi')),
+        body: program.when(
+          loading: () => const LoadingView(label: 'Caricamento dei premi'),
+          error: (e, _) =>
+              ErrorView(message: describeLoadError(e), onRetry: () => ref.invalidate(loyaltyProgramProvider)),
+          data: (p) => RefreshIndicator(
+            onRefresh: () async {
+              ref.invalidate(loyaltyProgramProvider);
+              ref.invalidate(loyaltyBalanceProvider);
+              ref.invalidate(loyaltyMovementsProvider);
+              try {
+                await ref.read(loyaltyProgramProvider.future);
+              } catch (_) {}
+            },
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _HowItWorks(program: p),
                 const SizedBox(height: 16),
-                Text('Movimenti recenti', style: Theme.of(context).textTheme.titleMedium),
+                if (signedIn) _Balance(program: p) else const _GuestInvite(),
+                const SizedBox(height: 16),
+                Text('Premi', style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 8),
-                const _Movements(),
+                if (p.rewards.isEmpty)
+                  const EmptyView(compact: true, message: 'Nessun premio disponibile al momento')
+                else
+                  _Rewards(rewards: p.rewards, balance: signedIn ? ref.watch(loyaltyBalanceProvider).value : null),
+                if (signedIn) ...[
+                  const SizedBox(height: 16),
+                  Text('Movimenti recenti', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  const _Movements(),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -99,25 +103,29 @@ class _GuestInvite extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Card(
-        color: Theme.of(context).colorScheme.primaryContainer,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    color: Theme.of(context).colorScheme.primaryContainer,
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Registrati per accumulare punti con i tuoi ordini',
+            style: TextStyle(color: Theme.of(context).colorScheme.onPrimaryContainer),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              Text(
-                'Registrati per accumulare punti con i tuoi ordini a Lequile',
-                style: TextStyle(color: Theme.of(context).colorScheme.onPrimaryContainer),
-              ),
-              const SizedBox(height: 12),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                FilledButton(onPressed: () => context.go('/signup?next=%2Floyalty'), child: const Text('Registrati')),
-                OutlinedButton(onPressed: () => context.go('/login?next=%2Floyalty'), child: const Text('Accedi')),
-              ]),
+              FilledButton(onPressed: () => context.go('/signup?next=%2Floyalty'), child: const Text('Registrati')),
+              OutlinedButton(onPressed: () => context.go('/login?next=%2Floyalty'), child: const Text('Accedi')),
             ],
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 }
 
 class _Balance extends ConsumerWidget {
@@ -169,34 +177,36 @@ class _Rewards extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
-        children: [
-          for (final r in rewards)
-            Card(
-              key: Key('reward-${r.id}'),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(r.name, style: Theme.of(context).textTheme.titleSmall),
-                    Text(pointsText(r.pointsCost)),
-                    if (balance != null) ...[
-                      const SizedBox(height: 8),
-                      LinearProgressIndicator(
-                        value: rewardProgress(r, balance!),
-                        semanticsLabel: 'Avanzamento verso ${r.name}',
-                      ),
-                      const SizedBox(height: 4),
-                      Text(balance! >= r.pointsCost
-                          ? 'Raggiunto: puoi usarlo nel prossimo ordine'
-                          : 'Ti mancano ${pointsText(r.pointsCost - balance!)}'),
-                    ],
-                  ],
-                ),
-              ),
+    children: [
+      for (final r in rewards)
+        Card(
+          key: Key('reward-${r.id}'),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(r.name, style: Theme.of(context).textTheme.titleSmall),
+                Text(pointsText(r.pointsCost)),
+                if (balance != null) ...[
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: rewardProgress(r, balance!),
+                    semanticsLabel: 'Avanzamento verso ${r.name}',
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    balance! >= r.pointsCost
+                        ? 'Raggiunto: puoi usarlo nel prossimo ordine'
+                        : 'Ti mancano ${pointsText(r.pointsCost - balance!)}',
+                  ),
+                ],
+              ],
             ),
-        ],
-      );
+          ),
+        ),
+    ],
+  );
 }
 
 class _Movements extends ConsumerWidget {
@@ -213,7 +223,10 @@ class _Movements extends ConsumerWidget {
         onRetry: () => ref.invalidate(loyaltyMovementsProvider),
       ),
       data: (items) => items.isEmpty
-          ? const EmptyView(compact: true, message: 'Ancora nessun movimento: i punti arrivano con il primo ordine completato')
+          ? const EmptyView(
+              compact: true,
+              message: 'Ancora nessun movimento: i punti arrivano con il primo ordine completato',
+            )
           : Card(
               child: Column(
                 children: [
