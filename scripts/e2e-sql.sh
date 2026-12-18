@@ -753,12 +753,19 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('$RIDER3', 'rider3@e2e.invalid', '{}');
 update public.profiles set role='rider', location_id='$LECCE' where id='$RIDER3';"
 ok_rc "(o) fixture: un terzo cliente e un rider di Lecce"
-aq authenticated "$CUST"  "select public.register_push_token('e2e-fcm-token-cliente','android','customer', true);"; ok_rc "(o) il cliente dà il consenso marketing"
-aq authenticated "$CUST3" "select public.register_push_token('e2e-fcm-token-cliente3','ios','customer', true);"; ok_rc "(o) il terzo cliente registra un token con consenso"
+# dal 0020 il consenso si concede solo con set_marketing_consent e la versione in vigore
+# (app.settings.marketing_policy_version, qui impostata nella sessione come per le immagini)
+POLV="set app.settings.marketing_policy_version = 'e2e-informativa-1';"
+aq authenticated "$CUST"  "select public.register_push_token('e2e-fcm-token-cliente','android','customer', true);"
+err "(o) register_push_token con consenso true: rifiutato" P0001 invalid_request
+aq authenticated "$CUST"  "select public.register_push_token('e2e-fcm-token-cliente','android','customer');
+  $POLV select public.set_marketing_consent('e2e-fcm-token-cliente', true, 'e2e-informativa-1');"; ok_rc "(o) il cliente dà il consenso marketing"
+aq authenticated "$CUST3" "select public.register_push_token('e2e-fcm-token-cliente3','ios','customer');
+  $POLV select public.set_marketing_consent('e2e-fcm-token-cliente3', true, 'e2e-informativa-1');"; ok_rc "(o) il terzo cliente registra un token con consenso"
 aq authenticated "$CUST2" "select public.register_push_token('e2e-fcm-token-cliente2','android','customer');"; ok_rc "(o) il secondo cliente registra un token senza consenso"
 aq authenticated "$CUST"  "select public.register_push_token('e2e-fcm-token-cliente','android','customer', null);
   select public.register_push_token('e2e-fcm-token-cliente','android','customer', false);
-  select public.register_push_token('e2e-fcm-token-cliente','android','customer', true);"; ok_rc "(o) il cliente rinnova, ritira e ridà il consenso"
+  $POLV select public.set_marketing_consent('e2e-fcm-token-cliente', true, 'e2e-informativa-1');"; ok_rc "(o) il cliente rinnova, ritira e ridà il consenso"
 sq "select coalesce(string_agg(granted::text, ',' order by created_at), '') from public.consent_log where user_id='$CUST'"
 eq_out "(o) registro del cliente: concesso, ritirato, concesso (il rinnovo senza cambiamento non scrive)" "true,false,true"
 sq "select (select count(*) from public.consent_log where user_id='$CUST2') || '|' || (select count(*) from public.consent_log where user_id='$CUST3')"
@@ -897,7 +904,9 @@ CUST4=e2e00000-0000-4000-8000-0000000000c4
 sq "insert into auth.users (id, email, raw_user_meta_data) values ('$CUST4', 'cliente4@e2e.invalid', '{\"full_name\":\"Sara Gialli\",\"phone\":\"3405556666\"}');"
 ok_rc "(p) fixture: cliente 4 registrato"
 aq authenticated "$CUST4" "select public.register_push_token('e2e-fcm-token-cliente4','android','customer',null);"; ok_rc "(p) il cliente registra il token senza consenso"
-aq authenticated "$CUST4" "select public.set_marketing_consent('e2e-fcm-token-cliente4', true, 'marketing-2026-12-v1');"; ok_rc "(p) il cliente concede il consenso dall'app"
+aq authenticated "$CUST4" "select public.set_marketing_consent('e2e-fcm-token-cliente4', true, 'marketing-2026-12-v1');"
+err "(p) versione non pubblicata: invalid_policy_version" P0001 invalid_policy_version
+aq authenticated "$CUST4" "set app.settings.marketing_policy_version = 'marketing-2026-12-v1'; select public.set_marketing_consent('e2e-fcm-token-cliente4', true, 'marketing-2026-12-v1');"; ok_rc "(p) il cliente concede il consenso dall'app con la versione in vigore"
 sq "select string_agg(granted || ':' || policy_version, ',') from public.consent_log where user_id='$CUST4'"; eq_out "(p) registro con la versione mostrata dall'app" "true:marketing-2026-12-v1"
 aq anon "" "select (public.loyalty_program()->'rule'->>'mode') || '|' || jsonb_array_length(public.loyalty_program()->'rewards')"; eq_out "(p) ospite: regola fedeltà del seed e un premio" "per_euro|1"
 # ordine PO1: 1 Classic 8.00 + 1 Coca-Cola 2.50 = 10.50 + consegna 2.00 = 12.50
@@ -918,10 +927,10 @@ aq authenticated "$CUST4" "select (t->>'status') || '|' || (t->'rider')::text ||
 eq_out "(p) pronto: nessuna posizione, destinazione presente" "pronto|null|40.3051"
 aq authenticated "$RIDER1" "select public.start_shift() is not null;"; eq_out "(p) rider 1 apre il turno" t
 aq authenticated "$RIDER1" "select public.claim_delivery('$OP1');"; ok_rc "(p) rider 1 prende la consegna"
-aq authenticated "$CUST4" "select (t->>'status') || '|' || (t->'rider')::text from public.my_order_tracking('$OP1') t"; eq_out "(p) in consegna, nessuna posizione ancora" "in_consegna|null"
+aq authenticated "$CUST4" "select (t->>'status') || '|' || (t->'rider')::text || '|' || (t->>'reason') from public.my_order_tracking('$OP1') t"; eq_out "(p) in consegna, nessuna posizione ancora (reason none)" "in_consegna|null|none"
 aq authenticated "$RIDER1" "select public.push_location('$OP1', 40.29, 18.13, 12, 90, 5);"; ok_rc "(p) il rider invia la posizione"
-aq authenticated "$CUST4" "select (t->'rider'->>'lat') || '|' || (t->'rider'->>'lng') || '|' || (t->'rider'->>'accuracy_m') || '|' || (t::text ~ '$RIDER1')::text from public.my_order_tracking('$OP1') t"
-eq_out "(p) il cliente segue il rider, senza il suo id" "40.29|18.13|12|false"
+aq authenticated "$CUST4" "select (t->'rider'->>'lat') || '|' || (t->'rider'->>'lng') || '|' || (t->'rider'->>'accuracy_m') || '|' || (t::text ~ '$RIDER1')::text || '|' || coalesce(t->>'reason', 'null') from public.my_order_tracking('$OP1') t"
+eq_out "(p) il cliente segue il rider, senza il suo id (unica consegna, posizione recente: reason null)" "40.29|18.13|12|false|null"
 aq authenticated "$CUST4" "select rider_assigned from public.my_order('$OP1')"; eq_out "(p) my_order: rider assegnato" t
 aq authenticated "$CUST4" "select count(*) from public.rider_locations"; eq_out "(p) il cliente non legge la tabella delle posizioni" 0
 aq authenticated "$CUST2" "select public.my_order_tracking('$OP1')"; err "(p) un altro cliente non segue la consegna" P0001 order_not_found

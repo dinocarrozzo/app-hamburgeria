@@ -51,7 +51,7 @@ Piano: `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`. Ramo `fase2-app
 
 | Blocco | Stato |
 |---|---|
-| A Backend per il cliente (0019 letture: `my_orders`, `my_order`, `my_order_tracking`, `loyalty_program`, `public_campaigns`; policy `rider_locations` senza ramo cliente; 0020: `set_marketing_consent`, `export_my_data`, `delete_my_account`; `send-push` con APNs) | parte SQL implementata, in revisione (0019–0020; pgTAP 17_customer_app 115, 18_customer_privacy 105, 11 aggiornato 206, suite 19/19 con 2973 asserzioni; e2e-sql 381 con sezione (p) e 2 corse reali sul blocco del profilo; mutazioni 0019 28/29, 0020 37/38, e2e 2/2, le sopravvissute equivalenti motivate; scelte in decisions §20). Da fare: A3 `send-push` APNs; verifica su staging di `delete_my_account` su `auth.users` |
+| A Backend per il cliente (0019 letture: `my_orders`, `my_order`, `my_order_tracking`, `loyalty_program`, `public_campaigns`; policy `rider_locations` senza ramo cliente; 0020: `set_marketing_consent`, `export_my_data`, `delete_my_account`; `send-push` con APNs) | parte SQL implementata, round di correzioni fatto, in revisione (0019–0020; pgTAP 17_customer_app 129, 18_customer_privacy 137, suite 19/19 con 3031 asserzioni; e2e-sql 383; mutazioni primo giro 0019 28/29, 0020 37/38, e2e 2/2; round di correzioni 35/35; scelte in decisions §20 e §20.1). Da fare: A3 `send-push` APNs; verifica su staging di `delete_my_account` su `auth.users` |
 | B Scheletro `apps/customer`, accesso (codice email), tema, navigazione e collegamenti | da fare |
 | C Home, menu per sede, novità, promozioni, fedeltà | da fare |
 | D Carrello, checkout (idempotenza), ordini in tempo reale | da fare |

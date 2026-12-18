@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(377);
+select plan(384);
 
 -- ===========================================================================
 -- Promozioni e avvisi ai clienti (0015): campaigns, consent_log, anteprima, invio con limite
@@ -636,25 +636,36 @@ select is(test_h.consents('c1') || '/' || test_h.consents('c2') || '/' || test_h
 delete from public.consent_log;
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c4';
-select lives_ok($$select public.register_push_token('tok-c4', 'android', 'customer', true)$$, 'c4 registra un token con consenso');
-select is(test_h.consents('c4'), 'marketing:true:-:tok-c4', 'concessione registrata (versione dell''informativa non impostata)');
+-- dal 0020 il consenso si CONCEDE solo con set_marketing_consent (versione pubblicata); il ritiro
+-- resta possibile anche da register_push_token
+select lives_ok($$select public.register_push_token('tok-c4', 'android', 'customer')$$, 'c4 registra un token (senza consenso)');
+select is(test_h.consents('c4'), '', 'token senza consenso: nessuna riga');
+select throws_ok($$select public.register_push_token('tok-c4', 'android', 'customer', true)$$, 'P0001', 'invalid_request', 'register_push_token con consenso true -> invalid_request');
+select throws_ok($$select public.set_marketing_consent('tok-c4', true, 'informativa-2026-12')$$, 'P0001', 'invalid_policy_version',
+  'nessuna versione pubblicata: concessione rifiutata');
 set local app.settings.marketing_policy_version = 'informativa-2026-12';
-select lives_ok($$select public.register_push_token('tok-c4', 'android', 'customer', true)$$, 'c4 riconferma il consenso');
+select lives_ok($$select public.set_marketing_consent('tok-c4', true, 'informativa-2026-12')$$, 'c4 concede il consenso con la versione pubblicata');
 select lives_ok($$select public.register_push_token('tok-c4', 'android', 'customer', null)$$, 'c4 rinnova il token senza indicare il consenso');
-select is(test_h.consents('c4'), 'marketing:true:-:tok-c4', 'nessun cambiamento: nessuna riga nuova');
-select lives_ok($$select public.register_push_token('tok-c4', 'android', 'customer', false)$$, 'c4 ritira il consenso');
-select is(test_h.consents('c4'), 'marketing:true:-:tok-c4,marketing:false:informativa-2026-12:tok-c4', 'ritiro registrato con la versione dell''informativa');
-select is(test_h.nrows($$update public.push_tokens set marketing_consent = true where token = 'tok-c4'$$), 1::bigint, 'c4 riconcede il consenso dalla tabella');
-select is(test_h.nrows($$insert into public.push_tokens (user_id, token, platform, app, marketing_consent) values (auth.uid(), 'tok-c4b', 'ios', 'customer', true)$$), 1::bigint,
-  'c4 inserisce un secondo token con consenso dalla tabella');
+select is(test_h.consents('c4'), 'marketing:true:informativa-2026-12:tok-c4', 'concessione registrata una volta; il rinnovo non scrive');
+select lives_ok($$select public.register_push_token('tok-c4', 'android', 'customer', false)$$, 'c4 ritira il consenso da register_push_token');
+select is(test_h.consents('c4'), 'marketing:true:informativa-2026-12:tok-c4,marketing:false:informativa-2026-12:tok-c4', 'ritiro registrato con la versione dell''informativa');
+select throws_ok($$update public.push_tokens set marketing_consent = true where token = 'tok-c4'$$, '42501', 'permission denied for table push_tokens', 'c4: consenso dalla tabella negato');
+select throws_ok($$insert into public.push_tokens (user_id, token, platform, app, marketing_consent) values (auth.uid(), 'tok-c4b', 'ios', 'customer', true)$$, '42501',
+  'permission denied for table push_tokens', 'c4: INSERT con consenso dalla tabella negato');
+select lives_ok($$select public.set_marketing_consent('tok-c4', true, 'informativa-2026-12')$$, 'c4 riconcede il consenso');
+select is(test_h.nrows($$insert into public.push_tokens (user_id, token, platform, app) values (auth.uid(), 'tok-c4b', 'ios', 'customer')$$), 1::bigint,
+  'c4 inserisce un secondo token (senza consenso) dalla tabella');
+select lives_ok($$select public.set_marketing_consent('tok-c4b', true, 'informativa-2026-12')$$, 'c4 concede il consenso sul secondo token');
 select is(test_h.nrows($$update public.push_tokens set token = 'tok-c4c' where token = 'tok-c4b'$$), 1::bigint, 'c4 aggiorna solo il token (consenso invariato)');
-select is(test_h.consents('c4'), 'marketing:true:-:tok-c4,marketing:false:informativa-2026-12:tok-c4,marketing:true:informativa-2026-12:tok-c4,marketing:true:informativa-2026-12:tok-c4c',
-  'consenso dalla tabella registrato (update e insert); il cambio del solo token non scrive');
+select is(test_h.consents('c4'), 'marketing:true:informativa-2026-12:tok-c4,marketing:false:informativa-2026-12:tok-c4,marketing:true:informativa-2026-12:tok-c4,marketing:true:informativa-2026-12:tok-c4c',
+  'concessioni registrate su entrambi i token; il cambio del solo token non scrive');
 -- un altro utente prende il dispositivo: chi riceve il token senza indicare il consenso non lo eredita
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
 select lives_ok($$select public.register_push_token('tok-c4', 'android', 'customer', null)$$, 'c2 prende il dispositivo di c4 senza consenso');
 select is(test_h.consents('c2'), '', 'nuovo proprietario senza consenso: nessuna riga');
-select lives_ok($$select public.register_push_token('tok-c4c', 'ios', 'customer', true)$$, 'c2 prende l''altro dispositivo con consenso esplicito');
+select lives_ok($$select public.register_push_token('tok-c4c', 'ios', 'customer')$$, 'c2 prende l''altro dispositivo');
+select is(test_h.consents('c2'), '', 'nuovo proprietario: il consenso di c4 non passa a c2');
+select lives_ok($$select public.set_marketing_consent('tok-c4c', true, 'informativa-2026-12')$$, 'c2 concede il consenso sul dispositivo preso');
 select is(test_h.consents('c2'), 'marketing:true:informativa-2026-12:tok-c4c', 'nuovo proprietario con consenso: concessione registrata per c2');
 select is(test_h.ncons('c4'), 4::bigint, 'le righe di c4 restano (lo spostamento del dispositivo non è un ritiro)');
 select lives_ok($$select public.unregister_push_token('tok-c4c')$$, 'c2 esce (token cancellato)');
