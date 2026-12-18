@@ -7,17 +7,20 @@
 -- errori P0001 con il codice nudo, stable (leggono soltanto). EXECUTE revocato a PUBLIC, anon,
 -- authenticated e service_role e poi concesso solo dove serve: authenticated per i dati del
 -- cliente, anon e authenticated per i dati pubblici (fedeltà, campagne).
--- Il cliente non riceve MAI rider_id, nome o telefono del rider, né colonne interne
+-- TRAMITE QUESTE RPC il cliente non riceve rider_id, nome o telefono del rider, né colonne interne
 -- (idempotency_key, last_alert_at, near_notified_at, rider_shift_id, paid_with, segmento,
--- conteggi, autore delle campagne): decisions §15.1 M6, piano D5.
+-- conteggi, autore delle campagne): piano D5. Attenzione: la RLS di orders (0003) gli lascia
+-- ancora leggere la PROPRIA riga intera con SELECT diretta e Realtime, rider_id compreso: rischio
+-- accettato (UUID opaco, profili dei rider non leggibili), decisions §15.1 M6 e §20. L'app usa
+-- solo le RPC e tratta gli eventi Realtime di orders come semplice segnale.
 
 -- ---------------------------------------------------------------------------
 -- Ordini di un utente nel formato dell'app (interna, condivisa da my_orders, my_order ed
 -- export_my_data di 0020). Filtri: user_id = p_uid (sempre), id = p_order_id se indicato,
 -- cursore (p_before, p_before_id) se indicato, al massimo p_limit righe (null = tutte).
--- Ordinamento created_at desc, id desc: stabile anche a parità di created_at. Con p_before_id il
--- cursore è la coppia (created_at, id), così la pagina successiva non perde ordini con lo stesso
--- created_at; senza, vale solo created_at < p_before (come nel piano).
+-- Ordinamento created_at desc, id desc: stabile anche a parità di created_at. Il cursore è sempre
+-- la coppia (created_at, id) dell'ultima riga ricevuta, così la pagina successiva non perde
+-- ordini con lo stesso created_at (my_orders richiede i due valori insieme).
 -- items = righe nell'ordine di position: {product_name, quantity, unit_price, addons,
 -- removed_ingredients, is_reward} (product_id non c'è: un prodotto cancellato non conta).
 -- rider_assigned = rider_id is not null: l'unico segno del rider che il cliente vede.
@@ -42,9 +45,7 @@ language sql stable set search_path = '' as $$
     join public.locations l on l.id = o.location_id
    where o.user_id = p_uid
      and (p_order_id is null or o.id = p_order_id)
-     and (p_before is null
-          or (p_before_id is null and o.created_at < p_before)
-          or (p_before_id is not null and (o.created_at, o.id) < (p_before, p_before_id)))
+     and (p_before is null or (o.created_at, o.id) < (p_before, p_before_id))
    order by o.created_at desc, o.id desc
    limit p_limit
 $$;
@@ -52,8 +53,9 @@ revoke all on function public.customer_orders(uuid, uuid, int, timestamptz, uuid
 
 -- ---------------------------------------------------------------------------
 -- Ordini del cliente, dal più recente. Errori (in quest'ordine): not_authenticated;
--- invalid_request (p_limit null o fuori 1..50; p_before_id senza p_before).
--- Paginazione: passare created_at e id dell'ultima riga ricevuta come p_before e p_before_id.
+-- invalid_request (p_limit null o fuori 1..50; p_before e p_before_id non entrambi presenti o
+-- entrambi assenti). Paginazione: passare created_at e id dell'ultima riga ricevuta come p_before
+-- e p_before_id (created_at così come è arrivato, senza riconvertirlo: precisione al microsecondo).
 -- ---------------------------------------------------------------------------
 create function public.my_orders(p_limit int default 20, p_before timestamptz default null, p_before_id uuid default null)
 returns table (id uuid, location_id uuid, location_name text, type public.order_type, status public.order_status,
@@ -68,13 +70,15 @@ begin
   if v_uid is null then
     raise exception using errcode = 'P0001', message = 'not_authenticated';
   end if;
-  if p_limit is null or p_limit not between 1 and 50 or (p_before_id is not null and p_before is null) then
+  if p_limit is null or p_limit not between 1 and 50 or (p_before is null) <> (p_before_id is null) then
     raise exception using errcode = 'P0001', message = 'invalid_request';
   end if;
   return query select * from public.customer_orders(v_uid, null, p_limit, p_before, p_before_id);
 end $$;
 revoke all on function public.my_orders(int, timestamptz, uuid) from public, anon, authenticated, service_role;
 grant execute on function public.my_orders(int, timestamptz, uuid) to authenticated;
+-- indice per l'elenco del cliente (filtro user_id, ordinamento e cursore (created_at, id))
+create index if not exists orders_user_created_idx on public.orders (user_id, created_at desc, id desc);
 
 -- ---------------------------------------------------------------------------
 -- Un ordine del cliente (stesse colonne). Errori: not_authenticated; order_not_found se l'ordine
@@ -105,17 +109,27 @@ grant execute on function public.my_order(uuid) to authenticated;
 -- ---------------------------------------------------------------------------
 -- Tracciamento di un ordine del cliente:
 --   {order_id, status, type, promised_time, dest: {lat, lng} | null,
---    rider: {lat, lng, accuracy_m, heading, recorded_at} | null}
--- rider solo se l'ordine è 'in_consegna', ha un rider e la riga di rider_locations è dello STESSO
--- rider (difesa: una riga orfana di un altro rider non si mostra). Mai rider_id, nome, telefono o
--- velocità. Errori: not_authenticated; order_not_found (inesistente o altrui).
+--    rider: {lat, lng, accuracy_m, heading, recorded_at} | null,
+--    reason: null | 'other_delivery_first' | 'stale' | 'none'}
+-- rider valorizzato (e reason null) solo se valgono TUTTE queste condizioni:
+--   - l'ordine è 'in_consegna' e ha un rider;
+--   - il rider non ha ALTRE consegne 'in_consegna': altrimenti la sua posizione mostrerebbe dove
+--     si ferma da altri clienti -> reason 'other_delivery_first' per tutti i clienti coinvolti
+--     (l'app: «il rider ha un'altra consegna prima della tua»);
+--   - la riga di rider_locations è dello STESSO rider (una riga orfana conta come assente) e ha
+--     al massimo 5 minuti; più vecchia -> reason 'stale' («posizione non aggiornata»);
+-- negli altri casi rider null e reason 'none' (ordine non in consegna, senza rider o senza
+-- posizione). Mai rider_id, nome, telefono o velocità.
+-- Errori: not_authenticated; order_not_found (inesistente o altrui).
 -- ---------------------------------------------------------------------------
 create function public.my_order_tracking(p_order_id uuid) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
   v_uid uuid := auth.uid();
   v_order public.orders%rowtype;
+  v_loc public.rider_locations%rowtype;
   v_rider jsonb;
+  v_reason text := 'none';
 begin
   if v_uid is null then
     raise exception using errcode = 'P0001', message = 'not_authenticated';
@@ -125,11 +139,22 @@ begin
     raise exception using errcode = 'P0001', message = 'order_not_found';
   end if;
   if v_order.status = 'in_consegna' and v_order.rider_id is not null then
-    select jsonb_build_object('lat', l.lat, 'lng', l.lng, 'accuracy_m', l.accuracy_m, 'heading', l.heading,
-                              'recorded_at', l.recorded_at)
-      into v_rider
-      from public.rider_locations l
-     where l.order_id = v_order.id and l.rider_id = v_order.rider_id;
+    if exists (select 1 from public.orders o2
+                where o2.rider_id = v_order.rider_id and o2.status = 'in_consegna' and o2.id <> v_order.id) then
+      v_reason := 'other_delivery_first';
+    else
+      select * into v_loc from public.rider_locations l
+       where l.order_id = v_order.id and l.rider_id = v_order.rider_id;
+      if found then
+        if v_loc.recorded_at < now() - interval '5 minutes' then
+          v_reason := 'stale';
+        else
+          v_reason := null;
+          v_rider := jsonb_build_object('lat', v_loc.lat, 'lng', v_loc.lng, 'accuracy_m', v_loc.accuracy_m,
+                                        'heading', v_loc.heading, 'recorded_at', v_loc.recorded_at);
+        end if;
+      end if;
+    end if;
   end if;
   return jsonb_build_object(
     'order_id', v_order.id,
@@ -138,7 +163,8 @@ begin
     'promised_time', v_order.promised_time,
     'dest', case when v_order.dest_lat is not null and v_order.dest_lng is not null
                  then jsonb_build_object('lat', v_order.dest_lat, 'lng', v_order.dest_lng) end,
-    'rider', v_rider);
+    'rider', v_rider,
+    'reason', v_reason);
 end $$;
 revoke all on function public.my_order_tracking(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.my_order_tracking(uuid) to authenticated;
