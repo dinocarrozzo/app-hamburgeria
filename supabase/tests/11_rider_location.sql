@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(203);
+select plan(206);
 
 -- ===========================================================================
 -- Posizione del rider in tempo reale (0013): rider_locations, push_location, avviso "rider
@@ -69,6 +69,8 @@ create function test_h.loc(n int) returns text language sql stable security defi
       || coalesce(l.speed_mps::text, '-') || '|' || right(l.rider_id::text, 2) || '|' || trim_scale(extract(epoch from now() - l.recorded_at))
     from public.rider_locations l where l.order_id = test_h.oid(n)
 $$;
+create function test_h.loc_lat(n int) returns text language sql stable security definer as
+$$ select lat::text from public.rider_locations where order_id = test_h.oid(n) $$;
 create function test_h.nloc() returns bigint language sql stable security definer as $$ select count(*) from public.rider_locations $$;
 create function test_h.has_loc(n int) returns boolean language sql stable security definer as
 $$ select exists (select 1 from public.rider_locations where order_id = test_h.oid(n)) $$;
@@ -325,7 +327,7 @@ select lives_ok(format('select public.push_location(%L, 40.3051, 18.1342)', test
 select is(test_h.near(3) || test_h.near_at(3), array['null'], 'posizione ignorata dal limite di frequenza: nessun avviso');
 
 -- ===========================================================================
--- RLS: cliente dell'ordine, staff della sede, admin, rider assegnato
+-- RLS: staff della sede, admin, rider assegnato (il cliente dal 0019 solo con my_order_tracking)
 -- ===========================================================================
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select is((select array_agg(order_id order by order_id) from public.rider_locations),
@@ -337,11 +339,15 @@ select throws_ok('delete from public.rider_locations', '42501', 'permission deni
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
 select is((select count(*) from public.rider_locations), 0::bigint, 'un altro rider non legge posizioni');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
-select is((select array_agg(order_id order by order_id) from public.rider_locations),
-  (select array_agg(x order by x) from unnest(array[test_h.oid(1), test_h.oid(3)]) x), 'c1 legge solo le posizioni dei propri ordini (1 e 3)');
+-- Fase 2 (0019, piano D5): il cliente non legge più la tabella (la riga contiene rider_id); la
+-- posizione gli arriva solo da my_order_tracking, senza rider_id.
+select is((select count(*) from public.rider_locations), 0::bigint, 'c1 non legge rider_locations dalla tabella (nemmeno i propri ordini)');
+select is(coalesce(public.my_order_tracking(test_h.oid(1)) -> 'rider' ->> 'lat', '-') || '|' || coalesce(public.my_order_tracking(test_h.oid(3)) -> 'rider' ->> 'lat', '-'),
+  coalesce(test_h.loc_lat(1), 'assente') || '|' || coalesce(test_h.loc_lat(3), 'assente'), 'c1 legge la posizione dei propri ordini (1 e 3) da my_order_tracking (l''ordine 2 di c2 dà order_not_found, test 17)');
 select throws_ok('update public.rider_locations set lat = 41', '42501', 'permission denied for table rider_locations', 'cliente: UPDATE diretto negato');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
-select is((select array_agg(order_id) from public.rider_locations), array[test_h.oid(2)], 'c2 legge solo la posizione del proprio ordine (2)');
+select is((select count(*) from public.rider_locations), 0::bigint, 'c2 non legge rider_locations dalla tabella');
+select is(coalesce(public.my_order_tracking(test_h.oid(2)) -> 'rider' ->> 'lat', '-'), coalesce(test_h.loc_lat(2), 'assente'), 'c2 legge la posizione del proprio ordine (2) da my_order_tracking');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select is((select count(*) from public.rider_locations), 3::bigint, 'staff Lequile legge le posizioni della sede');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e2';
@@ -399,7 +405,8 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select is((select count(*) from public.rider_locations where order_id = test_h.oid(3)), 0::bigint,
   'l''ex rider (r1, che l''aveva rilasciata) non legge la posizione del nuovo rider');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
-select is((select count(*) from public.rider_locations where order_id = test_h.oid(3)), 1::bigint, 'il cliente legge la posizione del nuovo rider');
+select is((select count(*) from public.rider_locations where order_id = test_h.oid(3)), 0::bigint, 'il cliente non legge la tabella');
+select is(public.my_order_tracking(test_h.oid(3)) -> 'rider' ->> 'lat', '40.3051', 'il cliente legge la posizione del nuovo rider da my_order_tracking');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select lives_ok(format('select public.set_order_status(%L, ''completato'')', test_h.oid(3)), 'lo staff completa l''ordine 3 dal pannello');
 select is(test_h.has_loc(3), false, 'completato dallo staff: posizione cancellata');

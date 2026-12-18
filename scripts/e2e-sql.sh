@@ -634,8 +634,11 @@ aq authenticated "$CUST" "select public.push_location('$OR6', 40.29, 18.13);"; e
 aq anon "" "select public.push_location('$OR6', 40.29, 18.13);"; err "(n) anon: push_location negato" 42501 "permission denied for function push_location"
 aq authenticated "$RIDER1" "select public.push_location('$OR6', 40.29, 18.13, 8, 45, 6.5); select public.push_location('$OR6', 40.295, 18.132);"
 ok_rc "(n) rider 1 invia la posizione (lontano) e subito dopo una seconda: nessun errore"
-aq authenticated "$CUST" "select lat || '|' || lng || '|' || accuracy_m || '|' || heading || '|' || speed_mps from public.rider_locations where order_id='$OR6'"
-eq_out "(n) il cliente legge la posizione; la seconda (meno di 3 s) è stata ignorata" "40.29|18.13|8|45|6.5"
+sq "select lat || '|' || lng || '|' || accuracy_m || '|' || heading || '|' || speed_mps from public.rider_locations where order_id='$OR6'"
+eq_out "(n) posizione salvata; la seconda (meno di 3 s) è stata ignorata" "40.29|18.13|8|45|6.5"
+aq authenticated "$CUST" "select count(*) from public.rider_locations"; eq_out "(n) il cliente non legge la tabella delle posizioni (0019)" 0
+aq authenticated "$CUST" "select (t->'rider'->>'lat') || '|' || (t->'rider'->>'lng') || '|' || (t->'rider'->>'accuracy_m') || '|' || (t->'rider'->>'heading') || '|' || (t ? 'rider_id')::text || '|' || (t->'rider' ? 'rider_id')::text from public.my_order_tracking('$OR6') t"
+eq_out "(n) il cliente legge la posizione da my_order_tracking, senza rider_id" "40.29|18.13|8|45|false|false"
 aq authenticated "$CUST2" "select count(*) from public.rider_locations"; eq_out "(n) un altro cliente non legge la posizione" 0
 aq authenticated "$STAFF_LEC" "select count(*) from public.rider_locations"; eq_out "(n) lo staff di un'altra sede non legge la posizione" 0
 aq authenticated "$STAFF_LEQ" "select count(*) from public.rider_locations where order_id='$OR6'"; eq_out "(n) lo staff della sede legge la posizione" 1
