@@ -42,6 +42,8 @@ supabase/
   functions/         # Edge Function send-push (Deno) + _shared
 apps/admin/          # pannello Flutter (web + app Android dei tablet, apps/admin/android): ordini,
                      # menu, fedeltà, novità, promozioni, rider e report, mappa consegne
+apps/customer/       # app clienti «Mister D BigBurgers» (Android it.hamburgeria.app, iOS, web solo
+                     # per sviluppo): Fase 2, vedi «9c. App clienti»
 scripts/             # setup-env.sh, test-db.sh, e2e-sql.sh, lib/pg-local.sh, gen-new-order-sound.py
 docs/superpowers/    # specifiche, piano, progress.md e decisions.md (decisions.md è vincolante)
 ```
@@ -59,6 +61,7 @@ cd apps/admin && flutter build web --release \
   --dart-define=SUPABASE_URL=https://<ref>.supabase.co --dart-define=SUPABASE_ANON_KEY=<anon-key>
 cd apps/admin && flutter build apk --release \
   --dart-define=SUPABASE_URL=https://<ref>.supabase.co --dart-define=SUPABASE_ANON_KEY=<anon-key>
+cd apps/customer && flutter analyze && flutter test   # app clienti (vedi «9c. App clienti»)
 ```
 
 Flutter vive in `/opt/flutter`: `export PATH="$PATH:/opt/flutter/bin"` (o riaprire la shell di login).
@@ -469,6 +472,60 @@ la chiave definitiva, comportamento con l'ottimizzazione batteria.
       riavvio. Verifica: tieni il tablet offline più di 23 minuti, ridai la rete, riapri l'app → token registrato.
 - [ ] Notte con schermo spento e ottimizzazione batteria disattivata: le push del mattino arrivano.
 
+## 9c. App clienti («Mister D BigBurgers», Fase 2)
+
+App Flutter in `apps/customer` per i clienti: Android (`it.hamburgeria.app`), iOS (bundle
+`it.hamburgeria.app`) e web **solo per sviluppo e prova**. Nome mostrato: «Mister D BigBurgers».
+Stato: Blocco B (scheletro, accesso, tema, navigazione, collegamenti `hamburgeria://`, registrazione
+del token push); menu, carrello, ordini, tracciamento e profilo completo arrivano nei Blocchi C–E
+(piano `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in decisions §22).
+
+**Configurazione (solo `--dart-define`, mai la service role key):**
+
+| Nome | Obbligatoria | Cosa |
+|---|---|---|
+| `SUPABASE_URL` | sì | `https://<ref>.supabase.co` |
+| `SUPABASE_ANON_KEY` | sì | chiave anon/pubblicabile |
+| `MAP_TILE_URL` | no | tessere della mappa del rider (Blocco E); senza, nessuna mappa |
+| `MAP_TILE_ATTRIBUTION` | no | attribuzione del fornitore di mappe |
+
+Senza le due obbligatorie (o con un indirizzo non valido) l'app mostra «L'app non è configurata».
+
+**Eseguire e costruire:**
+
+```bash
+export PATH=/opt/flutter/bin:$PATH
+cd apps/customer
+flutter analyze && flutter test                       # anche: TZ=Europe/Rome flutter test
+flutter run -d chrome \
+  --dart-define=SUPABASE_URL=https://<ref>.supabase.co --dart-define=SUPABASE_ANON_KEY=<anon-key>
+flutter build web --release --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
+flutter build apk --debug   --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
+flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
+```
+
+- **Firebase (push):** come per i tablet (§6), ma nella console Firebase si aggiunge una **nuova app
+  Android** `it.hamburgeria.app` nello **stesso progetto**; il suo `google-services.json` va in
+  `apps/customer/android/app/` (ignorato da git; c'è `google-services.json.example` con valori finti).
+  Senza il file l'app si compila e funziona **senza push**. iOS: `GoogleService-Info.plist` in
+  `apps/customer/ios/Runner/` (ignorato da git) e chiave APNs in Firebase (Blocco F).
+- **Firma Android di rilascio:** come §9b, con `apps/customer/android/key.properties` (senza, l'APK di
+  rilascio è firmato con la chiave di debug e **non** va distribuito). Usare una chiave diversa da
+  quella dell'app di gestione è consigliato.
+- **iOS:** la cartella `ios/` è pronta (bundle, schema `hamburgeria`, notifiche in background, testo del
+  permesso di posizione) ma **senza firma**: la compilazione richiede un Mac con Xcode o un servizio di
+  build (Blocco F).
+- **Canali delle notifiche Android** creati all'avvio: «Ordini» (`orders`, importanza alta),
+  «Promozioni» (`promotions`) e «Avvisi del locale» (`info`, predefinito di FCM), con il suono di
+  sistema; gli id coincidono con `push_templates.ts`.
+- **Accesso con codice di 6 cifre (D11):** in Supabase → Authentication → **Email Templates** i modelli
+  «Confirm signup» e «Reset password» devono contenere il codice `{{ .Token }}` (non solo il link),
+  per esempio: «Il tuo codice per Mister D BigBurgers è {{ .Token }}. Scade tra un'ora.». Senza questa
+  modifica arrivano solo link che l'app non usa. Conferma email attiva, password minima 8 caratteri.
+  Per i clienti veri serve un **SMTP personalizzato** (il servizio integrato invia pochissime email).
+- **Logo e colori provvisori:** il logo è un segnaposto testuale (`lib/brand.dart`, `BrandWordmark`),
+  la palette è carbone e arancio (`lib/theme.dart`, `BrandColors`): si sostituiscono in un punto solo.
+
 ## 10. Note operative
 
 - **Tablet:** fuso orario `Europe/Rome`; si usa l'app Android (sezione 9b). In alternativa resta il
@@ -569,6 +626,14 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] Se nei log di `send-push` compare `circuit breaker open`, controlla progetto Firebase e `FIREBASE_SERVICE_ACCOUNT` (deve essere lo stesso progetto del `google-services.json` dell'app).
 - [ ] Un token non valido viene cancellato da `send-push` (`UNREGISTERED`) e un guasto transitorio di FCM porta a un ritento (`attempts`, `next_attempt_at` in `notifications_outbox`).
 - [ ] Un ordine creato con `app.settings.*` vuote non dà errori e il messaggio resta in coda fino alla configurazione.
+
+**App clienti (Fase 2, Blocco B)**
+- [ ] Modelli email «Confirm signup» e «Reset password» con `{{ .Token }}` (§9c): la registrazione dall'app riceve un codice di 6 cifre, lo accetta e l'utente risulta collegato; il recupero password con codice imposta la nuova password.
+- [ ] Registrazione con un'email già confermata → «Questa email è già registrata…»; recupero con un'email inesistente → stesso messaggio neutro di un'email esistente.
+- [ ] `profiles.full_name` e `profiles.phone` del nuovo cliente valorizzati dai metadati (`handle_new_user`).
+- [ ] App clienti Android con il `google-services.json` di `it.hamburgeria.app`: dopo l'accesso compare una riga in `push_tokens` con `app = 'customer'` e `marketing_consent = false`; «Esci» la cancella prima dell'uscita.
+- [ ] Impostazioni di Android → app «Mister D BigBurgers» → Notifiche: canali «Ordini», «Promozioni», «Avvisi del locale».
+- [ ] Un collegamento `hamburgeria://menu` aperto da un'altra app (es. `adb shell am start -a android.intent.action.VIEW -d "hamburgeria://menu"`) apre il menu; un collegamento non valido apre la home.
 
 ## 12. Limiti noti e passi successivi
 
