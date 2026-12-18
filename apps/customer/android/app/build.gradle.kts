@@ -16,15 +16,26 @@ if (googleServicesJson.exists()) {
     logger.lifecycle("google-services.json assente: build senza Firebase (push disattivate).")
 }
 
-// Firma di rilascio: android/key.properties (mai nel repository, vedi README). Se manca,
-// la build di rilascio usa la chiave di debug (così `flutter build apk --release` funziona
-// ovunque, ma quell'APK NON va distribuito come aggiornamento definitivo).
+// Firma di rilascio: android/key.properties (mai nel repository, vedi README). Se manca, la
+// build di RILASCIO si ferma con un messaggio chiaro (un APK firmato con la chiave di debug
+// non si può aggiornare con quello vero). Per una prova locale si può forzare con
+// `flutter build apk --release --android-project-arg=allowDebugSigning=true`. La build di
+// debug non cambia.
 val keyPropertiesFile = rootProject.file("key.properties")
 val keyProperties = Properties().apply {
     if (keyPropertiesFile.exists()) keyPropertiesFile.inputStream().use { load(it) }
 }
 val hasReleaseKey = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
     .all { !keyProperties.getProperty(it).isNullOrBlank() }
+val allowDebugSigning = (findProperty("allowDebugSigning") as String?) == "true"
+val releaseRequested = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+if (releaseRequested && !hasReleaseKey && !allowDebugSigning) {
+    throw GradleException(
+        "Build di rilascio senza android/key.properties: crea la chiave di firma come " +
+            "spiegato nel README (\"App clienti\"). Solo per una prova locale: " +
+            "--android-project-arg=allowDebugSigning=true."
+    )
+}
 
 android {
     namespace = "it.hamburgeria.app"

@@ -4,13 +4,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- La posizione "mentre usi l'app" (D16) arriva con il checkout nel Blocco D. -->
 
-    <!-- allowBackup=false: niente copia della sessione nei backup cloud.
-         usesCleartextTraffic=false: solo HTTPS. -->
+    <!-- allowBackup=false e fullBackupContent=false: niente copia della sessione nei backup
+         (fino ad Android 11). dataExtractionRules: lo stesso da Android 12 in poi, anche per
+         il trasferimento tra telefoni. usesCleartextTraffic=false: solo HTTPS. -->
     <application
         android:label="Mister D BigBurgers"
         android:name=".CustomerApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
@@ -44,6 +47,11 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="info" />
+        <!-- Icona monocromatica per le notifiche mostrate da FCM (l'icona dell'app a colori
+             apparirebbe come un quadrato bianco). -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notification" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
