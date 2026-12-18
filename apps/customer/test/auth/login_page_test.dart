@@ -47,8 +47,11 @@ void main() {
     final app = await openLogin(t, auth: auth);
     await t.enterText(find.byKey(const Key('login-email')), 'mario@posta.it');
     await t.enterText(find.byKey(const Key('login-password')), 'segreta123');
+    // Due tocchi nello stesso frame: la guardia interna ne lascia passare uno solo.
+    await t.tap(find.byKey(const Key('login-submit')));
     await t.tap(find.byKey(const Key('login-submit')));
     await t.pump();
+    expect(app.auth.signIns, hasLength(1));
     final button = t.widget<FilledButton>(
         find.descendant(of: find.byKey(const Key('login-submit')), matching: find.byType(FilledButton)));
     expect(button.onPressed, isNull);
