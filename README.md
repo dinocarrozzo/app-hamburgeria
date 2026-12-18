@@ -228,7 +228,7 @@ alter database postgres set "app.settings.functions_url" = 'https://<ref>.supaba
 alter database postgres set "app.settings.webhook_secret" = '<stesso valore di WEBHOOK_SECRET>';
 alter database postgres set "app.settings.unseen_reminder_minutes" = '5';   -- facoltativa: 1..1440, predefinita 5
 alter database postgres set "app.settings.promo_images_base_url" = 'https://<ref>.supabase.co/storage/v1/object/public/promo-images'; -- obbligatoria per le immagini delle campagne
-alter database postgres set "app.settings.marketing_policy_version" = 'informativa-2026-12'; -- da impostare prima di attivare l'app clienti
+alter database postgres set "app.settings.marketing_policy_version" = 'marketing-2026-12-v1'; -- uguale alla prima riga di apps/customer/assets/legal/informativa_marketing.md
 select public.schedule_push_jobs();
 select public.schedule_rider_location_jobs();
 select public.schedule_campaign_jobs();
@@ -262,7 +262,7 @@ select public.schedule_campaign_jobs();
 select vault.create_secret('https://<ref>.supabase.co/functions/v1', 'functions_url');
 select vault.create_secret('<stesso valore di WEBHOOK_SECRET>', 'webhook_secret');
 select vault.create_secret('https://<ref>.supabase.co/storage/v1/object/public/promo-images', 'promo_images_base_url');
-select vault.create_secret('informativa-2026-12', 'marketing_policy_version');
+select vault.create_secret('marketing-2026-12-v1', 'marketing_policy_version');
 select vault.create_secret('5', 'unseen_reminder_minutes');   -- facoltativa
 -- per cambiare un valore: select vault.update_secret(id, '<nuovo valore>') con l'id letto da vault.secrets
 ```
@@ -479,9 +479,10 @@ App Flutter in `apps/customer` per i clienti: Android (`it.hamburgeria.app`), iO
 Stato: Blocco B (scheletro, accesso, tema, navigazione, collegamenti `hamburgeria://`, registrazione
 del token push), Blocco C (home con sede, stato aperto/chiuso e orari, menu per sede, scheda
 prodotto, novità, promozioni, punti e premi) e Blocco D (carrello, cassa per Lequile con consegna o
-asporto, ordini e dettaglio in tempo reale); tracciamento sulla mappa, notifiche e profilo completo
-arrivano nel Blocco E (piano `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in
-decisions §22, §23 e §24).
+asporto, ordini e dettaglio in tempo reale) e Blocco E (tracciamento del rider, notifiche, consenso
+alle promozioni, profilo, esportazione dei dati ed eliminazione dell'account); build iOS e guida
+finale nel Blocco F (piano `docs/superpowers/plans/2026-12-18-fase2-app-clienti.md`, scelte in
+decisions §22–§25).
 
 **Configurazione (solo `--dart-define`, mai la service role key):**
 
@@ -489,7 +490,7 @@ decisions §22, §23 e §24).
 |---|---|---|
 | `SUPABASE_URL` | sì | `https://<ref>.supabase.co` |
 | `SUPABASE_ANON_KEY` | sì | chiave anon/pubblicabile |
-| `MAP_TILE_URL` | no | tessere della mappa del rider (Blocco E); senza, nessuna mappa |
+| `MAP_TILE_URL` | no | tessere della mappa del rider, `https://…/{z}/{x}/{y}.png?key=…` di un fornitore con piano commerciale (es. MapTiler); senza, con un indirizzo non valido o con il server pubblico di OpenStreetMap (non ammesso), nessuna mappa: solo il riquadro «Il rider è in viaggio verso di te» |
 | `MAP_TILE_ATTRIBUTION` | no | attribuzione del fornitore di mappe |
 
 Senza le due obbligatorie (o con un indirizzo non valido) l'app mostra «L'app non è configurata».
@@ -555,6 +556,40 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
   (abilitata in 0004, vedi §7) più un controllo ogni 12 secondi a schermata aperta; «Annulla ordine»
   c'è solo finché l'ordine è «Ricevuto» (`cancel_order`). **Ordine di rilascio delle zone** (§11
   passo 6): migrazione 0021, poi questa app, poi `supabase/menu/lequile_zone_consegna.sql`.
+- **Tracciamento, notifiche, consenso e profilo (Blocco E):**
+  - Nel dettaglio di un ordine «Consegnato al rider» compare il riquadro del rider, letto **solo** da
+    `my_order_tracking` ogni 5 secondi mentre la schermata è visibile: mappa con il rider e il tuo
+    indirizzo (se hai usato la posizione alla cassa), attribuzione «© OpenStreetMap contributors»
+    sempre visibile e cliccabile; «Il rider ha un'altra consegna prima della tua» (il rider porta
+    anche altri ordini: la sua posizione non si mostra), «Posizione non aggiornata», «Il rider è
+    partito: la posizione apparirà a breve», «Posizione non aggiornata da N minuti» (oltre 2 minuti).
+    La chiave del fornitore di mappe finisce nell'app: va limitata dal pannello del fornitore
+    all'app `it.hamburgeria.app` (e al dominio di prova web).
+  - **Notifiche:** il permesso si chiede dopo l'accesso o la registrazione, con una pagina di
+    spiegazione («Attiva le notifiche» / «Non ora», mai all'avvio a freddo); dal profilo si vede lo
+    stato e, se negate, «Apri impostazioni». Toccando una notifica (anche ad app chiusa) si apre
+    l'ordine o la promozione; con l'app aperta compare un banner interno e l'ordine si aggiorna subito.
+  - **Promozioni (consenso):** il testo è in `apps/customer/assets/legal/informativa_marketing.md`
+    (**segnaposto da confermare** con un professionista) e la prima riga ne dà la versione
+    (`versione: marketing-2026-12-v1`). **Sul server `app.settings.marketing_policy_version` deve
+    avere esattamente lo stesso valore** (sezione 5): `set_marketing_consent` accetta un «sì» solo con
+    la versione in vigore, altrimenti l'app dice «L'informativa sulle promozioni è cambiata: aggiorna
+    l'app…». Quando cambia il testo: nuova versione nel file, nuova build dell'app, poi lo stesso
+    valore sul server. L'interruttore è **spento** per impostazione predefinita, si sceglie solo con le
+    notifiche attive (per dispositivo) e dopo un nuovo accesso, se l'ultima scelta era «sì», la home
+    chiede «Vuoi continuare a ricevere le promozioni?» (nulla si riattiva da solo).
+  - **Profilo:** nome e telefono modificabili (email in sola lettura), «Scarica i miei dati» (file
+    `i-miei-dati-hamburgeria.json` da `export_my_data`, con il foglio di condivisione; sul web si
+    scarica), «Elimina account» solo per i clienti (si conferma scrivendo ELIMINA; il token push si
+    annulla prima, poi `delete_my_account`, uscita e pulizia di tutto ciò che l'app ha salvato sul
+    telefono).
+  - **iOS e `send-push` (A3, non fatto):** perché le notifiche arrivino sugli iPhone servono la
+    chiave APNs (.p8) caricata in Firebase (app iOS `it.hamburgeria.app` nello stesso progetto),
+    la capability Push Notifications e `Runner.entitlements` con `aps-environment` (Blocco F) e, in
+    `send-push`, il blocco `apns` del piano A3 (`apns-expiration` = ora + scadenza del tipo,
+    `apns-priority` 10/5, `apns-collapse-id` = tag, `apns-push-type: alert`, `aps.sound` per i tipi
+    d'ordine, `thread-id` = canale, conteggio dei 4000 byte con `apns`). Senza, sugli iPhone le
+    notifiche possono arrivare ma senza scadenza e priorità corrette.
 - **Logo e colori provvisori:** il logo è un segnaposto testuale (`lib/brand.dart`, `BrandWordmark`),
   la palette è carbone e arancio (`lib/theme.dart`, `BrandColors`): si sostituiscono in un punto solo.
 
@@ -689,12 +724,20 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] «Usa la mia posizione» chiede il permesso solo «mentre usi l'app»; negato → messaggio e ordine possibile con il solo indirizzo; le coordinate arrivano sull'ordine (`dest_lat`, `dest_lng`).
 - [ ] «I miei ordini» con più di 20 ordini (utente di prova): «Carica altri» mostra i successivi senza doppioni né buchi.
 
+**App clienti (Fase 2, Blocco E)**
+- [ ] Mappa con `MAP_TILE_URL` reale: ordine di prova «Consegnato al rider» con il rider che invia la posizione (app rider o `push_location` da SQL): marker del rider e dell'indirizzo, attribuzione cliccabile che apre la pagina dei diritti di OpenStreetMap; con un secondo ordine dello stesso rider in consegna compare «Il rider ha un'altra consegna prima della tua»; senza posizioni per 3 minuti «Posizione non aggiornata da 3 minuti»; a consegna completata il riquadro sparisce. Build senza `MAP_TILE_URL`: nessuna mappa e nessuna richiesta di tessere, solo il riquadro testuale.
+- [ ] Dopo la registrazione compare «Vuoi sapere quando il tuo ordine è pronto?»; «Attiva le notifiche» mostra il dialogo di Android 13+/iOS; «Non ora» non lo ripropone. Notifica «Ordine accettato» con orario, «Consegnato al rider», «Il rider è vicino»: arrivano sul canale «Ordini»; toccandole ad app chiusa si apre il dettaglio giusto; con l'app aperta compare il banner e lo stato si aggiorna. Promozione con collegamento diretto toccata ad app chiusa: si apre il prodotto/la promozione.
+- [ ] Consenso: `app.settings.marketing_policy_version` = `marketing-2026-12-v1`; attivando le promozioni dal profilo nasce una riga in `consent_log` con `granted = true` e quella versione, e `push_tokens.marketing_consent = true` per il token del telefono; disattivandole una riga `false`. Con una versione diversa sul server l'app mostra «L'informativa sulle promozioni è cambiata…» e nulla cambia.
+- [ ] «Scarica i miei dati» su Android: si apre il foglio di condivisione con `i-miei-dati-hamburgeria.json` (salvabile in Drive/Download), senza token push né `rider_id`.
+- [ ] «Elimina account» con un ordine in corso → «Hai un ordine in corso…»; dopo la consegna → «Account eliminato», l'utente non è più in `auth.users`, il telefono non riceve più notifiche, carrello e indirizzo ricordato sono spariti.
+- [ ] TalkBack/VoiceOver sul dettaglio in consegna, sul profilo e sull'eliminazione; testo grande del sistema senza tagli.
+
 ## 12. Limiti noti e passi successivi
 
 - **Nessuna schermata per le impostazioni di sede** (orari, consegna, preavviso, `orders_supported`): si usa SQL (sezione 10).
 - **Nessuna app per clienti né per rider**: Fase 2 e 3. Le notifiche ai clienti (`order_accepted`, `order_time_changed`, `order_status`, `rider_near`, campagne) e ai rider (`delivery_available`, `delivery_cancelled`, `delivery_released`) sono già accodate e hanno i testi, ma nessuna app le riceve ancora. **Promemoria Fase 2 (app clienti):** creare i canali Android `orders`, `promotions` e `info` con gli stessi id di `push_templates.ts` (finché mancano Android usa il canale di riserva di FCM); per iOS aggiungere in `send-push` la configurazione APNs (`apns-expiration` per la scadenza, oggi `android.ttl` vale solo su Android; `mutable-content` ed estensione Notification Service per l'immagine); la versione dell'informativa mostrata dovrà arrivare dall'app. **Promemoria Fase 3 (app rider):** canale `deliveries`. Il pannello (Blocco D) ha le sezioni **Promozioni** (solo admin), **Rider** e **Mappa** (staff della propria sede e admin): vedi «Pannello: promozioni, rider e mappa» più sotto.
 - **App Android per i tablet:** le APK (debug e release) si compilano in questo ambiente, ma **nulla è stato provato su un dispositivo** (consegna reale delle push, suono del canale, tocco ad app chiusa, permesso di Android 13, firma con la chiave definitiva): vedi la checklist della sezione 9b. Un tocco su una notifica arrivato a pannello chiuso o prima dell'accesso apre l'ordine al **prossimo accesso di qualunque utente staff/admin entro 2 minuti** (l'avviso è del tablet, non della persona); se l'ordine è di un'altra sede il pannello mostra «Ordine non trovato». Registrazione del token: dopo 5 tentativi falliti (circa 23 minuti) l'app non ritenta più in background; riprova solo quando torna in primo piano, a un nuovo accesso o al riavvio dell'app. Il canale `new_orders` non si può modificare dopo la prima installazione: per cambiare suono serve un nuovo id di canale (app e `push_templates.ts`). L'app usa ancora il token di registrazione FCM (`getToken`, deprecato in `firebase_messaging` 17 a favore degli «installation ID»): `send-push` invia a quel token; il passaggio al nuovo modello richiederà di cambiare insieme app e funzione.
-- **Cancellazione dell'account (0020):** `delete_my_account()` (solo ruolo `customer`; staff, admin e rider → `forbidden`, li gestisce l'admin) rifiuta con `open_orders` se c'è un ordine non concluso, poi anonimizza gli ordini (nome, email, indirizzo, note, nota e coordinate a null, telefono vuoto; restano importi, righe, stato, orari, sede e campi del rider per report e contabilità) e cancella l'utente da `auth.users`: le cascate tolgono profilo, token, punti, registro dei consensi e coda. **Limite noto da verificare su staging:** il proprietario delle funzioni deve poter cancellare da `auth.users` (checklist sezione 11); se non può, la chiamata fallisce per intero e serve il ripiego con Edge Function. Cancellare un utente a mano da Dashboard **non** anonimizza gli ordini: usare la RPC (o, da SQL editor, `select public.anonymize_customer_orders('<id>')` prima, ripetibile). Errori: `open_orders`, `forbidden`, `account_deletion_unavailable` (nulla cambiato). **Dati fuori dal database:** log di autenticazione e delle API di Supabase e backup/PITR conservano i dati per la loro durata di conservazione e non vengono toccati: va detto nell'informativa. Il registro dei consensi si cancella con l'account (alternativa «una riga anonima di prova» da confermare con il titolare, decisions §20.1). Dopo l'eliminazione l'app clienti (Blocco E) deve fare `signOut` e pulire i dati locali (carrello, cache, preferenze).
+- **Cancellazione dell'account (0020):** `delete_my_account()` (solo ruolo `customer`; staff, admin e rider → `forbidden`, li gestisce l'admin) rifiuta con `open_orders` se c'è un ordine non concluso, poi anonimizza gli ordini (nome, email, indirizzo, note, nota e coordinate a null, telefono vuoto; restano importi, righe, stato, orari, sede e campi del rider per report e contabilità) e cancella l'utente da `auth.users`: le cascate tolgono profilo, token, punti, registro dei consensi e coda. **Limite noto da verificare su staging:** il proprietario delle funzioni deve poter cancellare da `auth.users` (checklist sezione 11); se non può, la chiamata fallisce per intero e serve il ripiego con Edge Function. Cancellare un utente a mano da Dashboard **non** anonimizza gli ordini: usare la RPC (o, da SQL editor, `select public.anonymize_customer_orders('<id>')` prima, ripetibile). Errori: `open_orders`, `forbidden`, `account_deletion_unavailable` (nulla cambiato). **Dati fuori dal database:** log di autenticazione e delle API di Supabase e backup/PITR conservano i dati per la loro durata di conservazione e non vengono toccati: va detto nell'informativa. Il registro dei consensi si cancella con l'account (alternativa «una riga anonima di prova» da confermare con il titolare, decisions §20.1). Dopo l'eliminazione l'app clienti (Blocco E) fa `signOut` e pulisce i dati locali (carrello, cache, preferenze), anche se l'uscita fallisce per la rete.
 - **Elementi della specifica non modellati:** rettifica manuale dei punti, sovrapprezzo delle opzioni per sede, indirizzi salvati.
 - **Fedeltà:** l'app legge la regola attiva e i premi con `loyalty_program()` (anche da ospite: modalità, valore, nomi delle categorie; mai id o regole inattive), la tabella `loyalty_rules` resta solo dell'admin; `loyalty_balance` restituisce `int`; i punti usano la categoria **attuale** del prodotto al completamento; un `p_reward_id` malformato fallisce nel client (22P02) prima di arrivare alla funzione.
 - **Zona di consegna non modellata:** il costo di consegna è fisso per sede, senza zone o distanze.
