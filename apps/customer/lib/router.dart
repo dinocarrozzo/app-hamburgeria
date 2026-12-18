@@ -8,6 +8,8 @@ import 'auth/reset_password_page.dart';
 import 'auth/session.dart';
 import 'auth/signup_page.dart';
 import 'auth/verify_code_page.dart';
+import 'cart/cart_page.dart';
+import 'checkout/checkout_page.dart';
 import 'home/home_page.dart';
 import 'home/splash_page.dart';
 import 'legal/privacy_page.dart';
@@ -15,6 +17,7 @@ import 'loyalty/loyalty_page.dart';
 import 'menu/menu_page.dart';
 import 'menu/product_page.dart';
 import 'news/news_pages.dart';
+import 'orders/order_detail_page.dart';
 import 'orders/orders_page.dart';
 import 'profile/profile_page.dart';
 import 'shell/app_shell.dart';
@@ -71,8 +74,9 @@ final appRoutes = <RouteBase>[
     ],
   ),
   GoRoute(path: '/promo/:id', builder: (_, s) => CampaignPage(campaignId: s.pathParameters['id']!)),
-  GoRoute(path: '/cart', builder: (_, _) => const ComingSoonPage(title: 'Carrello')),
-  GoRoute(path: '/checkout', builder: (_, _) => const ComingSoonPage(title: 'Conferma ordine')),
+  // Blocco D: carrello (anche ospiti) e cassa (solo registrati, redirect di accountRedirect).
+  GoRoute(path: '/cart', builder: (_, _) => const CartPage()),
+  GoRoute(path: '/checkout', builder: (_, _) => const CheckoutPage()),
   GoRoute(path: '/loyalty', builder: (_, _) => const LoyaltyPage()),
   StatefulShellRoute.indexedStack(
     builder: (_, _, shell) => AppShell(navigationShell: shell),
@@ -89,7 +93,14 @@ final appRoutes = <RouteBase>[
           path: '/orders',
           builder: (_, _) => const OrdersPage(),
           routes: [
-            GoRoute(path: ':id', builder: (_, _) => const ComingSoonPage(title: 'Ordine')),
+            GoRoute(
+              path: ':id',
+              builder: (_, s) => OrderDetailPage(
+                key: ValueKey(s.pathParameters['id']),
+                orderId: s.pathParameters['id']!,
+                justPlaced: s.uri.queryParameters['placed'] == '1',
+              ),
+            ),
           ],
         ),
       ]),
