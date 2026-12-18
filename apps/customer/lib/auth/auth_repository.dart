@@ -17,15 +17,20 @@ enum SignUpResult {
 
 /// Emette l'id utente solo quando cambia davvero: i rinnovi del token (stesso id) non
 /// devono ricaricare il profilo. [initial] è l'id già noto: il primo evento uguale si scarta.
-/// (Copiato da apps/admin/lib/auth/role_provider.dart.)
+/// Gli errori dello stream (es. un rinnovo del token fallito offline) si scartano qui:
+/// `onAuthStateChange` è un ReplaySubject che li ripete ai nuovi iscritti, e con
+/// `await for` il primo errore chiuderebbe lo stream (nessun login successivo arriverebbe).
+/// (Stessa correzione in apps/admin/lib/auth/role_provider.dart.)
 Stream<String?> distinctUserIds(Stream<String?> raw, {String? initial}) async* {
   var last = initial;
-  await for (final id in raw) {
+  await for (final id in raw.handleError(_ignoreAuthStreamError)) {
     if (id == last) continue;
     last = id;
     yield id;
   }
 }
+
+void _ignoreAuthStreamError(Object _) {}
 
 /// Accesso dei clienti. Nessun tipo Supabase esce da qui: gli errori sono [AuthFailure].
 abstract class AuthRepository {
@@ -72,7 +77,10 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Stream<String?> userIdChanges() => distinctUserIds(
-        rawIdEvents ?? _auth.onAuthStateChange.map((s) => s.session?.user.id),
+        rawIdEvents ??
+            _auth.onAuthStateChange
+                .handleError(_ignoreAuthStreamError)
+                .map((s) => s.session?.user.id),
         initial: currentUserId,
       );
 

@@ -37,14 +37,18 @@ class Profile {
 /// Emette l'id utente solo quando cambia davvero: i rinnovi del token
 /// (stesso id) non devono ricaricare il profilo né smontare il pannello.
 /// [initial] è l'id già noto all'ascoltatore: il primo evento uguale è scartato.
+/// Gli errori dello stream si scartano: `onAuthStateChange` è un ReplaySubject che li
+/// ripete ai nuovi iscritti, e con `await for` il primo errore chiuderebbe lo stream.
 Stream<String?> userIdChanges(Stream<String?> raw, {String? initial}) async* {
   var last = initial;
-  await for (final id in raw) {
+  await for (final id in raw.handleError(_ignoreAuthStreamError)) {
     if (id == last) continue;
     last = id;
     yield id;
   }
 }
+
+void _ignoreAuthStreamError(Object _) {}
 
 abstract class AuthRepository {
   Stream<String?> authUserIdChanges();
@@ -67,7 +71,9 @@ class SupabaseAuthRepository implements AuthRepository {
   @override
   Stream<String?> authUserIdChanges() => userIdChanges(
         rawIdEvents ??
-            _client.auth.onAuthStateChange.map((state) => state.session?.user.id),
+            _client.auth.onAuthStateChange
+                .handleError(_ignoreAuthStreamError)
+                .map((state) => state.session?.user.id),
         initial: currentUserId,
       );
 
