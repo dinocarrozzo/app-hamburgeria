@@ -365,8 +365,10 @@ select throws_ok('select public.public_campaign(null)', 'P0001', 'campaign_not_f
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
 select is((select count(*)::int from public.public_campaigns()), 3, 'cliente: stesse campagne');
-select is((select count(*)::int from public.public_campaigns() c where to_jsonb(c)::text ~ '(segment|recipients|consented|42|500|created_by|status)'), 0,
-  'nessun segmento, conteggio, autore o stato nell''elenco');
+select is((select count(*)::int from public.public_campaigns() c
+             where (select array_agg(k order by k) from jsonb_object_keys(to_jsonb(c)) k) <> array['body', 'deep_link', 'id', 'image_url', 'kind', 'sent_at', 'title']
+                or (to_jsonb(c) - 'id' - 'sent_at')::text ~ '(consented|location_id|"42"|"500")'), 0,
+  'nessun segmento, conteggio, autore o stato nell''elenco (id e date esclusi dal controllo: contengono cifre casuali)');
 select is(public.public_campaign(test_h.cmp(5)) ?| array['segment', 'recipients_count', 'created_by', 'status', 'skipped_recent'], false,
   'public_campaign: nessuna chiave interna');
 set local request.jwt.claim.sub = '';

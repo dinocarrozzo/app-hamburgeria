@@ -887,6 +887,94 @@ sq "select status || '|' || recipients_count || '|' || skipped_recent from publi
 eq_out "(o) corsa 2: D inviata saltando i 2 clienti appena raggiunti da C" "sent|0|2"
 
 # --------------------------------------------------------------------------------------------
+# (p) app clienti (0019-0020): il cliente ordina, legge con my_orders, segue la consegna con
+#     my_order_tracking, esporta i dati, prova a eliminare l'account con un ordine aperto
+#     (open_orders) e lo elimina dopo la consegna. Due corse reali sul blocco del profilo:
+#     place_order tenuta aperta vs delete_my_account (-> open_orders) e delete_my_account tenuta
+#     aperta vs place_order (-> not_authenticated).
+# --------------------------------------------------------------------------------------------
+CUST4=e2e00000-0000-4000-8000-0000000000c4
+sq "insert into auth.users (id, email, raw_user_meta_data) values ('$CUST4', 'cliente4@e2e.invalid', '{\"full_name\":\"Sara Gialli\",\"phone\":\"3405556666\"}');"
+ok_rc "(p) fixture: cliente 4 registrato"
+aq authenticated "$CUST4" "select public.register_push_token('e2e-fcm-token-cliente4','android','customer',null);"; ok_rc "(p) il cliente registra il token senza consenso"
+aq authenticated "$CUST4" "select public.set_marketing_consent('e2e-fcm-token-cliente4', true, 'marketing-2026-12-v1');"; ok_rc "(p) il cliente concede il consenso dall'app"
+sq "select string_agg(granted || ':' || policy_version, ',') from public.consent_log where user_id='$CUST4'"; eq_out "(p) registro con la versione mostrata dall'app" "true:marketing-2026-12-v1"
+aq anon "" "select (public.loyalty_program()->'rule'->>'mode') || '|' || jsonb_array_length(public.loyalty_program()->'rewards')"; eq_out "(p) ospite: regola fedeltà del seed e un premio" "per_euro|1"
+# ordine PO1: 1 Classic 8.00 + 1 Coca-Cola 2.50 = 10.50 + consegna 2.00 = 12.50
+KP1=e2e00000-0000-4000-8000-000000000d01
+po_cust4() { # po_cust4 <chiave>
+  aq authenticated "$CUST4" "select public.place_order(p_idempotency_key => '$1', p_location_id => '$LEQUILE', p_type => 'delivery', p_time_mode => 'asap',
+    p_requested_time => null, p_phone => '340 5556666', p_email => null, p_address => 'Via Gialla 7, Lequile', p_note => 'Senza fretta',
+    p_items => '$ITEMS_R'::jsonb, p_customer_name => null, p_address_notes => 'Piano 2', p_dest_lat => 40.3051, p_dest_lng => 18.1342);"
+}
+po_cust4 "$KP1"; ok_rc "(p) il cliente ordina in consegna"; OP1="$OUT"
+aq authenticated "$CUST4" "select id || '|' || status || '|' || total || '|' || rider_assigned || '|' || jsonb_array_length(items) || '|' || customer_name from public.my_orders()"
+eq_out "(p) my_orders: l'ordine, nuovo, 12.50, nessun rider, 2 righe, nome dal profilo" "$OP1|nuovo|12.50|false|2|Sara Gialli"
+aq authenticated "$CUST2" "select count(*) from public.my_orders() where id='$OP1'"; eq_out "(p) un altro cliente non vede l'ordine" 0
+aq authenticated "$CUST2" "select * from public.my_order('$OP1')"; err "(p) un altro cliente: my_order -> order_not_found" P0001 order_not_found
+aq authenticated "$CUST4" "select public.delete_my_account();"; err "(p) con l'ordine aperto: open_orders" P0001 open_orders
+to_ready "$OP1"; ok_rc "(p) lo staff porta l'ordine a pronto"
+aq authenticated "$CUST4" "select (t->>'status') || '|' || (t->'rider')::text || '|' || (t->'dest'->>'lat') from public.my_order_tracking('$OP1') t"
+eq_out "(p) pronto: nessuna posizione, destinazione presente" "pronto|null|40.3051"
+aq authenticated "$RIDER1" "select public.start_shift() is not null;"; eq_out "(p) rider 1 apre il turno" t
+aq authenticated "$RIDER1" "select public.claim_delivery('$OP1');"; ok_rc "(p) rider 1 prende la consegna"
+aq authenticated "$CUST4" "select (t->>'status') || '|' || (t->'rider')::text from public.my_order_tracking('$OP1') t"; eq_out "(p) in consegna, nessuna posizione ancora" "in_consegna|null"
+aq authenticated "$RIDER1" "select public.push_location('$OP1', 40.29, 18.13, 12, 90, 5);"; ok_rc "(p) il rider invia la posizione"
+aq authenticated "$CUST4" "select (t->'rider'->>'lat') || '|' || (t->'rider'->>'lng') || '|' || (t->'rider'->>'accuracy_m') || '|' || (t::text ~ '$RIDER1')::text from public.my_order_tracking('$OP1') t"
+eq_out "(p) il cliente segue il rider, senza il suo id" "40.29|18.13|12|false"
+aq authenticated "$CUST4" "select rider_assigned from public.my_order('$OP1')"; eq_out "(p) my_order: rider assegnato" t
+aq authenticated "$CUST4" "select count(*) from public.rider_locations"; eq_out "(p) il cliente non legge la tabella delle posizioni" 0
+aq authenticated "$CUST2" "select public.my_order_tracking('$OP1')"; err "(p) un altro cliente non segue la consegna" P0001 order_not_found
+aq authenticated "$CUST4" "select public.delete_my_account();"; err "(p) in consegna: open_orders" P0001 open_orders
+aq authenticated "$RIDER1" "select public.complete_delivery('$OP1', 'pos'); select public.end_shift();"; ok_rc "(p) il rider consegna (POS) e chiude il turno"
+aq authenticated "$CUST4" "select (t->>'status') || '|' || (t->'rider')::text from public.my_order_tracking('$OP1') t"; eq_out "(p) completato: nessuna posizione" "completato|null"
+aq authenticated "$CUST4" "select jsonb_array_length(e->'orders') || '|' || (e->'loyalty'->>'balance') || '|' || jsonb_array_length(e->'devices') || '|' || (e::text ~ 'e2e-fcm-token')::text || '|' || (e->'profile'->>'full_name') from public.export_my_data() e"
+eq_out "(p) esportazione: 1 ordine, 10 punti, 1 dispositivo, nessun token, profilo" "1|10|1|false|Sara Gialli"
+
+# --- corsa 12: place_order di un nuovo ordine tenuta aperta (ha il blocco del profilo) mentre il
+#     cliente chiede l'eliminazione: delete_my_account attende il blocco e poi vede l'ordine
+#     aperto -> open_orders; l'account resta.
+KP2=e2e00000-0000-4000-8000-000000000d02
+bgq race_po1 "$CUST4" "begin;
+select public.place_order(p_idempotency_key => '$KP2', p_location_id => '$LEQUILE', p_type => 'pickup', p_time_mode => 'asap',
+  p_requested_time => null, p_phone => '340 5556666', p_email => null, p_address => null, p_note => null,
+  p_items => '[{\"product_id\":\"$P_FRIES\",\"quantity\":1}]'::jsonb);
+$(hold_until_waiting race_del1)
+commit;"
+until_true "(p) corsa 12: place_order tiene aperta la transazione" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_po1' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgq race_del1 "$CUST4" "select public.delete_my_account();"
+bgwait race_po1; eq_last "(p) corsa 12: l'eliminazione ha atteso il blocco dell'ordine" t
+OP2="$(sed -n 1p "$TMPD/race_po1.out")"
+bgwait race_del1; err "(p) corsa 12: poi vede il nuovo ordine aperto -> open_orders" P0001 open_orders
+sq "select count(*) || '|' || (select status from public.orders where id='$OP2') from auth.users where id='$CUST4'"; eq_out "(p) corsa 12: account intatto, ordine nuovo" "1|nuovo"
+aq authenticated "$CUST4" "select public.cancel_order('$OP2');"; ok_rc "(p) il cliente annulla l'ordine nuovo"
+
+# --- corsa 13: delete_my_account tenuta aperta (ha il blocco del profilo) mentre lo stesso
+#     cliente prova a ordinare: place_order attende e poi non trova più il profilo ->
+#     not_authenticated; nessun ordine nuovo.
+KP3=e2e00000-0000-4000-8000-000000000d03
+bgq race_del2 "$CUST4" "begin;
+select public.delete_my_account();
+$(hold_until_waiting race_po2)
+commit;"
+until_true "(p) corsa 13: delete_my_account tiene aperta la transazione" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'race_del2' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgq race_po2 "$CUST4" "select public.place_order(p_idempotency_key => '$KP3', p_location_id => '$LEQUILE', p_type => 'pickup', p_time_mode => 'asap',
+  p_requested_time => null, p_phone => '340 5556666', p_email => null, p_address => null, p_note => null,
+  p_items => '[{\"product_id\":\"$P_FRIES\",\"quantity\":1}]'::jsonb);"
+bgwait race_del2; eq_last "(p) corsa 13: place_order ha atteso il blocco dell'eliminazione" t
+bgwait race_po2; err "(p) corsa 13: poi place_order -> not_authenticated" P0001 not_authenticated
+sq "select count(*) from public.orders where idempotency_key='$KP3'"; eq_out "(p) corsa 13: nessun ordine creato" 0
+sq "select (select count(*) from auth.users where id='$CUST4') || '|' || (select count(*) from public.profiles where id='$CUST4') || '|' || (select count(*) from public.push_tokens where token='e2e-fcm-token-cliente4') || '|' || (select count(*) from public.consent_log where user_id='$CUST4') || '|' || (select count(*) from public.loyalty_ledger where order_id='$OP1')"
+eq_out "(p) account, profilo, token, consensi e punti cancellati" "0|0|0|0|0"
+sq "select string_agg(coalesce(user_id::text, 'null') || '|' || coalesce(customer_name, 'null') || '|' || phone || '|' || coalesce(address, 'null') || '|' || coalesce(address_notes, 'null') || '|' || coalesce(note, 'null') || '|' || coalesce(dest_lat::text, 'null') || '|' || total || '|' || status, ',' order by created_at) from public.orders where id in ('$OP1', '$OP2')"
+eq_out "(p) ordini anonimizzati, importi e stati intatti" "null|null||null|null|null|null|12.50|completato,null|null||null|null|null|null|3.00|annullato"
+sq "select count(*) from public.orders where id in ('$OP1', '$OP2') and (orders::text ~* '(Sara|Gialli|5556666|Gialla|Piano 2|fretta|cliente4)')"; eq_out "(p) nessun dato personale rimasto sugli ordini" 0
+aq authenticated "$STAFF_LEQ" "select coalesce(customer_name, 'null') || '|' || total || '|' || paid_with from public.shift_report_rows((select rider_shift_id from public.orders where id='$OP1'))"
+eq_out "(p) il report del turno resta leggibile senza il nome" "null|12.50|pos"
+
+# --------------------------------------------------------------------------------------------
 echo
 echo "Risultato: $PASS asserzioni riuscite, $FAIL fallite" | tee -a "$E2E_LOG"
 if [ "$FAIL" -ne 0 ]; then
