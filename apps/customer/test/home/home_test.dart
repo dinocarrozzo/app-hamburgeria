@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:customer/core/rome_time.dart';
 import 'package:customer/menu/menu_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -144,5 +146,27 @@ void main() {
     await t.tap(find.byKey(const Key('loyalty-card')));
     await t.pumpAndSettle();
     expect(app.location, '/loyalty');
+  });
+
+  testWidgets('splash: attende le sedi al massimo 3 secondi, poi la home', (t) async {
+    tall(t);
+    final menu = FakeMenuRepository()..locationsGate = Completer<void>();
+    final app = await pumpCustomerApp(t, menu: menu, settle: false);
+    await t.pump(const Duration(seconds: 2));
+    expect(app.location, '/splash');
+    await t.pump(const Duration(milliseconds: 1100));
+    await t.pump();
+    expect(app.location, '/');
+    menu.locationsGate!.complete();
+    await t.pumpAndSettle();
+    expect(find.text('Ordina a Lequile'), findsOneWidget);
+  });
+
+  testWidgets('splash: sedi pronte subito, nessuna attesa', (t) async {
+    final app = await pumpCustomerApp(t, settle: false);
+    await t.pump();
+    await t.pump();
+    expect(app.location, '/');
+    await t.pumpAndSettle();
   });
 }

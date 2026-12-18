@@ -79,6 +79,7 @@ Future<TestApp> pumpCustomerApp(
   MemoryKeyValueStore? store,
   DateTime? now,
   AddToCartResult addResult = AddToCartResult.unavailable,
+  bool settle = true,
 }) async {
   final callLog = log ?? auth?.log ?? CallLog();
   final a = auth ?? FakeAuthRepository(userId: userId, log: callLog);
@@ -118,6 +119,6 @@ Future<TestApp> pumpCustomerApp(
     ],
     child: const CustomerApp(),
   ));
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
   return TestApp(tester, a, p, backend, tokens, l, m, n, c, y, kv, added);
 }
