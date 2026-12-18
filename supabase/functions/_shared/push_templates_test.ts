@@ -28,7 +28,7 @@ Deno.test('new_order: asap, consegna, plurale, struttura completa', () => {
       priority: 'HIGH',
       ttl: '600s',
       collapse_key: `order_${OID}`,
-      notification: { channel_id: 'new_orders_v2', sound: 'new_order_alarm', tag: `order_${OID}` },
+      notification: { channel_id: 'new_orders_v3', sound: 'new_order_alarm_v3', tag: `order_${OID}` },
     },
   });
 });
@@ -75,11 +75,33 @@ Deno.test('order_unseen: testi, stesso tag/canale/suono del new_order', () => {
   assertEquals(m.data, { kind: 'order_unseen', order_id: OID, location_id: 'loc-1' });
   const n = buildMessage(newOrder(), 'TOK', NOW)!;
   assertEquals(m.android.notification, n.android.notification);
-  assertEquals(m.android.notification.channel_id, 'new_orders_v2');
-  assertEquals(m.android.notification.sound, 'new_order_alarm');
+  assertEquals(m.android.notification.channel_id, 'new_orders_v3');
+  assertEquals(m.android.notification.sound, 'new_order_alarm_v3');
   assertEquals(m.android.collapse_key, n.android.collapse_key);
   assertEquals(m.android.ttl, '600s');
   assertEquals(m.android.priority, 'HIGH');
+});
+
+// Rinvii ogni 10 s (decisions §28): affinché il suono RIPARTA a ogni rinvio, la notifica deve poter
+// essere ripubblicata con lo stesso tag (Android la sostituisce e, senza setOnlyAlertOnce, la
+// riannuncia con suono e vibrazione). L'API FCM v1 non ha un campo "only alert once": il sistema
+// non lo imposta mai; il test blocca qualunque campo di quel tipo e il tag per ordine.
+Deno.test('rinvii: tag per ordine (stesso ordine = stesso tag, ordini diversi = tag diversi), nessun onlyAlertOnce, canale v3', () => {
+  const unseen = (oid: string, mins: number) =>
+    buildMessage({ kind: 'order_unseen', app: 'staff', payload: { order_id: oid, location_name: 'Centro', type: 'pickup', minutes_waiting: mins } }, 'T', NOW)!;
+  const a1 = unseen(OID, 0);
+  const a2 = unseen(OID, 3);
+  const b = unseen('altro-ordine', 0);
+  assertEquals(a1.android.notification.tag, `order_${OID}`);
+  assertEquals(a1.android.notification.tag, a2.android.notification.tag);
+  assertEquals(a1.android.collapse_key, a2.android.collapse_key);
+  assertEquals(b.android.notification.tag, 'order_altro-ordine');
+  assertEquals(a1.android.notification.tag === b.android.notification.tag, false);
+  for (const m of [a1, a2, b, buildMessage(newOrder(), 'T', NOW)!]) {
+    assertEquals(/only.?alert|silent/i.test(JSON.stringify(m)), false);
+    assertEquals(m.android.notification.channel_id, 'new_orders_v3');
+    assertEquals(m.android.notification.sound, 'new_order_alarm_v3');
+  }
 });
 
 Deno.test('order_accepted', () => {

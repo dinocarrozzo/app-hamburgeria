@@ -2,6 +2,6 @@
 <!-- FCM cerca il suono per NOME (android.notification.sound): impedisce che la riduzione delle
      risorse della build di rilascio elimini i suoni. new_order è del canale v1 (new_orders, non più
      usato dal server ma ancora presente sui tablet già installati), new_order_alarm del canale
-     new_orders_v2. -->
+     new_orders_v2 (stesso discorso), new_order_alarm_v3 del canale new_orders_v3 (in uso). -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@raw/new_order,@raw/new_order_alarm" />
+    tools:keep="@raw/new_order,@raw/new_order_alarm,@raw/new_order_alarm_v3" />

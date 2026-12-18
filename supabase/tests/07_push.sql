@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(290);
+select plan(333);
 
 -- ===========================================================================
 -- 07 notifiche push (decisions §9.1): trigger del nuovo ordine (constraint trigger DIFFERITO:
@@ -288,7 +288,7 @@ select is(public.enqueue_unseen_order_reminders(5), 1, 'rinvii: recupera l''ordi
 reset role;
 select is(test_h.rcp(test_h.oid(3), 'order_unseen'), 'a1,e1', 'rinvii: l''ordine recuperato avvisa a1 ed e1');
 
--- Tetto dei rinvii: al massimo 60 per ordine (0022, decisions §27; era 6; si contano le righe già accodate per ordine e destinatario,
+-- Tetto dei rinvii: al massimo 360 per ordine (0023, decisions §28; era 60 in 0022/§27 e 6 in §13; si contano le righe già accodate per ordine e destinatario,
 -- in qualsiasi stato; ogni rinvio genera una riga per destinatario). Un ordine al tetto non accoda altro
 -- ma last_alert_at avanza comunque, così la scansione non lo rivaluta a ogni minuto.
 alter table public.orders disable trigger orders_new_order_push;
@@ -296,23 +296,23 @@ insert into public.orders (id, idempotency_key, user_id, location_id, type, time
   (test_h.ro(8), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '2 hours', now() - interval '10 minutes'),
   (test_h.ro(9), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '2 hours', now() - interval '10 minutes');
 alter table public.orders enable trigger orders_new_order_push;
--- R8 ha già 59 rinvii (a1 ed e1, stati misti: inviato, fallito, in coda) e un new_order che non conta
+-- R8 ha già 359 rinvii (a1 ed e1, stati misti: inviato, fallito, in coda) e un new_order che non conta
 insert into public.notifications_outbox (user_id, app, kind, payload, sent_at, failed_at)
 select u, 'staff', 'order_unseen', jsonb_build_object('order_id', test_h.ro(8)),
        case when g in (1, 2) then now() - interval '1 hour' end, case when g = 3 then now() - interval '30 minutes' end
-  from generate_series(1, 59) g, unnest(array[test_h.u('a1'), test_h.u('e1')]) u;
+  from generate_series(1, 359) g, unnest(array[test_h.u('a1'), test_h.u('e1')]) u;
 insert into public.notifications_outbox (user_id, app, kind, payload)
 values (test_h.u('a1'), 'staff', 'new_order', jsonb_build_object('order_id', test_h.ro(8)));
 set local role service_role;
-select is(public.enqueue_unseen_order_reminders(5), 2, 'tetto: R8 (59 rinvii: il 60° parte) e R9 (nessun rinvio) sono avvisati');
+select is(public.enqueue_unseen_order_reminders(5), 2, 'tetto: R8 (359 rinvii: il 360° parte) e R9 (nessun rinvio) sono avvisati');
 reset role;
-select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 120::bigint, 'tetto: R8 ha ora 60 rinvii (120 righe): il 60° è stato accodato');
+select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 720::bigint, 'tetto: R8 ha ora 360 rinvii (720 righe): il 360° è stato accodato');
 select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(9)::text), 2::bigint, 'tetto: R9 ha 1 rinvio (2 righe)');
 update public.orders set last_alert_at = now() - interval '10 minutes' where id in (test_h.ro(8), test_h.ro(9));
 set local role service_role;
-select is(public.enqueue_unseen_order_reminders(5), 1, 'tetto: R8 (60 rinvii) è saltato e non conta nel risultato; R9 riceve il 2°');
+select is(public.enqueue_unseen_order_reminders(5), 1, 'tetto: R8 (360 rinvii) è saltato e non conta nel risultato; R9 riceve il 2°');
 reset role;
-select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 120::bigint, 'tetto: R8 non riceve il 61° rinvio');
+select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(8)::text), 720::bigint, 'tetto: R8 non riceve il 361° rinvio');
 select is((select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = test_h.ro(9)::text), 4::bigint, 'tetto: gli altri ordini non sono toccati (R9 ha 2 rinvii)');
 select is((select last_alert_at = now() from public.orders where id = test_h.ro(8)), true, 'tetto: last_alert_at di R8 aggiornato comunque (scansione economica)');
 set local role service_role;
@@ -573,18 +573,101 @@ select is(public.schedule_push_jobs_cron(true), 4, 'schedule_push_jobs_cron ries
 select is((select string_agg(jobname || '|' || schedule || '|' || command, E'\n' order by jobname) from cron.job),
   'altro-job|* * * * *|select 1' || E'\n' ||
   'cron-run-details-cleanup|17 3 * * *|delete from cron.job_run_details where end_time < now() - interval ''7 days''' || E'\n' ||
-  'enqueue-unseen-order-reminders|* * * * *|select public.enqueue_unseen_order_reminders(public.unseen_reminder_minutes())' || E'\n' ||
+  'enqueue-unseen-order-reminders|10 seconds|select public.enqueue_unseen_order_reminders_seconds(public.unseen_reminder_seconds(), 2)' || E'\n' ||
   'push-outbox-cleanup|27 3 * * *|select public.cleanup_notifications_outbox()' || E'\n' ||
-  'push-outbox-drain|* * * * *|select public.cron_push_drain()',
+  'push-outbox-drain|10 seconds|select public.cron_push_drain()',
   'job pianificati con nomi, orari e comandi attesi; il job omonimo vecchio è sostituito, gli altri job non toccati');
 select is(public.schedule_push_jobs_cron(false), 3, 'schedule_push_jobs_cron(senza pg_net): 3 job');
 select is((select string_agg(jobname, ',' order by jobname) from cron.job), 'altro-job,cron-run-details-cleanup,enqueue-unseen-order-reminders,push-outbox-cleanup',
   'senza pg_net push-outbox-drain viene tolto e non ricreato');
 -- i comandi dei job girano davvero (con la coda e gli ordini del test)
 select lives_ok((select command from cron.job where jobname = 'enqueue-unseen-order-reminders'), 'il comando del job dei rinvii si esegue senza errori');
-set local app.settings.unseen_reminder_minutes = 'abc';
+set local app.settings.unseen_reminder_seconds = 'abc';
 select lives_ok((select command from cron.job where jobname = 'enqueue-unseen-order-reminders'), 'il comando del job dei rinvii non solleva con un''impostazione non valida');
 select lives_ok((select command from cron.job where jobname = 'push-outbox-cleanup'), 'il comando del job di pulizia della coda si esegue');
+
+-- ===========================================================================
+-- 0023 (decisions §28): soglia in secondi, rinvii ogni 10 s, pianificazione con ripiego
+-- ===========================================================================
+create function test_h.nk_o(o uuid) returns bigint language sql as
+$$ select count(*) from public.notifications_outbox where kind = 'order_unseen' and payload ->> 'order_id' = o::text $$;
+-- unseen_reminder_seconds(): 10..3600, ripiego 10, mai errori
+select is(public.unseen_reminder_seconds(), 10, 'unseen_reminder_seconds: impostazione assente -> 10');
+create function test_h.urs(v text) returns int language plpgsql as
+$$ declare r int; begin perform set_config('app.settings.unseen_reminder_seconds', v, true); r := public.unseen_reminder_seconds();
+   perform set_config('app.settings.unseen_reminder_seconds', '', true); return r; end $$;
+select is(test_h.urs(v), e, 'unseen_reminder_seconds(' || quote_literal(v) || ') -> ' || e)
+  from (values ('', 10), ('abc', 10), ('0', 10), ('9', 10), ('10', 10), ('-3', 10), (' 30 ', 30), ('60', 60), ('3600', 3600), ('3601', 10), ('99999', 10), ('12.5', 10), ('7 7', 10)) x(v, e);
+set local app.settings.unseen_reminder_minutes = '1';
+select is(public.unseen_reminder_seconds(), 10, 'unseen_reminder_seconds ignora unseen_reminder_minutes (resta solo per compatibilità)');
+set local app.settings.unseen_reminder_minutes = '';
+set local role service_role;
+select is(public.unseen_reminder_seconds(), 10, 'unseen_reminder_seconds eseguibile da service_role');
+reset role;
+set local role authenticated;
+select throws_ok($$select public.unseen_reminder_seconds()$$, '42501', 'permission denied for function unseen_reminder_seconds', 'authenticated: unseen_reminder_seconds -> 42501');
+select throws_ok($$select public.enqueue_unseen_order_reminders_seconds(10, 2)$$, '42501', 'permission denied for function enqueue_unseen_order_reminders_seconds', 'authenticated: enqueue_unseen_order_reminders_seconds -> 42501');
+reset role;
+set local role anon;
+select throws_ok($$select public.enqueue_unseen_order_reminders_seconds(10, 2)$$, '42501', 'permission denied for function enqueue_unseen_order_reminders_seconds', 'anon: enqueue_unseen_order_reminders_seconds -> 42501');
+reset role;
+select is((select proacl::text from pg_proc where oid = 'public.enqueue_unseen_order_reminders_seconds(int,int)'::regprocedure), '{postgres=X/postgres,service_role=X/postgres}', 'enqueue_unseen_order_reminders_seconds: solo service_role (e proprietario)');
+select is((select proacl::text from pg_proc where oid = 'public.enqueue_unseen_order_reminders(int)'::regprocedure), '{postgres=X/postgres,service_role=X/postgres}', 'enqueue_unseen_order_reminders: privilegi invariati');
+select is((select proacl::text from pg_proc where oid = 'public.unseen_reminder_seconds()'::regprocedure), '{postgres=X/postgres,service_role=X/postgres}', 'unseen_reminder_seconds: solo service_role');
+select is((select proacl::text from pg_proc where oid = 'public.cron_schedule_every_10s(text,text)'::regprocedure), '{postgres=X/postgres}', 'cron_schedule_every_10s: interna (nessun client)');
+
+-- rinvii in secondi: R20 avvisato da 12 s, R21 da 9 s, R22 da 8 s, R23 da 7 s (sede aperta, 'nuovo')
+alter table public.orders disable trigger orders_new_order_push;
+insert into public.orders (id, idempotency_key, user_id, location_id, type, time_mode, status, subtotal, delivery_fee, total, phone, created_at, last_alert_at) values
+  (test_h.ro(20), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '1 hour', now() - interval '12 seconds'),
+  (test_h.ro(21), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '1 hour', now() - interval '9 seconds'),
+  (test_h.ro(22), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '1 hour', now() - interval '8 seconds'),
+  (test_h.ro(23), gen_random_uuid(), test_h.u('c5'), test_h.loc(1), 'pickup', 'asap', 'nuovo', 10, 0, 10, '1', now() - interval '1 hour', now() - interval '7 seconds');
+alter table public.orders enable trigger orders_new_order_push;
+set local role service_role;
+select throws_ok($$select public.enqueue_unseen_order_reminders_seconds(0, 0)$$, 'P0001', 'invalid_request', 'rinvii in secondi: p_seconds = 0 -> invalid_request');
+select throws_ok($$select public.enqueue_unseen_order_reminders_seconds(null, 0)$$, 'P0001', 'invalid_request', 'rinvii in secondi: p_seconds null -> invalid_request');
+select throws_ok($$select public.enqueue_unseen_order_reminders_seconds(10, 10)$$, 'P0001', 'invalid_request', 'rinvii in secondi: tolleranza >= soglia -> invalid_request');
+select throws_ok($$select public.enqueue_unseen_order_reminders_seconds(10, -1)$$, 'P0001', 'invalid_request', 'rinvii in secondi: tolleranza negativa -> invalid_request');
+select throws_ok($$select public.enqueue_unseen_order_reminders_seconds(10, null)$$, 'P0001', 'invalid_request', 'rinvii in secondi: tolleranza null -> invalid_request');
+select lives_ok($$select public.enqueue_unseen_order_reminders_seconds(10, 0)$$, 'rinvii(10 s, senza tolleranza): si esegue');
+reset role;
+select is(test_h.nk_o(test_h.ro(20)), 2::bigint, 'rinvii 10 s: R20 (avvisato da 12 s) riceve il rinvio (2 righe: a1, e1)');
+select is(test_h.nk_o(test_h.ro(21)), 0::bigint, 'rinvii 10 s senza tolleranza: R21 (da 9 s) non ancora');
+select is((select last_alert_at = now() from public.orders where id = test_h.ro(20)), true, 'rinvii 10 s: last_alert_at di R20 aggiornato');
+select is((select last_alert_at = now() from public.orders where id = test_h.ro(21)), false, 'rinvii 10 s: last_alert_at di R21 invariato');
+-- con tolleranza 2 (come il job): R21 (9 s) e R22 (8 s) sì, R23 (7 s) no, R20 appena avvisato no
+set local role service_role;
+select is((select count(*) from (select public.enqueue_unseen_order_reminders_seconds(10, 2)) x), 1::bigint, 'rinvii 10 s con tolleranza 2: giro eseguito');
+reset role;
+select is(test_h.nk_o(test_h.ro(21)) || '/' || test_h.nk_o(test_h.ro(22)) || '/' || test_h.nk_o(test_h.ro(23)) || '/' || test_h.nk_o(test_h.ro(20)),
+  '2/2/0/2', 'rinvii 10 s con tolleranza 2: R21 (9 s) e R22 (8 s) sì, R23 (7 s) no, R20 (appena avvisato) non raddoppia');
+set local role service_role;
+select is(public.enqueue_unseen_order_reminders_seconds(10, 2) >= 0, true, 'rinvii: richiamata subito dopo non solleva');
+select is(test_h.nk_o(test_h.ro(21)), 2::bigint, 'rinvii: una seconda chiamata nella stessa finestra non duplica (R21 resta a 2 righe)');
+-- involucro in minuti: soglia di 1 minuto = 60 s
+reset role;
+update public.orders set last_alert_at = now() - interval '59 seconds' where id = test_h.ro(23);
+set local role service_role;
+select is(public.enqueue_unseen_order_reminders(1) >= 0, true, 'involucro in minuti: enqueue_unseen_order_reminders(1) si esegue');
+reset role;
+select is(test_h.nk_o(test_h.ro(23)), 0::bigint, 'involucro in minuti: 1 minuto = 60 s (59 s non bastano)');
+update public.orders set last_alert_at = now() - interval '60 seconds' where id = test_h.ro(23);
+set local role service_role;
+select is(public.enqueue_unseen_order_reminders(1) >= 1, true, 'involucro in minuti: a 60 s il rinvio parte');
+reset role;
+select is(test_h.nk_o(test_h.ro(23)), 2::bigint, 'involucro in minuti: R23 avvisato a 60 s');
+
+-- pianificazione: se pg_cron rifiuta '10 seconds' si ricade sul minuto (WARNING, nessun errore)
+create or replace function cron.schedule(job_name text, schedule text, command text) returns bigint language plpgsql as
+$$ begin
+  if schedule like '% seconds' then raise exception 'invalid schedule'; end if;
+  insert into cron.job (jobname, schedule, command) values (job_name, schedule, command);
+  return 1;
+end $$;
+select is(public.schedule_push_jobs_cron(true), 4, 'pianificazione con pg_cron vecchio (niente secondi): 4 job comunque');
+select is((select string_agg(jobname || '|' || schedule, ',' order by jobname) from cron.job where jobname in ('enqueue-unseen-order-reminders', 'push-outbox-drain')),
+  'enqueue-unseen-order-reminders|* * * * *,push-outbox-drain|* * * * *', 'senza secondi: ripiego a ogni minuto per i due job');
 drop schema cron cascade;
 
 -- pulizia giornaliera: inviate o fallite da più di 30 giorni

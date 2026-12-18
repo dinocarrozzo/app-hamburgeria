@@ -338,6 +338,16 @@ aq service_role "" "select public.enqueue_unseen_order_reminders(5);"; eq_out "(
 sq "select count(*) from public.notifications_outbox where kind='order_unseen'"; eq_out "(j) nessuna riga duplicata" 2
 aq authenticated "$STAFF_LEQ" "select public.enqueue_unseen_order_reminders(5);"
 err "(j) un client non può eseguire enqueue_unseen_order_reminders" 42501 "permission denied for function enqueue_unseen_order_reminders"
+# rinvii in SECONDI (0023, decisions §28): soglia predefinita 10 s, il job passa tolleranza 2
+aq service_role "" "select public.unseen_reminder_seconds();"; eq_out "(j) soglia predefinita dei rinvii = 10 secondi" 10
+sq "update public.orders set last_alert_at = now() - interval '7 seconds' where id='$O3';"; ok_rc "(j) fixture: ultimo avviso 7 s fa"
+aq service_role "" "select public.enqueue_unseen_order_reminders_seconds(public.unseen_reminder_seconds(), 2);"; eq_out "(j) a 7 s (soglia 10 s, tolleranza 2) nessun rinvio" 0
+sq "update public.orders set last_alert_at = now() - interval '9 seconds' where id='$O3';"; ok_rc "(j) fixture: ultimo avviso 9 s fa"
+aq service_role "" "select public.enqueue_unseen_order_reminders_seconds(public.unseen_reminder_seconds(), 2);"; eq_out "(j) a 9 s il rinvio parte" 1
+aq service_role "" "select public.enqueue_unseen_order_reminders_seconds(public.unseen_reminder_seconds(), 2);"; eq_out "(j) subito dopo nessun altro rinvio" 0
+sq "select count(*) from public.notifications_outbox where kind='order_unseen' and payload->>'order_id'='$O3'"; eq_out "(j) 2 rinvii x 2 destinatari = 4 righe per l'ordine" 4
+aq authenticated "$STAFF_LEQ" "select public.enqueue_unseen_order_reminders_seconds(10, 2);"
+err "(j) un client non può eseguire enqueue_unseen_order_reminders_seconds" 42501 "permission denied for function enqueue_unseen_order_reminders_seconds"
 aq authenticated "$CUST2" "select public.cancel_order('$O3');"; ok_rc "(j) il cliente annulla il proprio ordine nuovo"
 
 # --------------------------------------------------------------------------------------------
