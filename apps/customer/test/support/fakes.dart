@@ -151,6 +151,38 @@ class FakeProfileRepository implements ProfileRepository {
     if (p == null) throw StateError('profilo non trovato');
     return p;
   }
+
+  // Blocco E
+  final List<({String userId, String fullName, String phone})> updates = [];
+  Object? updateError;
+  Map<String, dynamic> exported = {'scope': 'app_clienti', 'profile': {'full_name': 'Mario Rossi'}, 'orders': []};
+  Object? exportError;
+  int exports = 0;
+  Object? deleteError;
+  CallLog? log;
+
+  @override
+  Future<CustomerProfile> update(String userId, {required String fullName, required String phone}) async {
+    updates.add((userId: userId, fullName: fullName, phone: phone));
+    if (updateError != null) throw updateError!;
+    final old = profiles[userId]!;
+    final p = CustomerProfile(id: old.id, role: old.role, fullName: fullName, phone: phone, email: old.email);
+    profiles[userId] = p;
+    return p;
+  }
+
+  @override
+  Future<Map<String, dynamic>> exportData() async {
+    exports++;
+    if (exportError != null) throw exportError!;
+    return exported;
+  }
+
+  @override
+  Future<void> deleteAccount() async {
+    log?.entries.add('delete_my_account');
+    if (deleteError != null) throw deleteError!;
+  }
 }
 
 /// Errore come quello dell'RPC senza sessione.

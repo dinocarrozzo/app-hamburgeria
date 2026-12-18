@@ -19,6 +19,8 @@ import 'menu/product_page.dart';
 import 'news/news_pages.dart';
 import 'orders/order_detail_page.dart';
 import 'orders/orders_page.dart';
+import 'profile/delete_account_page.dart';
+import 'profile/profile_edit_page.dart';
 import 'profile/profile_page.dart';
 import 'push/notification_permission.dart';
 import 'consent/consent_sheet.dart';
@@ -114,10 +116,8 @@ final appRoutes = <RouteBase>[
           path: '/profile',
           builder: (_, _) => const ProfilePage(),
           routes: [
-            GoRoute(
-              path: 'delete',
-              builder: (_, _) => const ComingSoonPage(title: 'Elimina account'),
-            ),
+            GoRoute(path: 'edit', builder: (_, _) => const ProfileEditPage()),
+            GoRoute(path: 'delete', builder: (_, _) => const DeleteAccountPage()),
           ],
         ),
       ]),

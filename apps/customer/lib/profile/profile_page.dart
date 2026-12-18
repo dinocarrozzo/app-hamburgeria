@@ -6,11 +6,14 @@ import '../auth/account_gate.dart';
 import '../auth/session.dart';
 import '../auth/sign_out.dart';
 import '../core/errors.dart';
+import '../core/load_errors.dart';
+import 'export_data.dart';
+import 'profile_repository.dart';
 import '../consent/consent_sheet.dart';
 import '../push/notification_permission.dart';
 
-/// Profilo. Ospite: invito ad accedere. Registrato: nome, email, informativa, uscita.
-/// Modifica dei dati, notifiche, consenso, esportazione ed eliminazione: Blocco E.
+/// Profilo. Ospite: invito ad accedere. Registrato: dati (modificabili), notifiche,
+/// promozioni, «Scarica i miei dati», informativa, «Esci» ed «Elimina account» (solo clienti).
 class ProfilePage extends ConsumerStatefulWidget {
   const ProfilePage({super.key});
 
@@ -20,6 +23,27 @@ class ProfilePage extends ConsumerStatefulWidget {
 
 class _ProfilePageState extends ConsumerState<ProfilePage> {
   bool _signingOut = false;
+  bool _exporting = false;
+
+  Future<void> _export() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final data = await ref.read(profileRepositoryProvider).exportData();
+      await ref.read(dataSharerProvider).share(
+            fileName: exportFileName,
+            bytes: exportBytes(data),
+            mimeType: 'application/json',
+          );
+    } catch (e) {
+      debugPrint('Esportazione non riuscita (${e.runtimeType})');
+      messenger.showSnackBar(
+        SnackBar(content: Text(isNetworkError(e) ? networkErrorMessage : genericErrorMessage)),
+      );
+    }
+    if (mounted) setState(() => _exporting = false);
+  }
 
   Future<void> _signOut() async {
     if (_signingOut) return;
@@ -94,6 +118,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           leading: const Icon(Icons.person_outline),
           title: Text((p?.fullName?.trim().isNotEmpty ?? false) ? p!.fullName! : 'Il tuo account'),
           subtitle: Text([p?.email, p?.phone].whereType<String>().join('\n')),
+          trailing: TextButton(
+            key: const Key('profile-edit'),
+            onPressed: () => context.go('/profile/edit'),
+            child: const Text('Modifica'),
+          ),
         ),
       ),
       const SizedBox(height: 8),
@@ -105,6 +134,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         onTap: () => context.go('/orders'),
       ),
       ListTile(
+        key: const Key('profile-export'),
+        leading: _exporting
+            ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.download_outlined),
+        title: const Text('Scarica i miei dati'),
+        subtitle: const Text('Un file con profilo, ordini, punti e scelte sulle promozioni'),
+        enabled: !_exporting,
+        onTap: _export,
+      ),
+      ListTile(
         key: const Key('profile-signout'),
         leading: _signingOut
             ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
@@ -113,6 +152,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         enabled: !_signingOut,
         onTap: _signOut,
       ),
+      if (profile.value?.isCustomer ?? false)
+        ListTile(
+          key: const Key('profile-delete'),
+          leading: Icon(Icons.delete_forever_outlined, color: Theme.of(context).colorScheme.error),
+          title: const Text('Elimina account'),
+          onTap: () => context.go('/profile/delete'),
+        ),
     ];
   }
 }

@@ -33,9 +33,19 @@ class CustomerProfile {
       );
 }
 
-/// Lettura del profilo. Il Blocco E aggiunge modifica, esportazione ed eliminazione.
+/// Profilo e diritti GDPR (piano E4).
 abstract class ProfileRepository {
   Future<CustomerProfile> load(String userId);
+
+  /// Nome e telefono (le sole colonne con grant UPDATE, 0002). Una modifica che non tocca
+  /// nessuna riga (RLS, profilo sparito) è un errore, non un successo silenzioso.
+  Future<CustomerProfile> update(String userId, {required String fullName, required String phone});
+
+  /// `export_my_data` (0020): il JSON da consegnare così com'è al cliente.
+  Future<Map<String, dynamic>> exportData();
+
+  /// `delete_my_account` (0020).
+  Future<void> deleteAccount();
 }
 
 class SupabaseProfileRepository implements ProfileRepository {
@@ -53,6 +63,27 @@ class SupabaseProfileRepository implements ProfileRepository {
     if (row == null) throw StateError('profilo non trovato');
     return CustomerProfile.fromRow(row);
   }
+
+  @override
+  Future<CustomerProfile> update(String userId, {required String fullName, required String phone}) async {
+    final row = await _client
+        .from('profiles')
+        .update({'full_name': fullName, 'phone': phone})
+        .eq('id', userId)
+        .select('id, role, full_name, phone, email')
+        .maybeSingle();
+    if (row == null) throw StateError('profilo non aggiornato');
+    return CustomerProfile.fromRow(row);
+  }
+
+  @override
+  Future<Map<String, dynamic>> exportData() async {
+    final json = await _client.rpc('export_my_data');
+    return Map<String, dynamic>.from(json as Map);
+  }
+
+  @override
+  Future<void> deleteAccount() => _client.rpc('delete_my_account');
 }
 
 /// Sovrascritto in `main.dart` (e nei test).

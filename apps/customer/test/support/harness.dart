@@ -24,6 +24,7 @@ import 'package:customer/tracking/tracking_repository.dart';
 import 'package:customer/push/messaging_facade.dart';
 import 'package:customer/push/notification_permission.dart';
 import 'package:customer/consent/consent_repository.dart';
+import 'package:customer/profile/export_data.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -76,6 +77,7 @@ class TestApp {
   late final FakeMessaging? messaging;
   late final FakeAppSettingsOpener settings;
   late final FakeConsentRepository consent;
+  late final FakeDataSharer sharer;
 
   ProviderContainer get container =>
       ProviderScope.containerOf(tester.element(find.byType(CustomerApp)));
@@ -122,6 +124,7 @@ Future<TestApp> pumpCustomerApp(
   FakeConsentRepository? consent,
 }) async {
   final cr = consent ?? FakeConsentRepository();
+  final sharer = FakeDataSharer();
   final settings = FakeAppSettingsOpener();
   final tr = tracking ?? FakeTrackingRepository();
   final tp = tiles ?? FakeTileProvider();
@@ -133,6 +136,7 @@ Future<TestApp> pumpCustomerApp(
   final callLog = log ?? auth?.log ?? CallLog();
   final a = auth ?? FakeAuthRepository(userId: userId, log: callLog);
   final p = profiles ?? FakeProfileRepository({'u-1': profile1});
+  p.log ??= callLog;
   final backend = FakePushBackend(log: callLog, sessionUser: () => a.userId);
   final tok = tokens ?? FakePushTokenSource();
   final l = links ?? FakeLinkSource();
@@ -156,6 +160,7 @@ Future<TestApp> pumpCustomerApp(
       messagingFacadeProvider.overrideWithValue(messaging),
       appSettingsOpenerProvider.overrideWithValue(settings),
       consentRepositoryProvider.overrideWithValue(cr),
+      dataSharerProvider.overrideWithValue(sharer),
       pushTimeoutProvider.overrideWithValue(const Duration(seconds: 1)),
       linkSourceProvider.overrideWithValue(l),
       menuRepositoryProvider.overrideWithValue(m),
@@ -193,5 +198,6 @@ Future<TestApp> pumpCustomerApp(
     ..opener = op
     ..messaging = messaging
     ..settings = settings
-    ..consent = cr;
+    ..consent = cr
+    ..sharer = sharer;
 }

@@ -14,7 +14,7 @@ enum SessionStatus {
 }
 
 /// Schermate per soli registrati (piano B4): il percorso o i suoi figli.
-const accountOnlyPaths = ['/checkout', '/orders', '/profile/delete'];
+const accountOnlyPaths = ['/checkout', '/orders', '/profile/delete', '/profile/edit'];
 
 /// Schermate di accesso: un utente già registrato non ci resta (va a `next`).
 const signInOnlyPaths = ['/login', '/signup'];

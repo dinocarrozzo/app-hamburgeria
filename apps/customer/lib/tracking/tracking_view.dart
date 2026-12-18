@@ -171,15 +171,18 @@ class _Attribution extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     void open() => unawaited(ref.read(linkOpenerProvider).open(osmCopyrightUri));
+    final text = ['© OpenStreetMap contributors', ?provider].join(' · ');
+    // Un solo nodo per i lettori di schermo: collegamento con il testo come etichetta.
     return Semantics(
       key: const Key('map-attribution-link'),
       link: true,
       linkUrl: osmCopyrightUri,
-      button: false,
+      label: text,
       onTap: open,
+      excludeSemantics: true,
       child: TextButton(
         onPressed: open,
-        child: Text(['© OpenStreetMap contributors', ?provider].join(' · '), textAlign: TextAlign.center),
+        child: Text(text, textAlign: TextAlign.center),
       ),
     );
   }

@@ -7,6 +7,9 @@ abstract class KeyValueStore {
   String? getString(String key);
   Future<void> setString(String key, String value);
   Future<void> remove(String key);
+
+  /// Cancella tutto ciò che l'app ha salvato sul telefono (dopo l'eliminazione dell'account).
+  Future<void> clear();
 }
 
 /// In memoria: test, e ripiego se le preferenze del telefono non si aprono.
@@ -23,6 +26,9 @@ class MemoryKeyValueStore implements KeyValueStore {
 
   @override
   Future<void> remove(String key) async => values.remove(key);
+
+  @override
+  Future<void> clear() async => values.clear();
 }
 
 /// `shared_preferences` (copia in memoria letta all'avvio, scritture asincrone).
@@ -48,6 +54,9 @@ class SharedPreferencesStore implements KeyValueStore {
 
   @override
   Future<void> remove(String key) => _prefs.remove(key);
+
+  @override
+  Future<void> clear() => _prefs.clear();
 }
 
 /// Sovrascritto in `main.dart` con [SharedPreferencesStore]; nei test resta in memoria.

@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:customer/profile/export_data.dart';
 
 import 'package:customer/push/messaging_facade.dart';
 import 'package:customer/push/notification_permission.dart';
@@ -46,6 +49,16 @@ class FakeAppSettingsOpener implements AppSettingsOpener {
   @override
   Future<bool> open() async {
     opened++;
+    return true;
+  }
+}
+
+class FakeDataSharer implements DataSharer {
+  final List<({String fileName, Uint8List bytes, String mimeType})> files = [];
+
+  @override
+  Future<bool> share({required String fileName, required Uint8List bytes, required String mimeType}) async {
+    files.add((fileName: fileName, bytes: bytes, mimeType: mimeType));
     return true;
   }
 }
