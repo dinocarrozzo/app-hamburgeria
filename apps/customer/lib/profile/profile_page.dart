@@ -6,6 +6,7 @@ import '../auth/account_gate.dart';
 import '../auth/session.dart';
 import '../auth/sign_out.dart';
 import '../core/errors.dart';
+import '../consent/consent_sheet.dart';
 import '../push/notification_permission.dart';
 
 /// Profilo. Ospite: invito ad accedere. Registrato: nome, email, informativa, uscita.
@@ -97,6 +98,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ),
       const SizedBox(height: 8),
       const NotificationsTile(),
+      const PromotionsTile(),
       ListTile(
         leading: const Icon(Icons.receipt_long),
         title: const Text('I miei ordini'),

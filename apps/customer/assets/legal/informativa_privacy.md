@@ -9,4 +9,5 @@ pubblicazione dell'app.
 
 In sintesi, l'app usa i tuoi dati (nome, telefono, email, indirizzo di consegna e ordini)
 solo per gestire gli ordini, il programma fedeltà e, se lo scegli tu, le promozioni.
-Per qualsiasi richiesta sui tuoi dati contatta il locale.
+Dal profilo dell'app puoi scaricare una copia dei tuoi dati ed eliminare l'account.
+Per qualsiasi altra richiesta sui tuoi dati contatta il locale.

@@ -23,6 +23,7 @@ import 'push/push_registrar.dart';
 import 'push/push_setup.dart';
 import 'push/push_token_source.dart';
 import 'tracking/tracking_repository.dart';
+import 'consent/consent_repository.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -52,6 +53,7 @@ Future<void> main() async {
       ordersRepositoryProvider.overrideWithValue(SupabaseOrdersRepository(client)),
       deliveryZonesRepositoryProvider.overrideWithValue(SupabaseDeliveryZonesRepository(client)),
       trackingRepositoryProvider.overrideWithValue(SupabaseTrackingRepository(client)),
+      consentRepositoryProvider.overrideWithValue(SupabaseConsentRepository(client)),
       keyValueStoreProvider.overrideWithValue(store),
       pushBackendProvider.overrideWithValue(SupabasePushBackend(client)),
       pushTokenSourceProvider.overrideWithValue(push.source),

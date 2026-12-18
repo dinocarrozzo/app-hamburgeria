@@ -71,6 +71,7 @@ flutter:
 
   assets:
     - assets/legal/informativa_privacy.md
+    - assets/legal/informativa_marketing.md
 
   # To add assets to your application, add an assets section, like this:
   # assets:

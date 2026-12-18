@@ -6,6 +6,7 @@ import '../auth/account_gate.dart';
 import '../auth/session.dart';
 import '../brand.dart';
 import '../cart/cart_count.dart';
+import '../consent/consent_sheet.dart';
 import '../core/load_errors.dart';
 import '../loyalty/loyalty_repository.dart';
 import '../loyalty/loyalty_summary_card.dart';
@@ -53,6 +54,7 @@ class HomePage extends ConsumerWidget {
           padding: const EdgeInsets.all(16),
           children: [
             if (guest) ...[const RegisterBanner(), const SizedBox(height: 16)],
+            if (!guest) const ConsentRepromptCard(),
             ...locations.when(
               skipLoadingOnRefresh: true,
               loading: () => const [LoadingView(label: 'Caricamento delle sedi')],

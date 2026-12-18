@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/session.dart';
+import '../consent/consent_sheet.dart';
 import '../core/key_value_store.dart';
 import 'push_token_source.dart';
 
@@ -119,18 +120,13 @@ class _NewLoginWatcherState extends ConsumerState<NewLoginWatcher> {
 }
 
 /// Spiegazione prima del dialogo di sistema (piano E2): «Attiva le notifiche» / «Non ora».
-/// Dopo un sì, se [onGranted] è dato (consenso alle promozioni, E3), lo si chiama.
+/// Dopo un sì si propone una volta la scelta delle promozioni (E3).
 class NotificationPermissionPage extends ConsumerStatefulWidget {
   const NotificationPermissionPage({super.key});
 
   @override
   ConsumerState<NotificationPermissionPage> createState() => _NotificationPermissionPageState();
 }
-
-/// Chiamato dopo un permesso concesso dalla pagina di spiegazione (il Blocco E la usa per
-/// proporre il consenso alle promozioni). Riceve il contesto della pagina sottostante.
-final afterNotificationsGrantedProvider =
-    Provider<Future<void> Function(BuildContext context)?>((ref) => null);
 
 class _NotificationPermissionPageState extends ConsumerState<NotificationPermissionPage> {
   bool _busy = false;
@@ -155,12 +151,11 @@ class _NotificationPermissionPageState extends ConsumerState<NotificationPermiss
     await _done();
     ref.invalidate(notificationPermissionProvider);
     if (!mounted) return;
-    final after = ref.read(afterNotificationsGrantedProvider);
     final router = GoRouter.of(context);
     final rootContext = router.routerDelegate.navigatorKey.currentContext;
     _close();
-    if (result == PushPermission.granted && after != null && rootContext != null && rootContext.mounted) {
-      await after(rootContext);
+    if (result == PushPermission.granted && rootContext != null && rootContext.mounted) {
+      await showConsentSheet(rootContext);
     }
   }
 

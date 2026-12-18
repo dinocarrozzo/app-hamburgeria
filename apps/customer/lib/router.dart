@@ -21,6 +21,7 @@ import 'orders/order_detail_page.dart';
 import 'orders/orders_page.dart';
 import 'profile/profile_page.dart';
 import 'push/notification_permission.dart';
+import 'consent/consent_sheet.dart';
 import 'shell/app_shell.dart';
 import 'shell/coming_soon_page.dart';
 
@@ -62,6 +63,7 @@ final appRoutes = <RouteBase>[
   GoRoute(path: '/reset', builder: (_, s) => ResetPasswordPage(next: _next(s))),
   GoRoute(path: '/privacy', builder: (_, _) => const PrivacyPage()),
   // Blocco E: spiegazione prima del permesso di notifica (dopo accesso o registrazione).
+  GoRoute(path: '/privacy/marketing', builder: (_, _) => const MarketingPolicyPage()),
   GoRoute(path: '/notifications', builder: (_, _) => const NotificationPermissionPage()),
   // Blocco C: prodotto, novità, promozioni, fedeltà. Struttura pronta per D ed E.
   GoRoute(

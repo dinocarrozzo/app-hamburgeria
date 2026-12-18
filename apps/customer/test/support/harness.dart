@@ -23,6 +23,7 @@ import 'package:customer/tracking/map_config.dart';
 import 'package:customer/tracking/tracking_repository.dart';
 import 'package:customer/push/messaging_facade.dart';
 import 'package:customer/push/notification_permission.dart';
+import 'package:customer/consent/consent_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -30,6 +31,7 @@ import 'package:go_router/go_router.dart';
 import 'fakes.dart';
 import 'menu_fixtures.dart';
 import 'orders_fakes.dart';
+import 'consent_fakes.dart';
 import 'push_fakes.dart';
 import 'tracking_fakes.dart';
 
@@ -73,6 +75,7 @@ class TestApp {
   late final FakeLinkOpener opener;
   late final FakeMessaging? messaging;
   late final FakeAppSettingsOpener settings;
+  late final FakeConsentRepository consent;
 
   ProviderContainer get container =>
       ProviderScope.containerOf(tester.element(find.byType(CustomerApp)));
@@ -116,7 +119,9 @@ Future<TestApp> pumpCustomerApp(
   /// null = nessun push (web, Firebase non configurato).
   FakeMessaging? messaging,
   FakePushTokenSource? tokens,
+  FakeConsentRepository? consent,
 }) async {
+  final cr = consent ?? FakeConsentRepository();
   final settings = FakeAppSettingsOpener();
   final tr = tracking ?? FakeTrackingRepository();
   final tp = tiles ?? FakeTileProvider();
@@ -150,6 +155,7 @@ Future<TestApp> pumpCustomerApp(
       pushTokenSourceProvider.overrideWithValue(tok),
       messagingFacadeProvider.overrideWithValue(messaging),
       appSettingsOpenerProvider.overrideWithValue(settings),
+      consentRepositoryProvider.overrideWithValue(cr),
       pushTimeoutProvider.overrideWithValue(const Duration(seconds: 1)),
       linkSourceProvider.overrideWithValue(l),
       menuRepositoryProvider.overrideWithValue(m),
@@ -186,5 +192,6 @@ Future<TestApp> pumpCustomerApp(
     ..tiles = tp
     ..opener = op
     ..messaging = messaging
-    ..settings = settings;
+    ..settings = settings
+    ..consent = cr;
 }
