@@ -838,3 +838,60 @@ Li verificano `apps/rider/test/android_channel_consistency_test.dart` e `supabas
 Build: APK debug senza `google-services.json` e con uno finto locale (non committato, cancellato); la prova col file finto ha scoperto che mancava il plugin Google Services in `settings.gradle.kts` (corretto, con test). Permessi dell'APK compilato: i due dichiarati più quelli delle librerie Firebase (`WAKE_LOCK`, `ACCESS_NETWORK_STATE`, `com.google.android.c2dm.permission.RECEIVE`, `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`).
 
 Non provato: suono e consegna reali su un telefono (nessun dispositivo qui).
+
+## 33. Fase 3 Blocco C: turni ed elenco consegne (`apps/rider`)
+
+Piano `plans/2026-12-19-fase3-app-rider.md` C1–C5, D4, D7–D9, D14, D16. Contratti letti dalle migrazioni 0010, 0011 e 0024, non dal piano. Nessuna modifica a `supabase/`. Non provato su telefono.
+
+**Scostamenti dal piano (e perché):**
+
+- **Nessuna scelta della sede.** `start_shift()` non ha argomenti: la sede del turno è `profiles.location_id`, e `profiles_location_required` (0010) dà ai rider **una** sede sola. L'app mostra il nome della sede (tabella `locations`, lettura pubblica) ma non offre una scelta: per averla servirebbe una migrazione (`start_shift(p_location_id)` e più sedi per rider), da decidere col titolare.
+- **Realtime come segnale (richiesto), ma oggi non arriva nulla.** Il piano (D4) diceva «nessun Realtime»; la richiesta di questo blocco è un segnale Realtime più il ricarico di riserva. L'app lo fa: `DeliveriesSignal` (`SupabaseDeliveriesSignal` sulla tabella `orders`, solo come segnale, il contenuto non si legge mai), con il canale aperto **solo mentre l'elenco è attivo** (turno aperto, schermata visibile) e chiuso appena smette. **Però** la 0024 ha tolto al rider la lettura diretta di `orders` e `rider_shifts` non è nella pubblicazione: con le regole attuali il server **non gli manda eventi**, quindi per ora reggono gli avvisi push (rilettura immediata) e il ricarico di riserva. Per rendere il segnale utile serve una migrazione che il titolare deve approvare: per esempio una tabella minima di «ping» per sede (nessun dato dei clienti), pubblicata, con policy per i rider in turno nella sede. Non fatta: `supabase/` non si tocca in questo blocco. Il codice dell'app non cambierà.
+- **Ricarico di riserva ogni 12 s** (il piano diceva 10; la richiesta 10–15), solo con turno aperto **e** schermata visibile **e** app in primo piano, e **solo se serve**: se una lettura è riuscita da meno di 6 s (avviso push o segnale) il giro viene saltato. Le mie consegne si rileggono finché una schermata delle consegne è visibile, anche a turno chiuso (dopo la chiusura forzata a 24 ore, §31, una consegna può restare in corso).
+- **«Rilascia» e il dettaglio sono qui** (il piano metteva «Rilascia» nel Blocco D insieme a «Consegnata»). «Consegnata» (contanti/POS) e la condivisione della posizione restano al Blocco D.
+- **Indirizzo completo prima della presa.** `available_deliveries()` dà via, civico e città; la proposta «solo la via prima della presa» (domanda aperta n. 5) non è decisa, quindi la scheda mostra l'indirizzo che il server manda. Se il titolare sceglie la via sola, cambia il server, non l'app.
+
+**Scelte:**
+
+- **Visibilità.** Una schermata è «visibile» se la sua scheda è quella aperta (`TickerMode` acceso: lo è per la pagina in cima, non per una scheda nascosta o una pagina coperta da un'altra pagina intera) **e** l'app è in primo piano (`AppLifecycleState.resumed`). Pannelli e finestre sopra l'elenco **non** lo nascondono (il rider vuole l'elenco aggiornato dietro al pannello «Prendi»). Il cambio per il ciclo di vita si comunica subito, senza aspettare un frame: con l'app in secondo piano i frame sono sospesi e il ricarico di riserva non si sarebbe fermato (scoperto da un test).
+- **`RefreshFeed`** (`core/refresh_feed.dart`): un caricamento alla volta (le richieste in volo si fondono in una), risposte vecchie scartate dopo `invalidate()` (presa, rilascio), errori a parte che non fermano i giri successivi, niente dopo `dispose`.
+- **Presa:** una sola chiamata alla volta per tutta l'app (`DeliveryActions`, guardia nel controller **e** pulsante bloccato nel pannello: il doppio tocco nello stesso frame è coperto dalla guardia). Timeout di 15 s su ogni RPC (`rpcTimeout`).
+- **Esito incerto = rete, timeout, **o codice sconosciuto**.** Si rilegge `my_deliveries()`: se la consegna è comparsa `in_consegna` è una presa riuscita (D8); altrimenti «Non è partita: controlla la connessione e riprova» (o il testo generico per un codice sconosciuto) con possibilità di riprovare; se anche la rilettura fallisce: «Non so se la consegna è tua: …» (nessun falso esito). Stesso schema per il rilascio. Per i turni, `start_shift`/`end_shift` incerti si risolvono rileggendo il turno; `shift_already_open` e `no_open_shift` ricaricano senza errore.
+- **Errori della presa** (tutti in italiano semplice, mai il codice grezzo): `already_claimed` «L'ha già presa un altro rider» (rilegge l'elenco), `invalid_transition` «Questa consegna non è più disponibile» (rilegge), `order_not_found` «Questa consegna non esiste più» (rilegge), `not_in_shift` «Apri prima il turno» (rilegge il turno), `forbidden`, `not_authenticated`; dopo un errore definitivo il pannello non offre «Riprova».
+- **Turno chiuso da altri.** Il turno si rilegge all'avvio, al ritorno in primo piano, a ogni avviso push, ogni 30 s a turno aperto e quando `available_deliveries()` risponde `not_in_shift`. Se risultava aperto e ora è chiuso senza che l'abbia chiuso il rider: avviso «Il tuo turno è stato chiuso dal locale o dal sistema» (pagina Turno ed elenco) finché non lo si chiude o si riapre.
+- **Allarme in-app (B3):** al primo caricamento dopo l'apertura del turno è «quieto»; poi suona solo per gli id nuovi. **Niente allarme in-app a chi ha già una consegna in corso** (come il server, §31.2 punto 3). La presa ferma l'allarme di quella consegna; chi sparisce dall'elenco esce dalla memoria.
+- **Dati del cliente:** `AvailableDelivery` non ha campi di contatto né di posizione (un test legge il sorgente). `MyDelivery.fromRow` scarta telefono, note e coordinate se lo stato non è `in_consegna`, anche se il server li mandasse. «Chiama il cliente» apre `tel:` con il numero ripulito (`PhoneLink.sanitize`: cifre e un `+` iniziale, 5–18 cifre; tutto il resto → nessun collegamento, resta il testo «Telefono non valido»). «Apri in Google Maps» (`mapsDirectionsUri`): coordinate valide e diverse da (0,0), altrimenti l'indirizzo, sempre codificato da `Uri`; se non si apre, «Copia» l'indirizzo. Nessun `canLaunchUrl`.
+- **Accessibilità:** schede alte ≥ 80 dp, pulsanti del turno 72 dp, «Prendi» 64 dp, aree ≥ 48 dp (testati), etichetta unica per scheda per i lettori di schermo («Mario Rossi. Via … Entro le 20:15. 2 voci, 23 euro e 50. Pronta da 12 minuti»), testo al 200% senza overflow (il test ha trovato una riga troppo larga in «Turno aperto», corretta), nessuna informazione solo a colore (stato scritto).
+- **Orari** sempre in Europe/Rome (`formatRomeHm`); i test con `TZ` predefinito, `Europe/Rome` e `UTC` passano.
+
+### 33.1 Verifiche e mutazioni
+
+`flutter analyze` pulito; `flutter test` verde con fuso predefinito, `TZ=Europe/Rome` e `TZ=UTC` (numeri nel rapporto del blocco); `flutter build apk --debug` riuscita. Test nuovi in `test/shift`, `test/deliveries`, `test/core` (finti in `test/support/delivery_fakes.dart`: nessuna rete, nessun GPS). Il test al 200% ha trovato una riga troppo larga in «Turno aperto» (corretta); il test del ciclo di vita ha trovato che il ricarico non si fermava con l'app in secondo piano (i frame sono sospesi: corretto, il cambio si comunica subito); i lettori di schermo non avevano l'azione di tocco sulle schede (corretto, con test).
+
+**Mutazioni** (si applica, si esegue tutta la suite di `shift`, `deliveries` e `core`, si ripristina): **27 mutazioni: 26 rilevate (2 solo dopo aver rafforzato i test) e 1 equivalente**.
+
+| Mutazione | Rilevata da |
+|---|---|
+| prendi senza turno: elenco letto anche a turno chiuso | `available_list_test` (nessuna chiamata a turno chiuso) |
+| doppio tocco: guardia del controller tolta (`claim`) | `claim_test` (blocco/timeout: la seconda chiamata aspetta il cancello) |
+| doppio tocco: pulsante «Prendi» non bloccato in volo | `claim_test` |
+| doppio tocco: guardia nel pannello tolta | **equivalente**: la guardia del controller la copre; resta come seconda difesa |
+| errore mappato male: `already_claimed` / senza rilettura dell'elenco / `not_in_shift` senza rilettura del turno / testo di `not_in_shift` | `claim_test`, `errors_test` |
+| rilettura mancante: esito incerto trattato come errore | `claim_test` (5 test) |
+| rilettura mancante: esito della rilettura ignorato (presa e rilascio) | `claim_test`, `detail_test` |
+| ricarico che continua a schermata nascosta | `refresh_test` |
+| ricarico che continua con l'app in secondo piano | `refresh_test` |
+| ricarico di riserva anche subito dopo un segnale | `refresh_test`, `refresh_feed_test` |
+| risposta vecchia non scartata | `refresh_feed_test` |
+| canale Realtime sempre aperto (elenco, poi mie consegne) | `refresh_test` (**la prima versione del test controllava solo l'elenco: sopravvissuta, test esteso alle mie consegne**) |
+| allarme per ogni ricarico (primo caricamento non quieto) / anche a chi è già in consegna | `refresh_test`, `claim_test` |
+| la presa non ferma l'allarme | `claim_test` (**sopravvissuta al primo giro** perché la rilettura dell'elenco lo fermava comunque: aggiunto il caso con rilettura che fallisce) |
+| telefono, note e coordinate anche a consegna conclusa | `detail_test` |
+| `tel:` senza ripulitura | `maps_link_test`, `detail_test` |
+| indirizzo non codificato | `maps_link_test`, `detail_test` |
+| `shift_already_open` mostrato come errore | `shift_test` |
+| doppio tocco su «Inizia il turno» senza guardia | `shift_test` |
+| turno chiuso dal sistema non rilevato | `shift_test` |
+| scheda senza azione di tocco per i lettori di schermo | `claim_test` |
+
+**Non provato / limiti.** Nessun telefono: suono, notifiche e Google Maps reali, Realtime reale, tablet reale in orizzontale. Il segnale Realtime non porta eventi con le regole attuali (vedi sopra). Il tetto di 15 s per chiamata non è stato misurato con reti lente vere. La scelta della sede e il civico prima della presa dipendono dal server e dal titolare.

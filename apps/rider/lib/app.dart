@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'brand.dart';
 import 'config_error_page.dart';
+import 'core/visibility.dart';
 import 'push/foreground_alarm.dart';
 import 'push/push_lifecycle.dart';
 import 'push/push_open.dart';
@@ -49,10 +50,12 @@ class RiderApp extends ConsumerWidget {
       theme: buildAppTheme(),
       darkTheme: buildAppTheme(brightness: Brightness.dark),
       routerConfig: router,
-      builder: (context, child) => PushLifecycle(
-        child: PushOpenBinding(
-          router: router,
-          child: AlarmBanner(router: router, child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => ForegroundObserver(
+        child: PushLifecycle(
+          child: PushOpenBinding(
+            router: router,
+            child: AlarmBanner(router: router, child: child ?? const SizedBox.shrink()),
+          ),
         ),
       ),
     );

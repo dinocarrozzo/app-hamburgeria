@@ -12,7 +12,9 @@ import 'auth/session.dart';
 import 'profile/profile_page.dart';
 import 'push/notification_permission.dart';
 import 'shell/app_shell.dart';
-import 'shell/placeholder_pages.dart';
+import 'deliveries/deliveries_page.dart';
+import 'deliveries/delivery_detail.dart';
+import 'shift/shift_page.dart';
 import 'splash_page.dart';
 
 /// Notifica il router quando cambia lo stato della sessione o del ruolo (rilancia il redirect).
@@ -59,8 +61,23 @@ final appRoutes = <RouteBase>[
   StatefulShellRoute.indexedStack(
     builder: (_, _, shell) => AppShell(navigationShell: shell),
     branches: [
-      StatefulShellBranch(routes: [GoRoute(path: '/deliveries', builder: (_, _) => const DeliveriesPlaceholderPage())]),
-      StatefulShellBranch(routes: [GoRoute(path: '/shift', builder: (_, _) => const ShiftPlaceholderPage())]),
+      StatefulShellBranch(routes: [
+        GoRoute(
+          path: '/deliveries',
+          // `notice` = avviso da un tocco su una notifica di annullo o riassegnazione.
+          builder: (_, s) => DeliveriesPage(notice: s.uri.queryParameters['notice']),
+          routes: [
+            GoRoute(
+              path: ':id',
+              builder: (context, s) => DeliveryDetailScreen(
+                orderId: s.pathParameters['id'] ?? '',
+                onBack: () => GoRouter.of(context).go('/deliveries'),
+              ),
+            ),
+          ],
+        ),
+      ]),
+      StatefulShellBranch(routes: [GoRoute(path: '/shift', builder: (_, _) => const ShiftPage())]),
       StatefulShellBranch(routes: [GoRoute(path: '/profile', builder: (_, _) => const ProfilePage())]),
     ],
   ),

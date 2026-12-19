@@ -1,4 +1,5 @@
 // Adattato da apps/customer/test/support/harness.dart (piano Fase 3, D13).
+import 'package:flutter/widgets.dart' show Size;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -6,12 +7,17 @@ import 'package:rider/app.dart';
 import 'package:rider/auth/auth_repository.dart';
 import 'package:rider/auth/rider_access.dart';
 import 'package:rider/core/key_value_store.dart';
+import 'package:rider/core/link_opener.dart';
+import 'package:rider/core/rome_time.dart';
+import 'package:rider/deliveries/deliveries_repository.dart';
+import 'package:rider/shift/shift_repository.dart';
 import 'package:rider/push/foreground_alarm.dart';
 import 'package:rider/push/messaging_facade.dart';
 import 'package:rider/push/push_registrar.dart';
 import 'package:rider/push/push_token_source.dart';
 import 'package:rider/router.dart';
 
+import 'delivery_fakes.dart';
 import 'fakes.dart';
 
 const rider1 = RiderProfile(
@@ -28,7 +34,8 @@ RiderProfile profileWithRole(String id, String role) =>
 
 /// Tutto quello che un test può controllare dell'app avviata.
 class TestApp {
-  TestApp(this.tester, this.auth, this.profiles, this.push, this.tokens, this.store, this.messaging, this.player);
+  TestApp(this.tester, this.auth, this.profiles, this.push, this.tokens, this.store, this.messaging, this.player,
+      this.shift, this.deliveries, this.signal, this.links);
 
   final WidgetTester tester;
   final FakeAuthRepository auth;
@@ -40,6 +47,10 @@ class TestApp {
   /// null = nessun push (Firebase non configurato).
   final FakeMessaging? messaging;
   final FakeAlertPlayer player;
+  final FakeShiftRepository shift;
+  final FakeDeliveriesRepository deliveries;
+  final FakeSignal signal;
+  final FakeLinkOpener links;
 
   ProviderContainer get container => ProviderScope.containerOf(tester.element(find.byType(RiderApp)));
 
@@ -64,6 +75,14 @@ Future<TestApp> pumpRiderApp(
   FakePushTokenSource? tokens,
   FakeAlertPlayer? player,
   Duration? alarmMax,
+  FakeShiftRepository? shift,
+  FakeDeliveriesRepository? deliveries,
+  FakeSignal? signal,
+  FakeLinkOpener? links,
+  DateTime? now,
+
+  /// Dimensione della finestra in dp (telefono: 412×892; tablet: 1000×700). null = quella di prova (800×600).
+  Size? size,
   CallLog? log,
   double textScale = 1,
   bool settle = true,
@@ -85,6 +104,16 @@ Future<TestApp> pumpRiderApp(
   final kv = store ?? MemoryKeyValueStore();
   if (promptDone) kv.values.putIfAbsent('notification_prompt_done_v1', () => '1');
   final pl = player ?? FakeAlertPlayer();
+  final sh = shift ?? FakeShiftRepository();
+  final dl = deliveries ?? FakeDeliveriesRepository();
+  final sg = signal ?? FakeSignal();
+  final lk = links ?? FakeLinkOpener();
+  if (size != null) {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
   if (textScale != 1) {
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -99,10 +128,15 @@ Future<TestApp> pumpRiderApp(
       pushTimeoutProvider.overrideWithValue(const Duration(seconds: 1)),
       keyValueStoreProvider.overrideWithValue(kv),
       alertPlayerProvider.overrideWithValue(pl),
+      shiftRepositoryProvider.overrideWithValue(sh),
+      deliveriesRepositoryProvider.overrideWithValue(dl),
+      deliveriesSignalProvider.overrideWithValue(sg),
+      linkOpenerProvider.overrideWithValue(lk),
+      if (now != null) clockProvider.overrideWithValue(() => now),
       if (alarmMax != null) foregroundAlarmMaxDurationProvider.overrideWithValue(alarmMax),
     ],
     child: const RiderApp(),
   ));
   if (settle) await tester.pumpAndSettle();
-  return TestApp(tester, a, p, backend, tok, kv, messaging, pl);
+  return TestApp(tester, a, p, backend, tok, kv, messaging, pl, sh, dl, sg, lk);
 }

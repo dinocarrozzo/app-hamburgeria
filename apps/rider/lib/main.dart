@@ -10,11 +10,13 @@ import 'auth/rider_access.dart';
 import 'core/app_config.dart';
 import 'core/key_value_store.dart';
 import 'core/supabase_client.dart';
+import 'deliveries/deliveries_repository.dart';
 import 'push/firebase_messaging_facade.dart';
 import 'push/messaging_facade.dart';
 import 'push/push_registrar.dart';
 import 'push/push_setup.dart';
 import 'push/push_token_source.dart';
+import 'shift/shift_repository.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +40,9 @@ Future<void> main() async {
       authRepositoryProvider.overrideWithValue(SupabaseAuthRepository(client)),
       riderProfileRepositoryProvider.overrideWithValue(SupabaseRiderProfileRepository(client)),
       keyValueStoreProvider.overrideWithValue(store),
+      shiftRepositoryProvider.overrideWithValue(SupabaseShiftRepository(client)),
+      deliveriesRepositoryProvider.overrideWithValue(SupabaseDeliveriesRepository(client)),
+      deliveriesSignalProvider.overrideWithValue(SupabaseDeliveriesSignal(client)),
       pushBackendProvider.overrideWithValue(SupabasePushBackend(client)),
       pushTokenSourceProvider.overrideWithValue(push.source),
       messagingFacadeProvider.overrideWithValue(push.messaging),
