@@ -57,7 +57,7 @@ void main() {
   testWidgets('uscita: torna all\'accesso', (t) async {
     final app = await pumpRiderApp(t, userId: 'r-1');
     await app.go('/profile');
-    await t.tap(find.byKey(const Key('profile-signout')));
+    await tapSignOut(t);
     await t.pumpAndSettle();
     expect(app.location, startsWith('/login'));
   });

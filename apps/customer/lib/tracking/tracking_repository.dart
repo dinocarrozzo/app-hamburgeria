@@ -26,6 +26,7 @@ final trackingRepositoryProvider = Provider<TrackingRepository>(
   (ref) => throw UnimplementedError('trackingRepositoryProvider non sovrascritto'),
 );
 
-/// Polling della posizione (piano D6: 5 s), solo con la schermata visibile e l'ordine in
-/// consegna.
-final trackingPollIntervalProvider = Provider<Duration>((ref) => const Duration(seconds: 5));
+/// Aggiornamento del riquadro del tracciamento: 15 s (era 5 s quando c'era la mappa; senza mappa
+/// basta l'ora dell'ultimo aggiornamento, decisions §35), solo con la schermata visibile e
+/// l'ordine in consegna.
+final trackingPollIntervalProvider = Provider<Duration>((ref) => const Duration(seconds: 15));

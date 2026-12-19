@@ -1,4 +1,5 @@
-import 'package:flutter_map/flutter_map.dart';
+import 'package:customer/tracking/tracking_repository.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,84 +15,45 @@ Future<TestApp> openDelivery(
   String status = 'in_consegna',
   String type = 'delivery',
   FakeTrackingRepository? tracking,
-  String tileUrl = '',
-  String tileAttribution = '',
-  FakeTileProvider? tiles,
 }) async {
   final orders = FakeOrdersRepository()..rows = [orderRow(status: status, type: type, promised: '2026-12-16T20:30:00+00:00')];
   final app = await pumpCustomerApp(tester,
       userId: 'u-1',
       orders: orders,
-      tracking: tracking,
-      tileUrl: tileUrl,
-      tileAttribution: tileAttribution,
-      tiles: tiles);
+      tracking: tracking);
   await app.go('/orders/$order1Id');
   return app;
 }
 
 void main() {
   group('Tracciamento nel dettaglio (E1)', () {
-    testWidgets('senza configurazione della mappa: riquadro testuale, nessuna tessera richiesta', (tester) async {
+    testWidgets('riquadro testuale con l\'ora dell\'ultimo aggiornamento: nessuna mappa, nessuna coordinata', (tester) async {
       final tracking = FakeTrackingRepository()..row = trackingRow(rider: riderRow(recordedAt: '2026-12-16T19:59:10Z'));
-      final app = await openDelivery(tester, tracking: tracking);
+      await openDelivery(tester, tracking: tracking);
       expect(tracking.calls, [order1Id]);
-      expect(find.byType(FlutterMap), findsNothing);
-      expect(app.tiles.requested, isEmpty);
       expect(find.text('Il rider è in viaggio verso di te'), findsOneWidget);
       expect(find.text('Ultimo aggiornamento alle 20:59'), findsOneWidget);
-    });
-
-    testWidgets('server pubblico di OpenStreetMap configurato: nessuna mappa, nessuna tessera', (tester) async {
-      final tracking = FakeTrackingRepository()..row = trackingRow(rider: riderRow());
-      final app = await openDelivery(tester,
-          tracking: tracking, tileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png');
-      expect(find.byType(FlutterMap), findsNothing);
-      expect(app.tiles.requested, isEmpty);
-      expect(find.text('Il rider è in viaggio verso di te'), findsOneWidget);
-    });
-
-    testWidgets('con configurazione valida: mappa con rider, destinazione e attribuzione cliccabile', (tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 2;
-      addTearDown(tester.view.reset);
-      final tracking = FakeTrackingRepository()..row = trackingRow(rider: riderRow(recordedAt: '2026-12-16T19:59:10Z'));
-      final app = await openDelivery(tester, tracking: tracking, tileUrl: validTileUrl, tileAttribution: '© MapTiler');
-      expect(find.byType(FlutterMap), findsOneWidget);
-      expect(app.tiles.requested, isNotEmpty);
-      expect(key('tracking-rider'), findsOneWidget);
-      expect(key('tracking-dest'), findsOneWidget);
-      expect(find.text('Ultimo aggiornamento alle 20:59'), findsOneWidget);
-      final attribution = key('map-attribution-link');
-      await tester.ensureVisible(attribution);
-      expect(find.textContaining('© OpenStreetMap contributors'), findsOneWidget);
-      expect(find.textContaining('© MapTiler'), findsOneWidget);
-      expect(tester.getSemantics(attribution), isSemantics(isLink: true, hasTapAction: true));
-      await tester.tap(attribution);
-      await tester.pump();
-      expect(app.opener.opened.single.toString(), 'https://www.openstreetmap.org/copyright');
-    });
-
-    testWidgets('tessere che non si caricano (3 errori): ripiego al riquadro testuale', (tester) async {
-      final tracking = FakeTrackingRepository()..row = trackingRow(rider: riderRow());
-      await openDelivery(tester, tracking: tracking, tileUrl: validTileUrl, tiles: FakeTileProvider(broken: true));
-      await tester.pumpAndSettle();
-      expect(find.byType(FlutterMap), findsNothing);
-      expect(find.text('Il rider è in viaggio verso di te'), findsOneWidget);
+      expect(find.byKey(const Key('tracking-view')), findsOneWidget);
+      // Nessuna mappa, nessun segnaposto, nessuna coordinata o distanza a schermo.
+      expect(find.byKey(const Key('tracking-rider')), findsNothing);
+      expect(find.byKey(const Key('tracking-dest')), findsNothing);
+      expect(find.byKey(const Key('map-attribution-link')), findsNothing);
+      expect(find.textContaining('40.3'), findsNothing);
+      expect(find.textContaining('18.1'), findsNothing);
+      expect(find.textContaining(RegExp(r'\d+(,\d+)? ?(km|m)\b')), findsNothing, reason: 'nessuna distanza');
+      expect(find.textContaining('OpenStreetMap'), findsNothing);
     });
 
     testWidgets('posizione nascosta dal server: testi dei motivi, nessun marker del rider', (tester) async {
       final tracking = FakeTrackingRepository()..row = trackingRow(reason: 'other_delivery_first');
-      await openDelivery(tester, tracking: tracking, tileUrl: validTileUrl);
+      await openDelivery(tester, tracking: tracking);
       expect(find.text("Il rider ha un'altra consegna prima della tua"), findsOneWidget);
-      expect(key('tracking-rider'), findsNothing);
-      expect(key('tracking-dest'), findsOneWidget, reason: 'solo la destinazione');
+      expect(find.textContaining('Ultimo aggiornamento'), findsNothing, reason: 'con un altro ordine in corso nessun dato di posizione');
 
       tracking.row = trackingRow(reason: 'none', dest: null);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('Il rider è partito: la posizione apparirà a breve'), findsOneWidget);
-      expect(find.byType(FlutterMap), findsNothing, reason: 'nessun punto da mostrare');
 
       tracking.row = trackingRow(reason: 'stale');
       await tester.pump(const Duration(seconds: 5));
@@ -105,7 +67,7 @@ void main() {
       expect(find.text('Posizione non aggiornata da 5 minuti'), findsOneWidget);
     });
 
-    testWidgets('polling ogni 5 s; fermo con la schermata nascosta, riparte al ritorno', (tester) async {
+    testWidgets('polling (override di prova: 5 s); fermo con la schermata nascosta, riparte al ritorno', (tester) async {
       final tracking = FakeTrackingRepository()..row = trackingRow(rider: riderRow());
       final app = await openDelivery(tester, tracking: tracking);
       expect(tracking.calls, hasLength(1));
@@ -163,6 +125,12 @@ void main() {
       await openDelivery(tester, status: 'pronto', tracking: tracking);
       await tester.pump(const Duration(seconds: 15));
       expect(tracking.calls, isEmpty);
+    });
+
+    testWidgets('l\'intervallo predefinito è 15 s (senza mappa basta l\'ora dell\'ultimo aggiornamento)', (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      expect(container.read(trackingPollIntervalProvider), const Duration(seconds: 15));
     });
 
     testWidgets('errore di lettura: avviso semplice, nessun testo del server', (tester) async {

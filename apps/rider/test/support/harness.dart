@@ -1,5 +1,7 @@
 // Adattato da apps/customer/test/support/harness.dart (piano Fase 3, D13).
-import 'package:flutter/widgets.dart' show Size;
+import 'dart:io';
+
+import 'package:flutter/widgets.dart' show Key, Size;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -7,7 +9,11 @@ import 'package:rider/app.dart';
 import 'package:rider/auth/auth_repository.dart';
 import 'package:rider/auth/rider_access.dart';
 import 'package:rider/core/key_value_store.dart';
+import 'package:rider/core/app_info.dart';
 import 'package:rider/core/link_opener.dart';
+import 'package:rider/core/text_sharer.dart';
+import 'package:rider/profile/privacy_page.dart';
+import 'package:rider/report/report_repository.dart';
 import 'package:rider/core/rome_time.dart';
 import 'package:rider/deliveries/deliveries_repository.dart';
 import 'package:rider/shift/shift_repository.dart';
@@ -21,6 +27,7 @@ import 'package:rider/tracking/location_notice.dart';
 import 'package:rider/tracking/position_source.dart';
 
 import 'delivery_fakes.dart';
+import 'report_fakes.dart';
 import 'fakes.dart';
 import 'position_fakes.dart';
 
@@ -39,7 +46,7 @@ RiderProfile profileWithRole(String id, String role) =>
 /// Tutto quello che un test può controllare dell'app avviata.
 class TestApp {
   TestApp(this.tester, this.auth, this.profiles, this.push, this.tokens, this.store, this.messaging, this.player,
-      this.shift, this.deliveries, this.signal, this.links, this.positions, this.locations);
+      this.shift, this.deliveries, this.signal, this.links, this.positions, this.locations, this.reports, this.sharer);
 
   final WidgetTester tester;
   final FakeAuthRepository auth;
@@ -57,6 +64,8 @@ class TestApp {
   final FakeLinkOpener links;
   final FakePositionSource positions;
   final FakeLocationBackend locations;
+  final FakeReportRepository reports;
+  final FakeTextSharer sharer;
 
   ProviderContainer get container => ProviderScope.containerOf(tester.element(find.byType(RiderApp)));
 
@@ -87,6 +96,9 @@ Future<TestApp> pumpRiderApp(
   FakeLinkOpener? links,
   FakePositionSource? positions,
   FakeLocationBackend? locations,
+  FakeReportRepository? reports,
+  FakeTextSharer? sharer,
+  String privacyEmail = '',
   DateTime? now,
 
   /// Dimensione della finestra in dp (telefono: 412×892; tablet: 1000×700). null = quella di prova (800×600).
@@ -123,6 +135,8 @@ Future<TestApp> pumpRiderApp(
   final lk = links ?? FakeLinkOpener();
   final ps = positions ?? FakePositionSource();
   final lb = locations ?? FakeLocationBackend();
+  final rp = reports ?? FakeReportRepository();
+  final sr = sharer ?? FakeTextSharer();
   if (size != null) {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -149,11 +163,24 @@ Future<TestApp> pumpRiderApp(
       linkOpenerProvider.overrideWithValue(lk),
       positionSourceProvider.overrideWithValue(ps),
       locationBackendProvider.overrideWithValue(lb),
+      reportRepositoryProvider.overrideWithValue(rp),
+      textSharerProvider.overrideWithValue(sr),
+      privacyContactEmailProvider.overrideWithValue(privacyEmail),
+      // Il testo dell'informativa si legge dal file (sincrono): l'asset vero lo prova un test a parte.
+      riderPrivacyTextProvider.overrideWith((ref) => File(riderPrivacyAsset).readAsStringSync()),
       if (now != null) clockProvider.overrideWithValue(() => now),
       if (alarmMax != null) foregroundAlarmMaxDurationProvider.overrideWithValue(alarmMax),
     ],
     child: const RiderApp(),
   ));
   if (settle) await tester.pumpAndSettle();
-  return TestApp(tester, a, p, backend, tok, kv, messaging, pl, sh, dl, sg, lk, ps, lb);
+  return TestApp(tester, a, p, backend, tok, kv, messaging, pl, sh, dl, sg, lk, ps, lb, rp, sr);
+}
+
+/// Tocca «Esci» nel profilo (in fondo alla pagina: prima lo si porta in vista).
+Future<void> tapSignOut(WidgetTester t, {bool warnIfMissed = true}) async {
+  final button = find.byKey(const Key('profile-signout'));
+  await t.ensureVisible(button);
+  await t.pump();
+  await t.tap(button, warnIfMissed: warnIfMissed);
 }

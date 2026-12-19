@@ -99,7 +99,7 @@ void main() {
     await t.enterText(find.byKey(const Key('field-address-notes')), 'Citofono Rossi');
     await t.tap(find.byKey(const Key('use-position')));
     await t.pumpAndSettle();
-    expect(find.text('Posizione aggiunta: il rider la vedrà sulla mappa'), findsOneWidget);
+    expect(find.text('Posizione aggiunta: aiuterà il rider a trovarti'), findsOneWidget);
     await tapSubmit(t);
     final call = app.orders.placeCalls.single;
     expect(call['p_idempotency_key'], 'key-1');

@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:customer/core/rome_time.dart';
 import 'package:customer/orders/orders_models.dart';
-import 'package:customer/tracking/map_config.dart';
 import 'package:customer/tracking/tracking_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -10,15 +9,11 @@ import '../support/tracking_fakes.dart';
 
 void main() {
   group('Tracking.fromJson (my_order_tracking, 0019 + §20.1)', () {
-    test('posizione visibile: reason null, rider e destinazione', () {
+    test('posizione visibile: reason null e ora dell\'ultimo aggiornamento (niente coordinate)', () {
       final t = Tracking.fromJson(trackingRow(rider: riderRow(recordedAt: '2026-12-16T19:58:30+00:00')));
       expect(t.status, OrderStatus.inConsegna);
       expect(t.reason, isNull);
-      expect(t.rider!.lat, 40.31);
-      expect(t.rider!.lng, 18.12);
-      expect(t.rider!.recordedAt, DateTime.utc(2026, 12, 16, 19, 58, 30));
-      expect(t.dest!.lat, 40.3);
-      expect(t.dest!.lng, 18.13);
+      expect(t.lastUpdate, DateTime.utc(2026, 12, 16, 19, 58, 30));
       expect(t.promisedTime, DateTime.utc(2026, 12, 16, 20, 30));
     });
 
@@ -32,22 +27,16 @@ void main() {
 
     test('con un reason la posizione non si usa mai (difesa)', () {
       final t = Tracking.fromJson(trackingRow(reason: 'other_delivery_first', rider: riderRow()));
-      expect(t.rider, isNull);
+      expect(t.lastUpdate, isNull);
+      expect(trackingNotice(t, DateTime.utc(2026, 12, 16, 20)).detail, isNot(contains('aggiornamento')));
     });
 
     test('reason null ma posizione assente o rovinata -> none', () {
       expect(Tracking.fromJson(trackingRow()).reason, TrackingReason.none);
-      final bad = Tracking.fromJson(trackingRow(rider: {'lat': 'x', 'lng': 18, 'recorded_at': '2026-12-16T19:58:30Z'}));
-      expect((bad.rider, bad.reason), (null, TrackingReason.none));
-      final out = Tracking.fromJson(trackingRow(rider: {'lat': 140, 'lng': 18, 'recorded_at': '2026-12-16T19:58:30Z'}));
-      expect(out.rider, isNull);
+      final bad = Tracking.fromJson(trackingRow(rider: {'lat': 'x', 'lng': 18, 'recorded_at': 'non-una-data'}));
+      expect((bad.lastUpdate, bad.reason), (null, TrackingReason.none));
       final noTime = Tracking.fromJson(trackingRow(rider: {'lat': 40, 'lng': 18}));
-      expect(noTime.rider, isNull);
-    });
-
-    test('destinazione assente o incompleta -> null', () {
-      expect(Tracking.fromJson(trackingRow(dest: null)).dest, isNull);
-      expect(Tracking.fromJson(trackingRow(dest: {'lat': 40.3})).dest, isNull);
+      expect((noTime.lastUpdate, noTime.reason), (null, TrackingReason.none));
     });
 
     test('il modello non ha nessun campo rider_id (anche se arrivasse)', () {
@@ -97,53 +86,37 @@ void main() {
 
   });
 
-  group('parseMapTileConfig (copiato dall\'admin)', () {
-    test('valida: https con {z} {x} {y}', () {
-      final c = parseMapTileConfig(' $validTileUrl ', ' © MapTiler ');
-      expect((c.urlTemplate, c.providerAttribution, c.problem), (validTileUrl, '© MapTiler', null));
-    });
-    test('mancante -> nessuna mappa (mai il server pubblico OSM come predefinito)', () {
-      expect(parseMapTileConfig('', '').problem, MapConfigProblem.missing);
-      expect(parseMapTileConfig('', '').urlTemplate, isNull);
-    });
-    test('non valida: http, segnaposto mancanti', () {
-      expect(parseMapTileConfig('http://t.example.com/{z}/{x}/{y}.png', '').problem, MapConfigProblem.invalid);
-      expect(parseMapTileConfig('https://t.example.com/{z}/{x}.png', '').problem, MapConfigProblem.invalid);
-    });
-    test('server pubblico di OpenStreetMap rifiutato (uso commerciale)', () {
-      for (final u in [
-        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-        'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-        'https://a.TILE.OpenStreetMap.org/{z}/{x}/{y}.png',
-        'https://tile.openstreetmap.org./{z}/{x}/{y}.png',
-        'https://tile.openstreetmap.org:443/{z}/{x}/{y}.png',
-        'https://tile.osm.org/{z}/{x}/{y}.png',
-        'https://osm.org/{z}/{x}/{y}.png',
-        'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
-        'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
-      ]) {
-        final c = parseMapTileConfig(u, '');
-        expect((c.problem, c.urlTemplate), (MapConfigProblem.publicOsm, null), reason: u);
+  group('nessuna mappa e nessuna coordinata (decisions §30)', () {
+    String read(String path) => File(path).readAsStringSync();
+
+    test('i sorgenti del tracciamento non hanno coordinate né mappe', () {
+      final coordinates = RegExp(r"\b(lat|lng|latitude|longitude|dest|LatLng|TrackPoint|RiderFix)\b");
+      final maps = RegExp(r'flutter_map|latlong2|FlutterMap|TileLayer|MAP_TILE|map_config|openstreetmap', caseSensitive: false);
+      for (final f in Directory('lib/tracking').listSync().whereType<File>()) {
+        final text = f.readAsStringSync().split('\n').where((l) => !l.trimLeft().startsWith('//')).join('\n');
+        expect(coordinates.hasMatch(text), isFalse, reason: '${f.path}: coordinate nel tracciamento');
+        expect(maps.hasMatch(text), isFalse, reason: '${f.path}: codice di mappa');
       }
     });
-    test('autorità ambigue rifiutate: credenziali, caratteri codificati, host vuoto', () {
-      for (final u in [
-        'https://x@tile.openstreetmap.org/{z}/{x}/{y}.png',
-        'https://tile%2eopenstreetmap.org/{z}/{x}/{y}.png',
-        'https://:443/{z}/{x}/{y}.png',
-        'https://./{z}/{x}/{y}.png',
-      ]) {
-        expect(parseMapTileConfig(u, '').problem, MapConfigProblem.invalid, reason: u);
+
+    test('nessuna dipendenza né file di mappa nell\'app', () {
+      final pubspec = read('pubspec.yaml');
+      expect(pubspec.contains('flutter_map'), isFalse);
+      expect(pubspec.contains('latlong2'), isFalse);
+      expect(File('lib/tracking/map_config.dart').existsSync(), isFalse);
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+        final text = f.readAsStringSync();
+        expect(text.contains('flutter_map'), isFalse, reason: f.path);
+        expect(text.contains('latlong2'), isFalse, reason: f.path);
+        expect(text.contains('MAP_TILE'), isFalse, reason: f.path);
       }
     });
-    test('fornitori legittimi accettati', () {
-      for (final u in [
-        'https://api.maptiler.com/maps/streets/{z}/{x}/{y}.png?key=abc',
-        'https://{s}.tiles.example.com:8443/{z}/{x}/{y}.png',
-        'https://openstreetmapper.example.com/{z}/{x}/{y}.png',
-      ]) {
-        expect(parseMapTileConfig(u, '').problem, isNull, reason: u);
-      }
+
+    test('anche se il server mandasse coordinate, il modello non le tiene', () {
+      final t = Tracking.fromJson(trackingRow(rider: riderRow(lat: 40.31, lng: 18.12, recordedAt: '2026-12-16T19:58:30+00:00')));
+      expect(t.reason, isNull);
+      expect(t.lastUpdate, DateTime.utc(2026, 12, 16, 19, 58, 30));
+      expect(t.toString().contains('40.3'), isFalse);
     });
   });
 }

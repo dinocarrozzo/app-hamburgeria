@@ -6,7 +6,6 @@ void main() {
     const c = AppConfig(supabaseUrl: 'https://abc.supabase.co', supabaseAnonKey: 'k');
     expect(c.isComplete, isTrue);
     expect(c.missing, isEmpty);
-    expect(c.mapTileUrl, '');
   });
 
   test('mancano entrambe', () {
@@ -22,11 +21,6 @@ void main() {
     }
     expect(const AppConfig(supabaseUrl: 'http://127.0.0.1:54321', supabaseAnonKey: 'k').isComplete,
         isTrue);
-  });
-
-  test('MAP_TILE_URL facoltativa', () {
-    const c = AppConfig(supabaseUrl: 'https://a.b', supabaseAnonKey: 'k', mapTileUrl: '');
-    expect(c.isComplete, isTrue);
   });
 
   test('senza dart-define la build di test non è configurata', () {

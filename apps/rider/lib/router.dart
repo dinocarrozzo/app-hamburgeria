@@ -9,7 +9,10 @@ import 'auth/not_a_rider_page.dart';
 import 'auth/reset_password_page.dart';
 import 'auth/rider_access.dart';
 import 'auth/session.dart';
+import 'profile/battery_guide_page.dart';
+import 'profile/privacy_page.dart';
 import 'profile/profile_page.dart';
+import 'report/report_page.dart';
 import 'push/notification_permission.dart';
 import 'shell/app_shell.dart';
 import 'deliveries/deliveries_page.dart';
@@ -77,8 +80,37 @@ final appRoutes = <RouteBase>[
           ],
         ),
       ]),
-      StatefulShellBranch(routes: [GoRoute(path: '/shift', builder: (_, _) => const ShiftPage())]),
-      StatefulShellBranch(routes: [GoRoute(path: '/profile', builder: (_, _) => const ProfilePage())]),
+      StatefulShellBranch(routes: [
+        GoRoute(
+          path: '/shift',
+          builder: (_, _) => const ShiftPage(),
+          routes: [
+            GoRoute(
+              path: 'report/:id',
+              builder: (context, s) => ShiftReportPage(
+                shiftId: s.pathParameters['id'] ?? '',
+                onBack: () => GoRouter.of(context).go('/shift'),
+              ),
+            ),
+          ],
+        ),
+      ]),
+      StatefulShellBranch(routes: [
+        GoRoute(
+          path: '/profile',
+          builder: (_, _) => const ProfilePage(),
+          routes: [
+            GoRoute(
+              path: 'privacy',
+              builder: (context, _) => RiderPrivacyPage(onBack: () => GoRouter.of(context).go('/profile')),
+            ),
+            GoRoute(
+              path: 'battery',
+              builder: (context, _) => BatteryGuidePage(onBack: () => GoRouter.of(context).go('/profile')),
+            ),
+          ],
+        ),
+      ]),
     ],
   ),
 ];

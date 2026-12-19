@@ -60,3 +60,10 @@ Qui non c'è un telefono: questa prova va fatta su un **Android 14** reale (megl
 8. Annota: marca e modello, versione di Android, impostazione della batteria per l'app, percentuale di batteria prima e dopo.
 
 **Se al punto 5 la posizione si ferma** (anche con la batteria su «Nessuna limitazione»): non si passa al permesso «sempre» senza il consenso del titolare. Il ripiego previsto è il pacchetto **`flutter_foreground_task`** (servizio in primo piano proprio, con un secondo isolate che legge la posizione e la invia): va registrato in `docs/superpowers/decisions.md` e richiede di rifare il Blocco D sopra quel servizio (il `LocationReporter` resta uguale, cambia la fonte delle posizioni).
+
+## Blocco E: report, profilo, uscita
+
+- **Report di fine turno:** si apre alla chiusura del turno (nomi dei clienti, contanti, POS, orari); «Condividi il report» manda **solo testo** (senza indirizzi o telefoni). Gli ultimi 7 giorni sono nella pagina Turno; i nomi restano visibili 12 ore dopo la consegna (regola del server).
+- **Uscita e chiusura turno** sono bloccate con una consegna in corso; all'uscita i dati locali si cancellano.
+- **Profilo:** nome, email, notifiche, informativa rider (`assets/legal/informativa_rider.md`, **segnaposto da far rivedere**), guida batteria. «Scarica i miei dati» non c'è (manca una RPC per i rider); per cancellare i dati si scrive al locale (`PRIVACY_CONTACT_EMAIL` opzionale via `--dart-define`).
+- Dettagli e prove di mutazione: `docs/superpowers/decisions.md` §35.

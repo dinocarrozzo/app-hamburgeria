@@ -4,6 +4,7 @@ import '../auth/session.dart';
 import '../core/errors.dart';
 import '../core/refresh_feed.dart';
 import '../core/visibility.dart';
+import '../deliveries/delivery_guard.dart';
 import '../push/push_open.dart';
 import 'shift_errors.dart';
 import 'shift_models.dart';
@@ -19,6 +20,7 @@ class ShiftState {
     this.busy = false,
     this.message,
     this.closedBySystem = false,
+    this.reportShiftId,
   });
 
   final ShiftStatus status;
@@ -35,6 +37,10 @@ class ShiftState {
   /// il locale o il sistema (turno dimenticato, decisions §31). Resta finché non lo si apre di nuovo.
   final bool closedBySystem;
 
+  /// Turno appena chiuso dal rider: la pagina del turno apre il suo report e poi lo toglie
+  /// (`consumeReportRequest`). Mai valorizzato quando a chiudere sono stati il locale o il sistema.
+  final String? reportShiftId;
+
   bool get isOpen => status == ShiftStatus.open && shift != null;
 
   ShiftState copyWith({
@@ -46,6 +52,8 @@ class ShiftState {
     String? message,
     bool clearMessage = false,
     bool? closedBySystem,
+    String? reportShiftId,
+    bool clearReportShiftId = false,
   }) => ShiftState(
     status: status ?? this.status,
     shift: clearShift ? null : (shift ?? this.shift),
@@ -53,6 +61,7 @@ class ShiftState {
     busy: busy ?? this.busy,
     message: clearMessage ? null : (message ?? this.message),
     closedBySystem: closedBySystem ?? this.closedBySystem,
+    reportShiftId: clearReportShiftId ? null : (reportShiftId ?? this.reportShiftId),
   );
 }
 
@@ -152,27 +161,53 @@ class ShiftController extends Notifier<ShiftState> {
     }
   }
 
-  /// «Chiudi il turno» (dopo la conferma del rider).
-  Future<void> end() async {
+  /// Prima di chiedere conferma: con una consegna in corso il turno non si chiude (il server lo
+  /// rifiuterebbe comunque con `delivery_in_progress`). false = bloccato, con il motivo in
+  /// [ShiftState.message]. Se non si riesce a controllare si lascia decidere al server.
+  Future<bool> guardEnd() async {
+    if (state.busy || !state.isOpen) return false;
+    final check = await checkDeliveryInProgress(ref);
+    if (check == InProgressCheck.yes) {
+      state = state.copyWith(message: shiftEndBlockedByDeliveryMessage);
+      return false;
+    }
+    return true;
+  }
+
+  /// «Chiudi il turno» (dopo la conferma del rider). Con [openReport] il report del turno si apre
+  /// da solo a chiusura riuscita (non quando si chiude per uscire dall'app).
+  Future<void> end({bool openReport = true}) async {
     if (state.busy || !state.isOpen) return;
+    final closingId = state.shift!.id;
     _closingByUser = true;
     state = state.copyWith(busy: true, clearMessage: true);
     final repo = ref.read(shiftRepositoryProvider);
     try {
-      await repo.end();
-      await _settle(expectOpen: false);
-    } catch (e) {
-      final failure = describeEndShiftError(e);
-      if (failure.reload || _isUncertain(e)) {
-        final ok = await _settle(expectOpen: false);
-        if (!ok && !failure.reload) state = state.copyWith(message: failure.message);
-      } else {
-        state = state.copyWith(busy: false, message: failure.message);
+      if (await checkDeliveryInProgress(ref) == InProgressCheck.yes) {
+        state = state.copyWith(busy: false, message: shiftEndBlockedByDeliveryMessage);
+        return;
       }
+      var closed = false;
+      try {
+        await repo.end();
+        closed = await _settle(expectOpen: false);
+      } catch (e) {
+        final failure = describeEndShiftError(e);
+        if (failure.reload || _isUncertain(e)) {
+          closed = await _settle(expectOpen: false);
+          if (!closed && !failure.reload) state = state.copyWith(message: failure.message);
+        } else {
+          state = state.copyWith(busy: false, message: failure.message);
+        }
+      }
+      if (closed && openReport) state = state.copyWith(reportShiftId: closingId);
     } finally {
       _closingByUser = false;
     }
   }
+
+  /// La pagina ha aperto il report: la richiesta è esaurita.
+  void consumeReportRequest() => state = state.copyWith(clearReportShiftId: true);
 
   /// Codice sconosciuto o nessuna risposta: l'azione potrebbe essere riuscita.
   bool _isUncertain(Object e) {

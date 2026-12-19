@@ -16,6 +16,7 @@ import 'push/messaging_facade.dart';
 import 'push/push_registrar.dart';
 import 'push/push_setup.dart';
 import 'push/push_token_source.dart';
+import 'report/report_repository.dart';
 import 'shift/shift_repository.dart';
 import 'tracking/geolocator_position_source.dart';
 import 'tracking/location_backend.dart';
@@ -44,6 +45,7 @@ Future<void> main() async {
       riderProfileRepositoryProvider.overrideWithValue(SupabaseRiderProfileRepository(client)),
       keyValueStoreProvider.overrideWithValue(store),
       shiftRepositoryProvider.overrideWithValue(SupabaseShiftRepository(client)),
+      reportRepositoryProvider.overrideWithValue(SupabaseReportRepository(client)),
       deliveriesRepositoryProvider.overrideWithValue(SupabaseDeliveriesRepository(client)),
       deliveriesSignalProvider.overrideWithValue(SupabaseDeliveriesSignal(client)),
       positionSourceProvider.overrideWithValue(const GeolocatorPositionSource()),

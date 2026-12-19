@@ -172,7 +172,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
         case LocationFound(:final lat, :final lng):
           _lat = lat;
           _lng = lng;
-          _fixMessage = 'Posizione aggiunta: il rider la vedrà sulla mappa';
+          _fixMessage = 'Posizione aggiunta: aiuterà il rider a trovarti';
         case LocationNotFound(:final problem):
           _fixMessage = locationFixMessage(problem);
       }

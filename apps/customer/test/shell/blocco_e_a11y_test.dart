@@ -45,16 +45,16 @@ class _SlowSignOut extends FakeAuthRepository {
 Finder spinner(String label) =>
     find.byWidgetPredicate((w) => w is CircularProgressIndicator && w.semanticsLabel == label);
 
-/// Accessibilità delle schermate del Blocco E (piano §1): tracciamento (con e senza mappa),
+/// Accessibilità delle schermate del Blocco E (piano §1): tracciamento (riquadro testuale, senza mappa),
 /// pagina delle notifiche, scelta delle promozioni, profilo, modifica ed eliminazione;
 /// aree toccabili, etichette, contrasto, testo al 200% senza errori.
 void main() {
-  Future<TestApp> open(WidgetTester t, String path, {double textScale = 1, String tileUrl = ''}) async {
+  Future<TestApp> open(WidgetTester t, String path, {double textScale = 1}) async {
     final orders = FakeOrdersRepository()..rows = [orderRow(status: 'in_consegna')];
     final tracking = FakeTrackingRepository()..row = trackingRow(rider: riderRow());
     final tokens = FakePushTokenSource()..status = PushPermission.denied;
     final app = await pumpCustomerApp(t,
-        userId: 'u-1', orders: orders, tracking: tracking, tileUrl: tileUrl, tokens: tokens, textScale: textScale);
+        userId: 'u-1', orders: orders, tracking: tracking, tokens: tokens, textScale: textScale);
     if (path == 'consent') {
       await app.go('/profile');
       await t.ensureVisible(find.byKey(const Key('consent-open')));
@@ -67,21 +67,20 @@ void main() {
     return app;
   }
 
-  final cases = <(String, String)>[
-    ('/orders/$order1Id', ''),
-    ('/orders/$order1Id', validTileUrl),
-    ('/notifications', ''),
-    ('/profile', ''),
-    ('/profile/edit', ''),
-    ('/profile/delete', ''),
-    ('/privacy/marketing', ''),
-    ('consent', ''),
+  final cases = <String>[
+    '/orders/$order1Id',
+    '/notifications',
+    '/profile',
+    '/profile/edit',
+    '/profile/delete',
+    '/privacy/marketing',
+    'consent',
   ];
-  for (final (path, tiles) in cases) {
-    final name = '$path${tiles.isEmpty ? '' : ' (mappa)'}';
+  for (final path in cases) {
+    final name = path;
     testWidgets('$name: aree toccabili, etichette e contrasto', (t) async {
       final handle = t.ensureSemantics();
-      await open(t, path, tileUrl: tiles);
+      await open(t, path);
       await expectLater(t, meetsGuideline(androidTapTargetGuideline));
       await expectLater(t, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(t, meetsGuideline(textContrastGuideline));
@@ -90,7 +89,7 @@ void main() {
     });
 
     testWidgets('$name: testo al 200% senza tagli', (t) async {
-      await open(t, path, textScale: 2, tileUrl: tiles);
+      await open(t, path, textScale: 2);
       expect(t.takeException(), isNull);
     });
   }

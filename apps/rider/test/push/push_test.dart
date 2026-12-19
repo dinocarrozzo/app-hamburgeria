@@ -123,7 +123,7 @@ void main() {
       expect(app.push.rows['tok-1'], 'r-1');
       app.container.read(pendingEmailProvider.notifier).set('vecchia@posta.it');
       await app.go('/profile');
-      await t.tap(find.byKey(const Key('profile-signout')));
+      await tapSignOut(t);
       await t.pumpAndSettle();
       final log = app.auth.log.entries;
       expect(log.indexOf('unregister:tok-1'), isNonNegative);
@@ -138,7 +138,7 @@ void main() {
       final app = await pumpRiderApp(t, userId: 'r-1');
       app.auth.signOutError = StateError('rete');
       await app.go('/profile');
-      await t.tap(find.byKey(const Key('profile-signout')));
+      await tapSignOut(t);
       await t.pumpAndSettle();
       expect(find.text('Uscita non riuscita: controlla la connessione e riprova'), findsNothing);
       expect(app.location, startsWith('/login'));
@@ -151,7 +151,7 @@ void main() {
       app.auth.signOutError = StateError('rete');
       app.auth.signOutKeepsSession = true;
       await app.go('/profile');
-      await t.tap(find.byKey(const Key('profile-signout')));
+      await tapSignOut(t);
       await t.pumpAndSettle();
       expect(find.text('Uscita non riuscita: controlla la connessione e riprova'), findsOneWidget);
       expect(app.push.rows['tok-1'], 'r-1');
@@ -162,9 +162,9 @@ void main() {
       final auth = FakeAuthRepository(userId: 'r-1')..signOutGate = Completer<void>();
       final app = await pumpRiderApp(t, auth: auth);
       await app.go('/profile');
-      await t.tap(find.byKey(const Key('profile-signout')));
+      await tapSignOut(t);
       await t.pump();
-      await t.tap(find.byKey(const Key('profile-signout')), warnIfMissed: false);
+      await tapSignOut(t, warnIfMissed: false);
       await t.pump();
       auth.signOutGate!.complete();
       await t.pumpAndSettle();

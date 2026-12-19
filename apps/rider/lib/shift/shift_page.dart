@@ -3,7 +3,11 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:go_router/go_router.dart';
+
 import '../core/rome_time.dart';
+import '../report/report_providers.dart';
+import '../report/report_text.dart';
 import 'shift_controller.dart';
 
 /// Altezza dei pulsanti principali del turno: grandi, per l'uso con i guanti o in moto.
@@ -37,6 +41,9 @@ class _ShiftPageState extends ConsumerState<ShiftPage> {
   }
 
   Future<void> _confirmEnd() async {
+    // Con una consegna in corso il turno non si chiude: messaggio subito, senza chiedere conferma.
+    if (!await ref.read(shiftControllerProvider.notifier).guardEnd()) return;
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -62,6 +69,12 @@ class _ShiftPageState extends ConsumerState<ShiftPage> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(shiftControllerProvider);
+    // Turno chiuso dal rider: si apre il suo report (una volta sola).
+    ref.listen(shiftControllerProvider.select((s) => s.reportShiftId), (_, id) {
+      if (id == null) return;
+      ref.read(shiftControllerProvider.notifier).consumeReportRequest();
+      context.go('/shift/report/$id');
+    });
     final now = ref.watch(clockProvider)();
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
@@ -108,6 +121,8 @@ class _ShiftPageState extends ConsumerState<ShiftPage> {
               ShiftStatus.closed => _ClosedCard(state: s),
               ShiftStatus.open => _OpenCard(state: s, now: now, onEnd: _confirmEnd),
             },
+            const SizedBox(height: 16),
+            const _RecentReports(),
           ],
         ),
       ),
@@ -235,7 +250,82 @@ class _OpenCard extends ConsumerWidget {
           ),
         ),
         if (state.message != null) _Message(state.message!),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 56,
+          child: OutlinedButton.icon(
+            key: const Key('shift-report-current'),
+            onPressed: () => context.go('/shift/report/${shift.id}'),
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: const Text('Vedi il report fin qui'),
+          ),
+        ),
       ],
+    );
+  }
+}
+
+/// Report dei turni degli ultimi 7 giorni (il riepilogo c'è sempre; i nomi dei clienti solo entro
+/// 12 ore dalla consegna).
+class _RecentReports extends ConsumerWidget {
+  const _RecentReports();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final recent = ref.watch(recentShiftsProvider);
+    return recent.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Non riesco a leggere i turni recenti.',
+                  key: Key('recent-error'),
+                ),
+              ),
+              TextButton(
+                key: const Key('recent-retry'),
+                onPressed: () => ref.invalidate(recentShiftsProvider),
+                child: const Text('Riprova'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      data: (list) {
+        if (list.isEmpty) return const SizedBox.shrink();
+        return Card(
+          key: const Key('recent-reports'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Report degli ultimi 7 giorni',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              ),
+              for (final s in list)
+                ListTile(
+                  key: Key('recent-${s.id}'),
+                  minVerticalPadding: 12,
+                  title: Text(shiftLabel(s)),
+                  trailing: const ExcludeSemantics(
+                    child: Icon(Icons.chevron_right),
+                  ),
+                  onTap: () => context.go('/shift/report/${s.id}'),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

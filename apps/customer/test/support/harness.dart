@@ -19,7 +19,6 @@ import 'package:customer/push/push_registrar.dart';
 import 'package:customer/push/push_token_source.dart';
 import 'package:customer/router.dart';
 import 'package:customer/core/link_opener.dart';
-import 'package:customer/tracking/map_config.dart';
 import 'package:customer/tracking/tracking_repository.dart';
 import 'package:customer/push/messaging_facade.dart';
 import 'package:customer/push/notification_permission.dart';
@@ -72,7 +71,6 @@ class TestApp {
 
   // Blocco E
   late final FakeTrackingRepository tracking;
-  late final FakeTileProvider tiles;
   late final FakeLinkOpener opener;
   late final FakeMessaging? messaging;
   late final FakeAppSettingsOpener settings;
@@ -114,10 +112,6 @@ Future<TestApp> pumpCustomerApp(
   FakeLocationFix? fix,
   bool settle = true,
   FakeTrackingRepository? tracking,
-  /// Indirizzo delle tessere (vuoto = mappa non configurata, il predefinito dei test).
-  String tileUrl = '',
-  String tileAttribution = '',
-  FakeTileProvider? tiles,
   /// null = nessun push (web, Firebase non configurato).
   FakeMessaging? messaging,
   FakePushTokenSource? tokens,
@@ -127,7 +121,6 @@ Future<TestApp> pumpCustomerApp(
   final sharer = FakeDataSharer();
   final settings = FakeAppSettingsOpener();
   final tr = tracking ?? FakeTrackingRepository();
-  final tp = tiles ?? FakeTileProvider();
   final op = FakeLinkOpener();
   final o = orders ?? FakeOrdersRepository();
   final z = zones ?? FakeDeliveryZonesRepository();
@@ -186,8 +179,6 @@ Future<TestApp> pumpCustomerApp(
       orderPollIntervalProvider.overrideWithValue(const Duration(seconds: 12)),
       trackingRepositoryProvider.overrideWithValue(tr),
       trackingPollIntervalProvider.overrideWithValue(const Duration(seconds: 5)),
-      mapTileConfigProvider.overrideWithValue(parseMapTileConfig(tileUrl, tileAttribution)),
-      mapTileProviderProvider.overrideWithValue(tp),
       linkOpenerProvider.overrideWithValue(op),
     ],
     child: const CustomerApp(),
@@ -195,7 +186,6 @@ Future<TestApp> pumpCustomerApp(
   if (settle) await tester.pumpAndSettle();
   return TestApp(tester, a, p, backend, tok, l, m, n, c, y, kv, added, o, z, f)
     ..tracking = tr
-    ..tiles = tp
     ..opener = op
     ..messaging = messaging
     ..settings = settings

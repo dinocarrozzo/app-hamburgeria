@@ -256,9 +256,13 @@ void main() {
 
     testWidgets('uscita: servizio fermo PRIMA di signOut', (t) async {
       final app = await sharing(t);
+      // Il locale ha già chiuso la consegna sul server (l'app non l'ha ancora riletta): si può uscire.
+      app.deliveries.mineList.clear();
       app.auth.signOutGate = Completer<void>();
       await app.go('/profile');
-      await t.tap(find.byKey(const Key('profile-signout')));
+      await tapSignOut(t);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('exit-anyway'))); // il turno è aperto: «Esci lo stesso»
       for (var i = 0; i < 50 && !app.auth.log.entries.contains('signOut'); i++) {
         await t.pump(const Duration(milliseconds: 100));
       }

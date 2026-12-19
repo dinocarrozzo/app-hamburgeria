@@ -118,12 +118,16 @@ void main() {
 
     testWidgets('conferma: end_shift una volta e turno chiuso (senza avviso «chiuso dal sistema»)', (t) async {
       final shift = FakeShiftRepository(shift: shiftAt(t0));
-      await _open(t, shift);
+      final app = await _open(t, shift);
       await t.tap(find.byKey(const Key('shift-end')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('shift-end-confirm')));
       await t.pumpAndSettle();
       expect(shift.ends, 1);
+      // Chiuso dal rider: si apre il report del turno e nessun avviso «chiuso dal sistema».
+      expect(find.text('Report del turno'), findsOneWidget);
+      expect(app.location, '/shift/report/sh-1');
+      await app.go('/shift');
       expect(find.text('Turno chiuso'), findsOneWidget);
       expect(find.byKey(const Key('shift-closed-by-system')), findsNothing);
     });
@@ -144,7 +148,7 @@ void main() {
 
     testWidgets('no_open_shift: era già chiuso, si ricarica senza errore', (t) async {
       final shift = FakeShiftRepository(shift: shiftAt(t0));
-      await _open(t, shift);
+      final app = await _open(t, shift);
       shift
         ..endError = rpcError('no_open_shift')
         ..endAppliesOnError = true;
@@ -152,13 +156,14 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('shift-end-confirm')));
       await t.pumpAndSettle();
+      await app.go('/shift');
       expect(find.text('Turno chiuso'), findsOneWidget);
       expect(find.byKey(const Key('shift-message')), findsNothing);
     });
 
     testWidgets('rete persa durante la chiusura ma chiuso sul server: risulta chiuso', (t) async {
       final shift = FakeShiftRepository(shift: shiftAt(t0));
-      await _open(t, shift);
+      final app = await _open(t, shift);
       shift
         ..endError = FakeSocketException()
         ..endAppliesOnError = true;
@@ -166,6 +171,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('shift-end-confirm')));
       await t.pumpAndSettle();
+      await app.go('/shift');
       expect(find.text('Turno chiuso'), findsOneWidget);
     });
 
