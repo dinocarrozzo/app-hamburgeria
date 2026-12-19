@@ -788,3 +788,53 @@ La revisione (verdetto «approvabile con correzioni») ha rilevato 25 mutazioni 
 | m4 | documentato qui |
 | m5 | documentazione allineata (README, §15 I2, piano) |
 | m6 | resta una domanda aperta (piano, domanda 5) |
+
+
+## 32. Fase 3 Blocco B: scheletro dell'app rider (`apps/rider`)
+
+Piano `plans/2026-12-19-fase3-app-rider.md` B1–B6, D1–D16. Solo Android (`it.hamburgeria.rider`, «Mister D Rider»). Nessuna modifica a `supabase/`.
+
+- **Schemi copiati (D1):** auth, push, tema e test dell'app clienti, senza pacchetto condiviso. Tolti: registrazione, conferma del codice d'iscrizione, consenso marketing, iOS, mappa. Nessun `flutter_map`, `latlong2`, `geolocator` (arriva nel Blocco D).
+- **Accesso:** email e password; primo accesso e password dimenticata con il codice di 6 cifre del recupero in due passaggi (messaggio neutro). Lo stream di `onAuthStateChange` scarta gli errori (`distinctUserIds`).
+- **Ruolo:** `riderAccessProvider` = `loading | ok | notRider | error`. Il profilo conta solo se `profile.id == userId`; durante il ricaricamento lo stato resta quello precedente. Ruolo diverso da `rider` → «Questo account non è abilitato come rider», solo «Esci». Errore di lettura → pagina con «Riprova» e «Esci». **Il token push si registra solo con accesso `ok`** (`RiderAccess.pushUserId`). Limite noto: se su un telefono un rider esce e entra un account non rider, il token resta intestato al rider precedente (il server non può cancellarlo senza sessione); il nuovo account non registra nulla.
+- **Uscita:** `unregister` del token **prima** di `signOut` (come nell'app clienti); se `signOut` fallisce ma non c'è più un utente locale, l'uscita è riuscita. Dopo l'uscita il percorso è `/login?next=…`. Per un account non rider «Esci» chiama comunque `unregister` (innocuo).
+- **Allarme in-app (`ForegroundAlarm`):** un `delivery_available` / `delivery_waiting` a app aperta, o un id nuovo nell'elenco (`listLoaded`, Blocco C), avvia il suono in ciclo (`delivery_alert_inapp.wav`, 1,2 s) e il banner «Nuova consegna disponibile» con «Vedi» e «Silenzia». **Tetto 45 s**, riavviato a ogni nuovo avviso. **«Silenzia»** ferma suono e banner e ignora quegli ordini finché non spariscono (presa, annullo, rilascio: `orderGone`). Il primo caricamento dell'elenco è «quieto» (non suona per ordini già lì). Annullo/rilascio ricevuti a app aperta: avviso nello snackbar, non suono.
+- **Notifiche spente (D15):** riquadro fisso «Notifiche non attive: non sentirai le nuove consegne» senza Firebase o con permesso negato; richiesta di spiegazione una sola volta per telefono (`notification_prompt_done_v1`).
+- **Permessi (regola di §22):** solo `INTERNET` e `POST_NOTIFICATIONS`. Nessun servizio, ricevitore o provider; nessun deep link; `allowBackup=false`. Aggiunti i soli `<queries>` per `https`, `tel:` e `PROCESS_TEXT` (collegamenti Google Maps e telefono dei Blocchi C–D). Il manifesto compilato può contenere permessi aggiunti dalle librerie (vedi verifiche).
+- **Sirena:** `scripts/gen-delivery-alarm.py`, deterministico, solo libreria standard. Tre toni in sequenza 1 800 / 2 400 / 3 000 Hz da 0,2 s (ciclo 0,6 s × 75 = **45,0 s**), mono, 22,05 kHz, 16 bit, saturazione morbida, picco **-1,00 dBFS**, RMS -6,5 dBFS, dissolvenza finale di 10 ms. Diversa dalla sirena dello staff (2,4/3 kHz, `new_order_alarm_v4`). Canale `new_deliveries_v1` (importanza massima, `USAGE_ALARM`, vibrazione 40 × 600/500 ms, luci, `VISIBILITY_PUBLIC`) e `deliveries` (importanza alta, suono di sistema), creati in `RiderApplication.kt`; canale predefinito FCM nel manifesto = `deliveries`. §31.2 prevedeva che il Blocco B completasse l'elenco dei requisiti: è nel README 9g («Requisiti dell'allarme del rider da mantenere nelle versioni future») e qui sotto.
+- **Home dopo l'accesso:** segnaposto «Turno» (`/shift`); «Consegne» è un segnaposto; barra con Consegne / Turno / Profilo. Il tocco di una notifica porta a `/deliveries` (con avviso per annullo/rilascio); tipo o id sconosciuti → nulla.
+
+### 32.1 Requisiti dell'allarme del rider da mantenere nelle versioni future
+
+Parte app (la parte server è §31.2). Ogni modifica a `apps/rider` o a `send-push` deve conservarli:
+
+1. Sirena di ~45 s (40–50), mono 22,05 kHz 16 bit, picco ≈ -1 dBFS, senza silenzi lunghi, da `scripts/gen-delivery-alarm.py`, diversa da quella dello staff, senza materiale con copyright.
+2. Ripetuta finché la consegna è libera: `unclaimed_reminder_seconds` = 40, minore della durata del suono; un tag `delivery_<id>` per ordine; mai `onlyAlertOnce` né notifica silenziosa.
+3. Canale `USAGE_ALARM`, importanza massima, vibrazione lunga; nuovo suono o importanza = nuovo id di canale e vecchi suoni in `keep.xml`.
+4. `VISIBILITY_PUBLIC`; priorità FCM alta.
+5. Canale e suono coincidenti in `RiderApplication.kt`, `AndroidManifest.xml` e `push_templates.ts` (`new_deliveries_v1`, `new_delivery_alarm_v1`, `deliveries`).
+6. Allarme equivalente con l'app aperta (ciclo, banner, tetto 45 s, «Silenzia»).
+
+Li verificano `apps/rider/test/android_channel_consistency_test.dart` e `supabase/functions/_shared/push_templates_test.ts`.
+
+### 32.2 Verifiche e mutazioni
+
+`flutter analyze` pulito; `flutter test` verde con fuso predefinito, `TZ=Europe/Rome` e `TZ=UTC`; `flutter build apk --debug` riuscita (numeri nel rapporto del blocco). **Mutazioni** (si applica, si esegue tutta la suite, si ripristina): tutte **rilevate**.
+
+| Mutazione | Test che la rileva |
+|---|---|
+| controllo del ruolo tolto (`isRider => true`) | `rider_access_test` (account cliente/admin) |
+| token registrato senza ruolo (`pushUserId` sempre l'id) | `rider_access_test` |
+| `app = 'customer'` | `push_test`, `reset_flow_test`, `rider_access_test` |
+| `unregister` dopo `signOut` | `push_test` («annulla il token PRIMA di signOut») |
+| ricompare «Crea account» | `login_page_test`, `app_routing_test` |
+| canale v1→v0 in Kotlin / in `push_templates.ts` | `android_channel_consistency_test` |
+| suono di 1,2 s al posto di 45 s | `android_channel_consistency_test` (durata, rigenerazione) |
+| `ACCESS_BACKGROUND_LOCATION` nel manifesto | `android_channel_consistency_test` (elenco esatto, vietati) |
+| `onlyAlertOnce` | `android_channel_consistency_test` |
+| allarme in-app senza tetto | `foreground_alarm_test` |
+| errori dello stream di auth non scartati | `distinct_test` |
+
+Build: APK debug senza `google-services.json` e con uno finto locale (non committato, cancellato); la prova col file finto ha scoperto che mancava il plugin Google Services in `settings.gradle.kts` (corretto, con test). Permessi dell'APK compilato: i due dichiarati più quelli delle librerie Firebase (`WAKE_LOCK`, `ACCESS_NETWORK_STATE`, `com.google.android.c2dm.permission.RECEIVE`, `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`).
+
+Non provato: suono e consegna reali su un telefono (nessun dispositivo qui).

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FCM cerca il suono per NOME (android.notification.sound) e il canale lo salva per URI:
+     impedisce che la riduzione delle risorse della build di rilascio elimini i suoni.
+     new_delivery_alarm_v1 (sirena di ~45 s) è del canale new_deliveries_v1 (in uso). Un suono nuovo
+     = canale nuovo (v2): il vecchio file resta qui e nel pacchetto. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/new_delivery_alarm_v1" />

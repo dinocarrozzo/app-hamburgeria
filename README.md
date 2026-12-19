@@ -364,6 +364,8 @@ select email, role, location_id from public.profiles where role <> 'customer';  
 
 Cambiando ruolo a qualcuno, i suoi token push `staff` vengono cancellati automaticamente.
 
+Per i **rider** (ruolo `rider`, sede obbligatoria) la procedura è nella sezione 9g.
+
 ## 9. Pannello web: build e hosting
 
 ```
@@ -813,6 +815,54 @@ Va fatta nel progetto Supabase **prima** di dare l'app ai primi clienti veri. Si
    completare evidenziati in giallo e un riquadro rosso in alto. **Sono bozze da far rivedere a un
    professionista**: non pubblicarle così come sono. Gli indirizzi finali vanno nelle schede dei due
    negozi di app.
+
+## 9g. App rider («Mister D Rider», Fase 3, Blocco B)
+
+App Android per i rider in `apps/rider` (package `it.hamburgeria.rider`, Android 7.0+/API 24, solo Android). **Stato: scheletro** (Blocco B): accesso, controllo del ruolo, notifiche push e allarme «nuova consegna». La pagina iniziale dopo l'accesso è un segnaposto «Turno»: turni, elenco e presa delle consegne arrivano nei Blocchi C–E. **Nessuna mappa** (decisions §30). Nulla è stato provato su un telefono vero.
+
+**Creare un rider (Dashboard + SQL).** Nessuno diventa rider dall'app e **non c'è registrazione**. Dashboard → *Authentication → Users → Add user → Create new user* (email e password provvisoria; *Auto Confirm User*). Poi dal **SQL editor**:
+
+```sql
+update public.profiles
+   set role = 'rider',
+       location_id = (select id from public.locations where name = 'Lequile')
+ where email = 'rider@esempio.it';
+
+select email, role, location_id from public.profiles where role = 'rider';   -- controllo
+```
+
+**Primo accesso:** il rider apre l'app e tocca «Primo accesso o password dimenticata?»: riceve per email un **codice di 6 cifre** e sceglie la propria password (serve l'SMTP personalizzato della sezione 9f, altrimenti il limite di email di Supabase blocca l'invio). Un account con un ruolo diverso da `rider` vede «Questo account non è abilitato come rider», può solo uscire e **non registra alcun token push**.
+
+**Firebase.** Nello **stesso progetto Firebase** delle altre app: *Impostazioni progetto → Le tue app → Aggiungi app → Android*, nome pacchetto **`it.hamburgeria.rider`** (nessuna chiave SHA obbligatoria per le push). Scarica `google-services.json` e mettilo in `apps/rider/android/app/`: **non va mai committato** (è nel `.gitignore`; `google-services.json.example` mostra il formato). Senza il file l'app si compila ma mostra «Notifiche non attive: non sentirai le nuove consegne».
+
+**Compilare e firmare** (da `apps/rider`, con Flutter 3.50):
+
+```bash
+flutter pub get
+flutter build apk --release \
+  --dart-define=SUPABASE_URL=https://xxxx.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=...
+```
+
+La build di rilascio **si ferma senza `android/key.properties`** (nuovo keystore, diverso da quelli delle altre app; mai nel repository); solo per una prova locale: `--android-project-arg=allowDebugSigning=true`. Per la prova in debug: `flutter build apk --debug` con le stesse `--dart-define`.
+
+**Impostazioni del telefono del rider:** consentire le notifiche (Android 13+), alzare il **volume della sveglia** (il canale «Nuove consegne» usa quel volume), togliere «Non disturbare» o consentire l'app, non attivare il risparmio batteria per l'app.
+
+**Allarme:** canale `new_deliveries_v1`, sirena di 45 s a tre toni (1,8 / 2,4 / 3 kHz) diversa da quella dello staff, `res/raw/new_delivery_alarm_v1.wav` generato da `scripts/gen-delivery-alarm.py`. Con l'app aperta suona un allarme equivalente (ciclo, banner «Vedi» / «Silenzia», al massimo 45 s). Il server rinvia ogni `unclaimed_reminder_seconds` (**imposta 40**, ripiego 40; deve restare sotto la durata della sirena) finché la consegna è libera.
+
+### Requisiti dell'allarme del rider da mantenere nelle versioni future
+
+**Ogni modifica all'app rider (`apps/rider`) o a `send-push` deve conservare questi requisiti** (motivazioni: `docs/superpowers/decisions.md` §31.2 e §32):
+
+1. **Sirena continua di ~45 s** (40–50 s), mono 22,05 kHz 16 bit, picco ≈ -1 dBFS, senza silenzi lunghi, generata da `scripts/gen-delivery-alarm.py`, **diversa** da quella dello staff.
+2. **Ripetuta finché la consegna è libera:** `unclaimed_reminder_seconds` = 40, minore della durata del suono; stesso tag `delivery_<id>`, mai «avvisa una sola volta» né notifica silenziosa.
+3. **Canale d'allarme** (`USAGE_ALARM`, importanza massima, vibrazione lunga e ripetitiva, luci); nuovo suono o nuova importanza = **nuovo id di canale**, i vecchi suoni restano in `keep.xml`.
+4. **Notifica sempre visibile** (`VISIBILITY_PUBLIC`), priorità FCM alta.
+5. **Canale e suono coincidenti** in `RiderApplication.kt`, `AndroidManifest.xml` e `push_templates.ts`.
+6. **Allarme equivalente con l'app aperta** (ciclo, banner, massimo 45 s, «Silenzia»).
+7. **Nessun materiale con copyright.**
+
+Li verificano `apps/rider/test/android_channel_consistency_test.dart` e `supabase/functions/_shared/push_templates_test.ts`.
 
 ## 10. Note operative
 
