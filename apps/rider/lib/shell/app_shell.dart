@@ -9,6 +9,7 @@ import '../push/messaging_facade.dart';
 import '../push/notification_permission.dart';
 import '../push/push_token_source.dart';
 import '../shift/shift_controller.dart';
+import '../tracking/tracking_controller.dart';
 
 /// Barra in basso: Consegne, Turno, Profilo (piano B4). Ogni sezione conserva il proprio stato
 /// (StatefulShellRoute.indexedStack). In cima, il riquadro fisso «Notifiche non attive» se le
@@ -51,6 +52,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     final shell = widget.navigationShell;
     // Tiene vivi turno e consegne anche con un'altra scheda aperta (avvisi, segnali, turno chiuso).
     ref.watch(shiftControllerProvider);
+    // Condivisione della posizione: viva finché c'è la barra (rider collegato e abilitato).
+    ref.watch(trackingControllerProvider);
     return Scaffold(
       body: Column(
         children: [

@@ -31,6 +31,12 @@ String formatRomeHm(DateTime instant) {
   return '${_two(r.hour)}:${_two(r.minute)}';
 }
 
+/// `20:15:07` nell'ora di Roma.
+String formatRomeHms(DateTime instant) {
+  final r = toRome(instant);
+  return '${_two(r.hour)}:${_two(r.minute)}:${_two(r.second)}';
+}
+
 /// `12/12/2026` nell'ora di Roma.
 String formatRomeDate(DateTime instant) {
   final r = toRome(instant);

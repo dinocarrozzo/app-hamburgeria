@@ -895,3 +895,69 @@ Piano `plans/2026-12-19-fase3-app-rider.md` C1–C5, D4, D7–D9, D14, D16. Cont
 | scheda senza azione di tocco per i lettori di schermo | `claim_test` |
 
 **Non provato / limiti.** Nessun telefono: suono, notifiche e Google Maps reali, Realtime reale, tablet reale in orizzontale. Il segnale Realtime non porta eventi con le regole attuali (vedi sopra). Il tetto di 15 s per chiamata non è stato misurato con reti lente vere. La scelta della sede e il civico prima della presa dipendono dal server e dal titolare.
+
+
+## 34. Fase 3 Blocco D: consegna in corso e posizione (`apps/rider`)
+
+Piano `plans/2026-12-19-fase3-app-rider.md` Blocco D (D1–D6), D6, D8, D9, D10, domanda aperta 6. Contratti letti dalle migrazioni, non dal piano: `complete_delivery(p_order_id uuid, p_paid_with text)` (0011) e `push_location(p_order_id, p_lat, p_lng, p_accuracy_m, p_heading, p_speed_mps)` (0013, mai ridefinita dopo). **Nessuna modifica a `supabase/`**: nessuna RPC mancante. Non provato su telefono.
+
+**Contratti e cosa ne segue nell'app:**
+
+- **`complete_delivery`** vuole solo `'cash'` o `'pos'`, **nessun importo** (il server usa il totale; niente resto, niente mance). Errori nell'ordine del server: `not_authenticated`, `order_not_found`, `forbidden` (non è più il rider assegnato), `invalid_payment`, `invalid_transition` (non più `in_consegna`). Non chiede il turno aperto (§31: una consegna rimasta dopo la chiusura forzata si può concludere).
+- **`push_location`**: limiti del server su accuratezza (0–100 000 m), direzione (0–360°) e velocità (0–100 m/s); fuori limite **tutta** la posizione è rifiutata con `invalid_location`, quindi l'app manda null per il singolo campo fuori limite (il GPS dà `-1` per direzione o velocità sconosciute). Il server ignora senza errore gli invii a meno di 3 s e la coppia (0,0), e rifiuta se il **turno della consegna** è chiuso (`not_in_shift`).
+- **Cosa vede il cliente** (§20.1, §30): con una sola consegna in corso e una posizione di al massimo 5 minuti; con più consegne `other_delivery_first`; senza posizione `none`. Se il rider non condivide, il cliente non riceve nulla: il server non inventa niente.
+- **«Prossima»** non esiste sul server: è una scelta solo dell'app (in memoria, per utente). Il server protegge comunque i clienti degli altri ordini (`other_delivery_first`).
+
+**Scelte e scostamenti dal piano:**
+
+- **Servizio in primo piano di `geolocator` (14.2.0, `geolocator_android` 5.3.1).** Il plugin dichiara `GeolocatorLocationService` con `foregroundServiceType="location"` e nessun permesso; l'app dichiara `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`. **Niente `ACCESS_BACKGROUND_LOCATION`**: senza quel permesso nel manifesto il plugin chiede solo «mentre usi l'app». Wake lock parziale acceso (senza, a schermo spento le posizioni arrivano a raffica, §16.1 M5); niente Wi-Fi lock.
+- **Canale della notifica fissa creato dall'app.** Il plugin crea il canale `geolocator_channel_01` con `IMPORTANCE_NONE`: la notifica non si vedrebbe nella tendina. `RiderApplication.kt` lo crea prima, con lo stesso id e `IMPORTANCE_LOW` (visibile, senza suono né vibrazione); Android non cambia l'importanza di un canale esistente. Un test legge il sorgente del plugin per controllare l'id. Notifica: titolo «Consegna in corso», testo «La tua posizione è condivisa con il locale», icona `ic_stat_notification`, fissa.
+- **GPS ogni 5 s senza filtro di distanza** (il piano diceva `distanceFilter` 10 m). Con il filtro, da fermi non arriverebbe nessuna posizione nuova e il battito dei 30 s dovrebbe ripetere una posizione vecchia; così invece ogni invio è una posizione fresca, e una posizione più vecchia di 60 s non parte mai. Il consumo in più è quello del GPS acceso, che c'è comunque durante la consegna.
+- **Regole d'invio** (`LocationReporter`, puro, con orologio iniettato): un tentativo al massimo ogni 5 s; poi solo se lo spostamento dall'ultimo invio riuscito è di almeno 15 m o sono passati 30 s; scartate le posizioni più vecchie di 60 s, con accuratezza oltre 500 m, (0,0), non finite o fuori intervallo; **nessuna coda**: con un invio in volo le posizioni intermedie si saltano e un invio fallito non si ripete. Timeout di 10 s per invio.
+- **Errori dell'invio:** `not_in_delivery`, `not_in_shift`, `forbidden`, `order_not_found`, `not_authenticated` **fermano tutto** (servizio spento) e fanno rileggere consegne e turno; `invalid_location` scarta quella posizione; rete e codici sconosciuti scartano e continuano. **Rete assente:** dopo 5 insuccessi di fila l'avviso «Posizione non inviata: controlla la connessione» e un tentativo ogni 30 s invece che ogni 5 (batteria), finché un invio non riesce. Nessuna posizione dal GPS per 60 s: «Non ricevo la posizione dal telefono: controlla che il GPS sia acceso».
+- **Quando c'è un obiettivo** (`TrackingController`): turno aperto **e** una consegna `in_consegna` fra le mie (escluse quelle appena concluse o rilasciate, senza aspettare la rilettura). La consegna corrente è quella scelta con «Segna come prossima», se è ancora in corso, altrimenti la prima presa. Con più consegne il servizio resta acceso e passa alla successiva quando la corrente finisce (era già partito da un tocco).
+- **Partenza solo da un tocco con l'app visibile:** la presa (dopo «Prendi») o «Condividi la posizione» nel riquadro di stato. `beginFromUserTap` rifiuta se l'app non è in primo piano o non c'è un obiettivo. All'apertura dell'app con una consegna in corso la condivisione **non** riparte da sola: il riquadro dice «Condivisione ferma: tocca per riprendere». Le consegne si rileggono ogni 60 s mentre si condivide (anche con Google Maps davanti).
+- **Arresto:** consegna conclusa, rilasciata, annullata o riassegnata; turno chiuso (letto dall'app o `not_in_shift` dal server); **uscita** (`stopAll` è la prima cosa di `signOutWithPushCleanup`, prima di `unregister` e `signOut`); cambio di account (il controllore si ricostruisce sull'id utente); permesso tolto o posizione spenta (errore del flusso); flusso chiuso dal sistema. L'ascolto si cancella in modo sincrono, senza aspettare la conferma del plugin.
+- **Rifiuto (domanda aperta 6, proposta del piano):** chi sceglie «Non ora» all'informativa, chi nega il permesso o lo ha bloccato **può consegnare lo stesso**; il riquadro resta: «Posizione non condivisa: il locale non vede dove sei. Puoi consegnare lo stesso.» (bloccato: «Apri le impostazioni»; posizione spenta: «Accendi la posizione»). Il rider **non** ha un interruttore per spegnere la condivisione durante una consegna (proposta del piano, da confermare). Posizione approssimata: avviso che il cliente potrebbe non ricevere «Il rider è vicino».
+- **Informativa breve all'attivazione** (`lib/tracking/location_notice.dart`, versione `posizione-2026-12-v1`, **testo segnaposto da confermare**): pagina intera prima della prima richiesta del permesso, con «Ho letto» (non «Accetto»: non è un consenso, D10) e «Non ora». Presa visione salvata sul telefono **per utente e per versione** (`location_notice_ack:<id>`). L'informativa completa per i rider resta al Blocco E.
+- **«Consegnata»** (`CompleteSheet`): «Da incassare € X», Contanti / POS **senza preselezione** (conferma disattivata finché non si sceglie), pulsanti alti 88 dp, «Conferma: pagato in contanti / con il POS». Una sola chiamata alla volta (guardia in `DeliveryActions`, pulsante bloccato). Esito incerto (rete, timeout, codice sconosciuto) **e** `invalid_transition`/`forbidden`/`order_not_found`: si rilegge `my_deliveries()`: registrata con lo stesso pagamento = successo; annullata → «Il locale ha annullato questa consegna: non portarla.»; non più tra le mie → «…riassegnata o tolta. Non portarla.»; già chiusa con un altro pagamento o «non indicato» → lo dice e chiede di avvisare il locale; ancora in corso → «Non è partita: controlla la connessione e riprova». Rilettura fallita → «Non so se la consegna è stata registrata…». Ripetere dopo un esito perso è sicuro (la seconda chiamata riceve `invalid_transition` e la rilettura la riconosce).
+- **Privacy della posizione sul telefono:** la posizione vive solo in memoria (l'ultima inviata, per la distanza, cancellata allo stop); `Fix.toString` non mostra le coordinate; i log dicono solo il tipo d'errore o il codice; nessuna coordinata nei testi; l'archivio del telefono contiene solo la presa visione dell'informativa. Un test intercetta `debugPrint` durante un giro completo.
+- **Accessibilità:** «Consegnata» alto 72 dp, Contanti/POS 88 dp, «Segna come prossima» e azioni del riquadro 56 dp, stato del riquadro con `liveRegion`, scelta del pagamento annunciata come selezionata, testo al 200% senza overflow. Il dettaglio non è più una lista pigra (tutti i pulsanti raggiungibili).
+
+**Passo 0 non eseguito** (nessun telefono qui): la procedura per il titolare è in `apps/rider/README.md` («Passo 0») e nella checklist README §11 «App rider (Fase 3, Blocco D)». **Ripiego se fallisce:** `flutter_foreground_task` (servizio proprio con secondo isolate; il `LocationReporter` resta, cambia la fonte), da decidere e registrare qui; **non** il permesso «sempre» senza il consenso del titolare.
+
+**Limiti noti:** l'uscita con una consegna in corso **non è ancora bloccata** (Blocco E): oggi l'uscita ferma la condivisione e la consegna resta assegnata; guida «Batteria: nessuna limitazione» con pulsante nel profilo al Blocco E; limiti di Android 15 sui servizi in primo piano da riconfermare sul telefono; se Android chiude il processo la condivisione riprende solo con un tocco alla riapertura (limite di Android 12+); consumo di batteria non misurato.
+
+### 34.1 Verifiche e mutazioni
+
+`flutter analyze` pulito; `flutter test` verde con TZ predefinito, Europe/Rome e UTC (numeri nel report del blocco e in `progress.md`); build APK debug (~209 MB) e release con firma di debug (59,2 MB) riuscite. Manifesto compilato (`aapt2`), uguale in debug e release: `INTERNET`, `POST_NOTIFICATIONS`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, più quelli aggiunti dalle librerie (`WAKE_LOCK`, `ACCESS_NETWORK_STATE`, `c2dm.permission.RECEIVE`, `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`); **nessun `ACCESS_BACKGROUND_LOCATION`**; `GeolocatorLocationService` con `foregroundServiceType=location` (0x8) e non esportato. Test solo con finti (`FakePositionSource`, `FakeLocationBackend`, orologio finto con `fake_async`): nessuna posizione vera, nessun Supabase.
+
+Mutazioni (25, a mano su sorgente e manifesto, ciascuna con i test del suo ambito): **23 rilevate, 2 equivalenti motivate**.
+
+| # | Mutazione | Esito |
+|---|---|---|
+| M1 | obiettivo senza controllo del turno aperto | rilevata |
+| M2 | obiettivo anche per consegne non `in_consegna` | rilevata |
+| M3 | partenza automatica senza tocco | rilevata |
+| M4 | nessuna pausa minima di 5 s tra invii | rilevata |
+| M5 | battito ignorato (invio a ogni posizione da fermo) | rilevata |
+| M6 | posizione vecchia accettata (60 s → 10 min) | rilevata |
+| M7 | coda: invio anche con uno in volo | rilevata |
+| M8 | invii dopo un codice di stop del server | rilevata |
+| M9 | «Segna come prossima» ignorata (posizione per un'altra consegna) | rilevata |
+| M10 | cambio di consegna che non sposta l'invio | rilevata |
+| M11 | nessuno stop all'uscita prima di `signOut` | rilevata |
+| M12 | il controllore non si ricostruisce al cambio di utente | **equivalente**: elenco e turno si ricostruiscono anch'essi sull'id utente e, mentre si rileggono, non c'è obiettivo, quindi il servizio si ferma lo stesso (provato con un cliente e con un secondo rider con gli stessi dati); il `watch` resta come difesa |
+| M13 | nessuno stop a fine turno o a fine consegna | rilevata |
+| M14 | `ACCESS_BACKGROUND_LOCATION` nel manifesto | rilevata |
+| M15 | `FOREGROUND_SERVICE_LOCATION` tolto | rilevata |
+| M16 | coordinate nei log | rilevata |
+| M17 | `Fix.toString` con le coordinate | rilevata |
+| M18 | nome del cliente nei log alla consegna | rilevata |
+| M19 | «Contanti» preselezionato | rilevata |
+| M20 | esito incerto senza rilettura | rilevata |
+| M21 | guardia `_busy` tolta nel foglio «Consegnata» | **equivalente**: il pulsante è già disattivato in volo e `DeliveryActions` ammette una sola chiamata alla volta (restituisce null alla seconda); il test del doppio tocco verifica una sola chiamata |
+| M22 | `not_in_shift` trattato come errore passeggero | rilevata |
+| M23 | informativa saltata | rilevata |
+| M24 | presa visione globale invece che per utente | rilevata |
+| M25 | partenza con l'app in secondo piano (primo controllo tolto) | rilevata dopo un rinforzo (prima sopravviveva grazie al secondo controllo: ora il test verifica che con l'app nascosta non si chieda nulla al sistema, e un test a parte copre l'app nascosta durante il controllo del permesso) |

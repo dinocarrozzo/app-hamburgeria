@@ -6,13 +6,18 @@ import '../core/maps_link.dart';
 import '../core/money.dart';
 import '../core/rome_time.dart';
 import '../core/visibility.dart';
+import '../tracking/tracking_controller.dart';
+import '../tracking/tracking_status_card.dart';
+import 'complete_sheet.dart';
 import 'deliveries_controllers.dart';
 import 'delivery_labels.dart';
 import 'my_delivery_models.dart';
 
 /// Dettaglio di una delle mie consegne. I dati del cliente (telefono, note dell'indirizzo,
 /// coordinate) ci sono SOLO per la consegna in corso: per le altre il server non li dà.
-/// Le azioni «Consegnata» e la condivisione della posizione arrivano col Blocco D.
+/// Per la consegna in corso: riquadro della posizione (solo per la consegna corrente),
+/// «Segna come prossima» (con più consegne), «Chiama il cliente», «Apri in Google Maps»,
+/// «Consegnata» (contanti o POS) e, in fondo, «Rilascia».
 class DeliveryDetailView extends ConsumerStatefulWidget {
   const DeliveryDetailView({super.key, required this.orderId, this.onGone});
 
@@ -90,9 +95,20 @@ class _DeliveryDetailViewState extends ConsumerState<DeliveryDetailView> {
     }
   }
 
+  Future<void> _complete(MyDelivery d) async {
+    final result = await showCompleteSheet(context, d);
+    if (!mounted || result == null || !result.done) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(result.message ?? 'Consegna registrata'), duration: const Duration(seconds: 6)),
+    );
+    widget.onGone?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final mine = ref.watch(mineControllerProvider);
+    final currentId = ref.watch(currentDeliveryIdProvider);
+    final busy = ref.watch(deliveryActionsProvider).busyId != null;
     final d = mine.byId(widget.orderId);
     final theme = Theme.of(context);
     if (d == null) {
@@ -109,113 +125,149 @@ class _DeliveryDetailViewState extends ConsumerState<DeliveryDetailView> {
     }
     final phoneUri = d.phone == null ? null : PhoneLink.uri(d.phone);
     final mapsUri = d.inProgress ? mapsDirectionsUri(lat: d.destLat, lng: d.destLng, address: d.address) : null;
-    return ListView(
+    // Tutto costruito subito (non pigro): il dettaglio è corto e i pulsanti in fondo restano
+    // raggiungibili anche dai lettori di schermo.
+    return SingleChildScrollView(
       key: const Key('delivery-detail'),
       padding: const EdgeInsets.all(16),
-      children: [
-        Text(
-          statusLabel(d),
-          key: const Key('detail-status'),
-          style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary),
-        ),
-        Text(
-          d.customerName.isEmpty ? 'Cliente' : d.customerName,
-          key: const Key('detail-name'),
-          style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        Text(d.address, key: const Key('detail-address'), style: theme.textTheme.titleLarge),
-        if (d.addressNotes != null) ...[
-          const SizedBox(height: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Text(
-            'Citofono, scala, piano: ${d.addressNotes}',
-            key: const Key('detail-notes'),
-            style: theme.textTheme.titleMedium,
+            statusLabel(d),
+            key: const Key('detail-status'),
+            style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary),
           ),
-        ],
-        const SizedBox(height: 12),
-        if (d.inProgress && d.phone != null)
-          phoneUri != null
-              ? SizedBox(
-                  height: 64,
-                  child: FilledButton.icon(
-                    key: const Key('detail-call'),
-                    icon: const Icon(Icons.call),
-                    onPressed: () => _call(d.phone!),
-                    label: const Text('Chiama il cliente', style: TextStyle(fontSize: 18)),
-                  ),
-                )
-              : Text('Telefono non valido: ${d.phone}', key: const Key('detail-phone-invalid')),
-        if (mapsUri != null) ...[
+          Text(
+            d.customerName.isEmpty ? 'Cliente' : d.customerName,
+            key: const Key('detail-name'),
+            style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+          ),
           const SizedBox(height: 8),
-          SizedBox(
-            height: 64,
-            child: OutlinedButton.icon(
-              key: const Key('detail-maps'),
-              icon: const Icon(Icons.navigation),
-              onPressed: () => _openMaps(d),
-              label: const Text('Apri in Google Maps', style: TextStyle(fontSize: 18)),
+          Text(d.address, key: const Key('detail-address'), style: theme.textTheme.titleLarge),
+          if (d.addressNotes != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Citofono, scala, piano: ${d.addressNotes}',
+              key: const Key('detail-notes'),
+              style: theme.textTheme.titleMedium,
             ),
-          ),
-        ],
-        if (_linkError != null) ...[
-          const SizedBox(height: 8),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _linkError!,
-              key: const Key('detail-link-error'),
-              style: TextStyle(color: theme.colorScheme.error, fontSize: 16),
+          ],
+          const SizedBox(height: 12),
+          if (d.inProgress && d.id == currentId) const TrackingStatusCard(),
+          if (d.inProgress && currentId != null && d.id != currentId) ...[
+            Text(
+              'La posizione si condivide per la consegna «Prossima».',
+              key: const Key('detail-not-next'),
+              style: theme.textTheme.bodyLarge,
             ),
-          ),
-          if (d.inProgress)
-            TextButton(key: const Key('detail-copy'), onPressed: () => _copy(d.address), child: const Text('Copia')),
-        ],
-        if (_copyHint != null) Text(_copyHint!, key: const Key('detail-copied')),
-        const Divider(height: 32),
-        Text('Ordine', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 4),
-        for (final item in d.items) _ItemLine(item),
-        const Divider(height: 32),
-        if (d.inProgress)
-          Semantics(
-            label: 'Da incassare ${euroSpeech(d.totalCents)}, contanti o POS',
-            child: ExcludeSemantics(
-              child: Text(
-                'Da incassare ${formatEuro(d.totalCents)} · contanti o POS',
-                key: const Key('detail-total'),
-                style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 56,
+              child: OutlinedButton.icon(
+                key: const Key('detail-make-next'),
+                icon: const Icon(Icons.flag_outlined),
+                onPressed: () => ref.read(nextDeliveryChoiceProvider.notifier).choose(d.id),
+                label: const Text('Segna come prossima', style: TextStyle(fontSize: 18)),
               ),
             ),
-          )
-        else
-          Text(
-            d.status == DeliveryStatus.completato
-                ? 'Totale ${formatEuro(d.totalCents)} · ${paidWithLabel(d.paidWith)}'
-                : 'Totale ${formatEuro(d.totalCents)}',
-            key: const Key('detail-total'),
-            style: theme.textTheme.titleLarge,
-          ),
-        if (d.claimedAt != null) Text('Presa alle ${formatRomeHm(d.claimedAt!)}'),
-        if (d.deliveredAt != null) Text('Consegnata alle ${formatRomeHm(d.deliveredAt!)}'),
-        if (d.inProgress) ...[
-          const SizedBox(height: 32),
-          if (_releaseError != null)
+          ],
+          const SizedBox(height: 8),
+          if (d.inProgress && d.phone != null)
+            phoneUri != null
+                ? SizedBox(
+                    height: 64,
+                    child: FilledButton.icon(
+                      key: const Key('detail-call'),
+                      icon: const Icon(Icons.call),
+                      onPressed: () => _call(d.phone!),
+                      label: const Text('Chiama il cliente', style: TextStyle(fontSize: 18)),
+                    ),
+                  )
+                : Text('Telefono non valido: ${d.phone}', key: const Key('detail-phone-invalid')),
+          if (mapsUri != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 64,
+              child: OutlinedButton.icon(
+                key: const Key('detail-maps'),
+                icon: const Icon(Icons.navigation),
+                onPressed: () => _openMaps(d),
+                label: const Text('Apri in Google Maps', style: TextStyle(fontSize: 18)),
+              ),
+            ),
+          ],
+          if (_linkError != null) ...[
+            const SizedBox(height: 8),
             Semantics(
               liveRegion: true,
               child: Text(
-                _releaseError!,
-                key: const Key('release-error'),
+                _linkError!,
+                key: const Key('detail-link-error'),
                 style: TextStyle(color: theme.colorScheme.error, fontSize: 16),
               ),
             ),
-          OutlinedButton(
-            key: const Key('detail-release'),
-            onPressed: _releasing ? null : () => _release(d),
-            child: Text(_releasing ? 'Rilascio…' : 'Rilascia la consegna'),
-          ),
+            if (d.inProgress)
+              TextButton(key: const Key('detail-copy'), onPressed: () => _copy(d.address), child: const Text('Copia')),
+          ],
+          if (_copyHint != null) Text(_copyHint!, key: const Key('detail-copied')),
+          if (d.inProgress) ...[
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 72,
+              child: FilledButton.icon(
+                key: const Key('detail-complete'),
+                icon: const Icon(Icons.task_alt, size: 28),
+                onPressed: busy ? null : () => _complete(d),
+                label: const Text('Consegnata', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+          const Divider(height: 32),
+          Text('Ordine', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          for (final item in d.items) _ItemLine(item),
+          const Divider(height: 32),
+          if (d.inProgress)
+            Semantics(
+              label: 'Da incassare ${euroSpeech(d.totalCents)}, contanti o POS',
+              child: ExcludeSemantics(
+                child: Text(
+                  'Da incassare ${formatEuro(d.totalCents)} · contanti o POS',
+                  key: const Key('detail-total'),
+                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                ),
+              ),
+            )
+          else
+            Text(
+              d.status == DeliveryStatus.completato
+                  ? 'Totale ${formatEuro(d.totalCents)} · ${paidWithLabel(d.paidWith)}'
+                  : 'Totale ${formatEuro(d.totalCents)}',
+              key: const Key('detail-total'),
+              style: theme.textTheme.titleLarge,
+            ),
+          if (d.claimedAt != null) Text('Presa alle ${formatRomeHm(d.claimedAt!)}'),
+          if (d.deliveredAt != null) Text('Consegnata alle ${formatRomeHm(d.deliveredAt!)}'),
+          if (d.inProgress) ...[
+            const SizedBox(height: 32),
+            if (_releaseError != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _releaseError!,
+                  key: const Key('release-error'),
+                  style: TextStyle(color: theme.colorScheme.error, fontSize: 16),
+                ),
+              ),
+            OutlinedButton(
+              key: const Key('detail-release'),
+              onPressed: _releasing || busy ? null : () => _release(d),
+              child: Text(_releasing ? 'Rilascio…' : 'Rilascia la consegna'),
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 }

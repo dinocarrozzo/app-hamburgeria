@@ -237,8 +237,38 @@ void main() {
   group('manifest sorgente', () {
     final permissions = RegExp(r'<uses-permission[^>]*android:name="([^"]+)"').allMatches(manifest).map((m) => m.group(1)!).toSet();
 
-    test('elenco ESATTO dei permessi (Blocco B): solo INTERNET e POST_NOTIFICATIONS', () {
-      expect(permissions, {'android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS'});
+    test('elenco ESATTO dei permessi (Blocchi B e D)', () {
+      expect(permissions, {
+        'android.permission.INTERNET',
+        'android.permission.POST_NOTIFICATIONS',
+        // Blocco D: posizione «mentre usi l'app» e servizio in primo piano di tipo location.
+        'android.permission.ACCESS_FINE_LOCATION',
+        'android.permission.ACCESS_COARSE_LOCATION',
+        'android.permission.FOREGROUND_SERVICE',
+        'android.permission.FOREGROUND_SERVICE_LOCATION',
+      });
+    });
+
+    test('il servizio di posizione è quello del plugin geolocator, di tipo location, senza permessi propri', () {
+      final config = File('.dart_tool/package_config.json').readAsStringSync();
+      final m = RegExp(r'"name":\s*"geolocator_android",\s*"rootUri":\s*"([^"]+)"').firstMatch(config);
+      expect(m, isNotNull, reason: 'geolocator_android non trovato (flutter pub get?)');
+      var root = m!.group(1)!;
+      if (root.startsWith('file://')) root = Uri.parse(root).toFilePath();
+      if (!root.startsWith('/')) root = '.dart_tool/$root';
+      final plugin = File('$root/android/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(plugin, contains('android:name=".GeolocatorLocationService"'));
+      expect(plugin, contains('android:foregroundServiceType="location"'));
+      expect(plugin, contains('android:exported="false"'));
+      expect(plugin, isNot(contains('uses-permission')), reason: 'i permessi li dichiara solo l\'app');
+      // La notifica fissa: il plugin crea il suo canale con IMPORTANCE_NONE (nascosta); l'app lo
+      // crea prima, con lo stesso id, visibile e silenzioso.
+      final service = File('$root/android/src/main/java/com/baseflow/geolocator/GeolocatorLocationService.java')
+          .readAsStringSync();
+      expect(service, contains('CHANNEL_ID = "geolocator_channel_01"'));
+      expect(kt, contains('LOCATION_CHANNEL_ID = "geolocator_channel_01"'));
+      expect(kt, contains('NotificationChannel(LOCATION_CHANNEL_ID, "Posizione durante la consegna", NotificationManager.IMPORTANCE_LOW)'));
+      expect(kt, contains('listOf(alarm, deliveries, location)'));
     });
 
     test('permessi vietati in ogni caso', () {
@@ -265,7 +295,7 @@ void main() {
       expect(manifest, contains('flutter_deeplinking_enabled" android:value="false"'));
     });
 
-    test('nessun servizio, ricevitore o provider dichiarato dall\'app (per ora)', () {
+    test('nessun servizio, ricevitore o provider dichiarato dall\'app (il servizio è del plugin)', () {
       expect(manifest, isNot(contains('<service')));
       expect(manifest, isNot(contains('<receiver')));
       expect(manifest, isNot(contains('<provider')));

@@ -16,9 +16,13 @@ import 'package:rider/push/messaging_facade.dart';
 import 'package:rider/push/push_registrar.dart';
 import 'package:rider/push/push_token_source.dart';
 import 'package:rider/router.dart';
+import 'package:rider/tracking/location_backend.dart';
+import 'package:rider/tracking/location_notice.dart';
+import 'package:rider/tracking/position_source.dart';
 
 import 'delivery_fakes.dart';
 import 'fakes.dart';
+import 'position_fakes.dart';
 
 const rider1 = RiderProfile(
   id: 'r-1',
@@ -35,7 +39,7 @@ RiderProfile profileWithRole(String id, String role) =>
 /// Tutto quello che un test può controllare dell'app avviata.
 class TestApp {
   TestApp(this.tester, this.auth, this.profiles, this.push, this.tokens, this.store, this.messaging, this.player,
-      this.shift, this.deliveries, this.signal, this.links);
+      this.shift, this.deliveries, this.signal, this.links, this.positions, this.locations);
 
   final WidgetTester tester;
   final FakeAuthRepository auth;
@@ -51,6 +55,8 @@ class TestApp {
   final FakeDeliveriesRepository deliveries;
   final FakeSignal signal;
   final FakeLinkOpener links;
+  final FakePositionSource positions;
+  final FakeLocationBackend locations;
 
   ProviderContainer get container => ProviderScope.containerOf(tester.element(find.byType(RiderApp)));
 
@@ -79,6 +85,8 @@ Future<TestApp> pumpRiderApp(
   FakeDeliveriesRepository? deliveries,
   FakeSignal? signal,
   FakeLinkOpener? links,
+  FakePositionSource? positions,
+  FakeLocationBackend? locations,
   DateTime? now,
 
   /// Dimensione della finestra in dp (telefono: 412×892; tablet: 1000×700). null = quella di prova (800×600).
@@ -89,12 +97,16 @@ Future<TestApp> pumpRiderApp(
 
   /// `true` = notifiche già decise: la pagina di spiegazione non si apre.
   bool promptDone = true,
+
+  /// `true` = informativa breve sulla posizione già letta da r-1 (la pagina non si apre).
+  bool noticeAcked = true,
 }) async {
   final callLog = log ?? auth?.log ?? CallLog();
   final a = auth ?? FakeAuthRepository(userId: userId, log: callLog);
   final p = profiles ??
       FakeRiderProfileRepository({
         'r-1': rider1,
+        'r-2': profileWithRole('r-2', 'rider'),
         'c-1': profileWithRole('c-1', 'customer'),
         's-1': profileWithRole('s-1', 'staff'),
         'a-1': profileWithRole('a-1', 'admin'),
@@ -103,11 +115,14 @@ Future<TestApp> pumpRiderApp(
   final tok = tokens ?? FakePushTokenSource();
   final kv = store ?? MemoryKeyValueStore();
   if (promptDone) kv.values.putIfAbsent('notification_prompt_done_v1', () => '1');
+  if (noticeAcked) kv.values.putIfAbsent(locationNoticeKey('r-1'), () => locationNoticeVersion);
   final pl = player ?? FakeAlertPlayer();
   final sh = shift ?? FakeShiftRepository();
   final dl = deliveries ?? FakeDeliveriesRepository();
   final sg = signal ?? FakeSignal();
   final lk = links ?? FakeLinkOpener();
+  final ps = positions ?? FakePositionSource();
+  final lb = locations ?? FakeLocationBackend();
   if (size != null) {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -132,11 +147,13 @@ Future<TestApp> pumpRiderApp(
       deliveriesRepositoryProvider.overrideWithValue(dl),
       deliveriesSignalProvider.overrideWithValue(sg),
       linkOpenerProvider.overrideWithValue(lk),
+      positionSourceProvider.overrideWithValue(ps),
+      locationBackendProvider.overrideWithValue(lb),
       if (now != null) clockProvider.overrideWithValue(() => now),
       if (alarmMax != null) foregroundAlarmMaxDurationProvider.overrideWithValue(alarmMax),
     ],
     child: const RiderApp(),
   ));
   if (settle) await tester.pumpAndSettle();
-  return TestApp(tester, a, p, backend, tok, kv, messaging, pl, sh, dl, sg, lk);
+  return TestApp(tester, a, p, backend, tok, kv, messaging, pl, sh, dl, sg, lk, ps, lb);
 }

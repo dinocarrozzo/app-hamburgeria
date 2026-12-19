@@ -38,8 +38,13 @@ void main() {
       expect(find.byKey(const Key('next-m2')), findsNothing);
       // Le concluse sono raccolte: si aprono toccando.
       expect(find.text('Paola Gialli'), findsNothing);
-      await t.ensureVisible(find.byKey(const Key('finished-section')));
+      // (Blocco D: sopra c'è il riquadro della posizione, la sezione può essere sotto il bordo.)
+      final list = find.descendant(of: find.byKey(const Key('deliveries-list')), matching: find.byType(Scrollable)).first;
+      await t.drag(list, const Offset(0, -600));
+      await t.pumpAndSettle();
       await t.tap(find.text('Concluse (1)'));
+      await t.pumpAndSettle();
+      await t.drag(list, const Offset(0, -600));
       await t.pumpAndSettle();
       expect(find.text('Paola Gialli'), findsOneWidget);
       expect(find.textContaining('Consegnata · Contanti alle 19:20'), findsOneWidget);
@@ -351,6 +356,8 @@ void main() {
         ];
       await pumpDeliveries(t, deliveries: repo, textScale: 2, available: [avail('a')]);
       expect(t.takeException(), isNull);
+      await t.ensureVisible(find.byKey(const Key('mine-m1')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('mine-m1')));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);

@@ -19,7 +19,11 @@ import android.os.Build
  *    (`delivery_available` e `delivery_waiting`), sirena continua di ~45 s a tre toni
  *    (1,8 / 2,4 / 3 kHz ogni 0,2 s), DIVERSA da quella dello staff (due toni);
  *  - `deliveries`: avvisi normali (`delivery_released`, `delivery_cancelled`), suono di sistema
- *    e canale predefinito di FCM.
+ *    e canale predefinito di FCM;
+ *  - `geolocator_channel_01` (Blocco D): notifica fissa del servizio in primo piano della
+ *    posizione («Consegna in corso»). L'id è quello del plugin geolocator, che crea il canale con
+ *    IMPORTANCE_NONE (notifica nascosta): creandolo PRIMA con IMPORTANCE_LOW la notifica resta
+ *    visibile nella tendina, senza suono né vibrazione (decisions §34).
  * Dopo la creazione Android non permette di cambiare suono o importanza di un canale: per
  * cambiarli serve un NUOVO id (Kotlin, manifest, push_templates.ts, test) e i vecchi suoni
  * restano in res/raw e in res/raw/keep.xml.
@@ -61,13 +65,22 @@ class RiderApplication : Application() {
             description = "Consegna annullata o riassegnata dal locale"
             enableVibration(true)
         }
+        val location = NotificationChannel(LOCATION_CHANNEL_ID, "Posizione durante la consegna", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Notifica fissa mentre la posizione è condivisa con il locale"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
         // Idempotente: se un canale esiste già Android aggiorna solo nome e descrizione.
-        manager.createNotificationChannels(listOf(alarm, deliveries))
+        manager.createNotificationChannels(listOf(alarm, deliveries, location))
     }
 
     companion object {
         const val ALARM_CHANNEL_ID = "new_deliveries_v1"
         const val DELIVERIES_CHANNEL_ID = "deliveries"
+
+        // Deve coincidere con GeolocatorLocationService.CHANNEL_ID del plugin geolocator_android.
+        const val LOCATION_CHANNEL_ID = "geolocator_channel_01"
 
         // Vibrazione lunga e ripetitiva (~44 s, quanto la sirena): attesa 0, poi 40 volte
         // «600 ms acceso, 500 ms spento». Android la riproduce una volta per notifica.

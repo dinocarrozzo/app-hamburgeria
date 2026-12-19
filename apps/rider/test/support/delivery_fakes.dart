@@ -133,6 +133,12 @@ class FakeDeliveriesRepository implements DeliveriesRepository {
   int mineCalls = 0;
   final claimCalls = <String>[];
   final releaseCalls = <String>[];
+
+  /// `(orderId, paidWith)` di ogni chiamata a `complete_delivery`.
+  final completeCalls = <(String, String)>[];
+  Object? completeError;
+  bool completeAppliesOnError = false;
+  Completer<void>? completeGate;
   Object? availableError;
   Object? mineError;
   Object? claimError;
@@ -194,6 +200,26 @@ class FakeDeliveriesRepository implements DeliveriesRepository {
       throw releaseError!;
     }
     apply();
+  }
+
+  @override
+  Future<void> complete(String orderId, String paidWith) async {
+    completeCalls.add((orderId, paidWith));
+    await completeGate?.future;
+    if (completeError != null) {
+      if (completeAppliesOnError) _serverComplete(orderId, paidWith);
+      throw completeError!;
+    }
+    _serverComplete(orderId, paidWith);
+  }
+}
+
+extension on FakeDeliveriesRepository {
+  void _serverComplete(String id, String paidWith) {
+    final i = mineList.indexWhere((e) => e.id == id);
+    if (i < 0) return;
+    final d = mineList[i];
+    mineList[i] = myDel(id, status: DeliveryStatus.completato, name: d.customerName, address: d.address, paidWith: paidWith);
   }
 }
 

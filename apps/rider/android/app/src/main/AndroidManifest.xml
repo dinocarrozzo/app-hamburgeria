@@ -2,6 +2,15 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Android 13+: permesso per mostrare le notifiche (chiesto dopo l'accesso del rider). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Blocco D: posizione SOLO durante una consegna, con il permesso «mentre usi l'app»
+         (precisa e approssimata), e servizio in primo piano di tipo `location` per continuare
+         con Google Maps davanti (GeolocatorLocationService, dichiarato dal plugin geolocator
+         con foregroundServiceType="location"). FOREGROUND_SERVICE_LOCATION è obbligatorio da
+         Android 14. Mai il permesso di posizione in background (decisions §34). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
 
     <!-- allowBackup=false e fullBackupContent=false: niente copia della sessione nei backup
          (fino ad Android 11). dataExtractionRules: lo stesso da Android 12 in poi, anche per

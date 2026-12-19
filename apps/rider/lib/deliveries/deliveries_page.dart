@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../core/rome_time.dart';
 import '../core/visibility.dart';
 import '../shift/shift_controller.dart';
+import '../tracking/sharing_flow.dart';
+import '../tracking/tracking_controller.dart';
+import '../tracking/tracking_status_card.dart';
 import 'available_models.dart';
 import 'claim_sheet.dart';
 import 'deliveries_controllers.dart';
@@ -41,6 +44,9 @@ class _DeliveriesPageState extends ConsumerState<DeliveriesPage> {
     ScaffoldMessenger.maybeOf(context)
         ?.showSnackBar(const SnackBar(content: Text('Consegna presa: è tra quelle in corso')));
     _open(d.id);
+    // La presa è un tocco del rider con l'app visibile: qui può partire la condivisione (D6).
+    // (La pagina dell'elenco resta sotto il dettaglio: il suo contesto è ancora valido.)
+    await startSharingFlow(context, ref);
   }
 
   void _open(String id) {
@@ -115,6 +121,7 @@ class _DeliveriesList extends ConsumerWidget {
     final theme = Theme.of(context);
     final inProgress = mine.inProgress;
     final finished = mine.finished;
+    final currentId = ref.watch(currentDeliveryIdProvider);
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView(
@@ -140,10 +147,11 @@ class _DeliveriesList extends ConsumerWidget {
             ),
           if (inProgress.isNotEmpty) ...[
             _Header('In corso (${inProgress.length})'),
+            const TrackingStatusCard(),
             for (var i = 0; i < inProgress.length; i++)
               MineCard(
                 delivery: inProgress[i],
-                next: i == 0 && inProgress.length > 1,
+                next: inProgress.length > 1 && inProgress[i].id == currentId,
                 selected: selected == inProgress[i].id,
                 onTap: () => onOpen(inProgress[i].id),
               ),

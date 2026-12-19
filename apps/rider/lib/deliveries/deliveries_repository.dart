@@ -12,12 +12,17 @@ import 'my_delivery_models.dart';
 /// Errori (codici nudi `P0001`): `available()` -> `not_in_shift`, `forbidden`, `not_authenticated`;
 /// `claim` -> `already_claimed`, `invalid_transition`, `not_in_shift`, `order_not_found`,
 /// `forbidden`, `not_authenticated`; `mine()` -> `not_authenticated`;
-/// `release` -> `forbidden`, `invalid_transition`, `order_not_found`, `not_authenticated`.
+/// `release` -> `forbidden`, `invalid_transition`, `order_not_found`, `not_authenticated`;
+/// `complete` -> `not_authenticated`, `order_not_found`, `forbidden`, `invalid_payment`,
+/// `invalid_transition` (in quest'ordine, migrazione 0011).
 abstract class DeliveriesRepository {
   Future<List<AvailableDelivery>> available();
   Future<List<MyDelivery>> mine();
   Future<void> claim(String orderId);
   Future<void> release(String orderId);
+
+  /// «Consegnata»: [paidWith] è `cash` o `pos` (nessun importo: il server usa il totale).
+  Future<void> complete(String orderId, String paidWith);
 }
 
 class SupabaseDeliveriesRepository implements DeliveriesRepository {
@@ -49,6 +54,13 @@ class SupabaseDeliveriesRepository implements DeliveriesRepository {
   @override
   Future<void> release(String orderId) async {
     await _client.rpc('release_delivery', params: {'p_order_id': orderId}).timeout(rpcTimeout);
+  }
+
+  @override
+  Future<void> complete(String orderId, String paidWith) async {
+    await _client
+        .rpc('complete_delivery', params: {'p_order_id': orderId, 'p_paid_with': paidWith})
+        .timeout(rpcTimeout);
   }
 }
 

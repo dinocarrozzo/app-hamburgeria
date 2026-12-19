@@ -50,3 +50,21 @@ DeliveryFailure describeReleaseError(Object error) {
     _ => const DeliveryFailure(genericErrorMessage, uncertain: true),
   };
 }
+
+/// Errori di `complete_delivery`. `invalid_transition` e `forbidden` vogliono dire che la
+/// consegna non è più come l'app credeva (già conclusa, annullata o riassegnata dal locale): si
+/// rilegge `my_deliveries()` e si spiega da lì ([refreshList]). Rete o codice sconosciuto: esito
+/// incerto, si rilegge prima di dire qualcosa.
+DeliveryFailure describeCompleteError(Object error) {
+  if (isNetworkError(error)) {
+    return const DeliveryFailure('Non è partita: controlla la connessione e riprova', uncertain: true);
+  }
+  return switch (rpcErrorCode(error)) {
+    'invalid_transition' => const DeliveryFailure('Questa consegna non è più in corso', refreshList: true),
+    'forbidden' => const DeliveryFailure('Questa consegna non è più tua', refreshList: true),
+    'order_not_found' => const DeliveryFailure('Questa consegna non esiste più', refreshList: true),
+    'invalid_payment' => const DeliveryFailure('Scegli se il cliente ha pagato in contanti o con il POS'),
+    'not_authenticated' => const DeliveryFailure('Sessione scaduta: esci e accedi di nuovo'),
+    _ => const DeliveryFailure(genericErrorMessage, uncertain: true),
+  };
+}

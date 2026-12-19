@@ -17,6 +17,9 @@ import 'push/push_registrar.dart';
 import 'push/push_setup.dart';
 import 'push/push_token_source.dart';
 import 'shift/shift_repository.dart';
+import 'tracking/geolocator_position_source.dart';
+import 'tracking/location_backend.dart';
+import 'tracking/position_source.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,6 +46,8 @@ Future<void> main() async {
       shiftRepositoryProvider.overrideWithValue(SupabaseShiftRepository(client)),
       deliveriesRepositoryProvider.overrideWithValue(SupabaseDeliveriesRepository(client)),
       deliveriesSignalProvider.overrideWithValue(SupabaseDeliveriesSignal(client)),
+      positionSourceProvider.overrideWithValue(const GeolocatorPositionSource()),
+      locationBackendProvider.overrideWithValue(SupabaseLocationBackend(client)),
       pushBackendProvider.overrideWithValue(SupabasePushBackend(client)),
       pushTokenSourceProvider.overrideWithValue(push.source),
       messagingFacadeProvider.overrideWithValue(push.messaging),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../push/foreground_alarm.dart';
 import '../push/push_registrar.dart';
+import '../tracking/tracking_controller.dart';
 import 'auth_repository.dart';
 import 'session.dart';
 
@@ -15,8 +16,16 @@ import 'session.dart';
 /// Vale anche per un account che non è un rider (pagina «non abilitato»): lì non c'è nessun
 /// token registrato e l'annullamento non trova nulla da togliere. Non lancia mai.
 ///
-/// Blocco E aggiunge qui il blocco con una consegna in corso e la pulizia dei dati locali.
+/// Ferma per prima cosa la condivisione della posizione (Blocco D). Il Blocco E aggiunge qui il
+/// blocco con una consegna in corso e la pulizia dei dati locali.
 Future<bool> signOutWithPushCleanup(Ref ref) async {
+  // Prima di tutto si ferma la condivisione della posizione (servizio in primo piano spento),
+  // anche se poi l'uscita non riuscisse: si riprende con un tocco (decisions §34).
+  try {
+    await ref.read(trackingControllerProvider.notifier).stopAll();
+  } catch (e) {
+    debugPrint('Posizione: arresto all\'uscita non riuscito (${e.runtimeType})');
+  }
   final registrar = ref.read(pushRegistrarProvider);
   final repo = ref.read(authRepositoryProvider);
   final userId = repo.currentUserId;
