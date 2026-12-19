@@ -12,7 +12,18 @@ const TZ = 'Europe/Rome';
 const STAFF_TTL = '600s';
 const CUSTOMER_TTL = '3600s';
 const RIDER_AVAILABLE_TTL = '600s';
+const RIDER_WAITING_TTL = '120s';
 const RIDER_TTL = '3600s';
+/**
+ * Allarme dei rider (Fase 3, decisions §31): canale con volume sveglia e sirena propria, DIVERSA da quella dello staff.
+ * Un canale Android esistente non si cambia: nuovo suono o importanza = nuovo id (RiderApplication.kt, manifest, test).
+ */
+export const RIDER_ALARM_CHANNEL = 'new_deliveries_v1';
+export const RIDER_ALARM_SOUND = 'new_delivery_alarm_v1';
+/** Annullo e rilascio: avviso importante ma col suono normale (sostituiscono e tolgono l'allarme). */
+const RIDER_CHANNEL = 'deliveries';
+/** Un tag per ordine per tutti i messaggi ai rider: il rinvio sostituisce la notifica, annullo/rilascio la rimpiazzano. */
+const riderTag = (orderId: string) => `delivery_${orderId}`;
 const PROMO_TTL = '86400s';
 /** Limite di FCM per il messaggio (byte). */
 export const FCM_MAX_BYTES = 4096;
@@ -36,6 +47,7 @@ const KIND_APP: Record<string, string> = {
   delivery_available: 'rider',
   delivery_cancelled: 'rider',
   delivery_released: 'rider',
+  delivery_waiting: 'rider',
   campaign_promotion: 'customer',
   campaign_info: 'customer',
 };
@@ -220,20 +232,27 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
     });
   }
 
-  if (row.kind === 'delivery_available') {
+  if (row.kind === 'delivery_available' || row.kind === 'delivery_waiting') {
     if (row.app !== 'rider') return null;
-    return build(token, 'Nuova consegna disponibile', "Un ordine è pronto da consegnare: aprilo nell'app per prenderlo",
-      { kind: row.kind, order_id: orderId, location_id: str(p.location_id) }, { channel: 'deliveries', ttl: RIDER_AVAILABLE_TTL, orderId });
+    const alarm = { channel: RIDER_ALARM_CHANNEL, sound: RIDER_ALARM_SOUND, tag: riderTag(orderId) };
+    const data = { kind: row.kind, order_id: orderId, location_id: str(p.location_id) };
+    if (row.kind === 'delivery_available') {
+      return build(token, 'Nuova consegna disponibile', "Un ordine è pronto da consegnare: aprilo nell'app per prenderlo", data,
+        { ...alarm, ttl: RIDER_AVAILABLE_TTL });
+    }
+    // Rinvio finché la consegna è libera (0025): stesso tag, sostituisce la notifica e riavvia la sirena.
+    return build(token, 'Consegna ancora libera', "Un ordine aspetta un rider: aprilo nell'app per prenderlo", data,
+      { ...alarm, ttl: RIDER_WAITING_TTL });
   }
   if (row.kind === 'delivery_released') {
     if (row.app !== 'rider') return null;
     return build(token, 'Consegna riassegnata', "La consegna è stata riassegnata: non portarla, controlla l'app",
-      { kind: row.kind, order_id: orderId }, { channel: 'deliveries', ttl: RIDER_TTL, orderId });
+      { kind: row.kind, order_id: orderId }, { channel: RIDER_CHANNEL, ttl: RIDER_TTL, tag: riderTag(orderId) });
   }
   if (row.kind === 'delivery_cancelled') {
     if (row.app !== 'rider') return null;
     return build(token, 'Consegna annullata', "Un ordine che stai consegnando è stato annullato: controlla l'app",
-      { kind: row.kind, order_id: orderId }, { channel: 'deliveries', ttl: RIDER_TTL, orderId });
+      { kind: row.kind, order_id: orderId }, { channel: RIDER_CHANNEL, ttl: RIDER_TTL, tag: riderTag(orderId) });
   }
   return null;
 }

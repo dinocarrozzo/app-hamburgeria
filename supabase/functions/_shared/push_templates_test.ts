@@ -212,14 +212,53 @@ Deno.test('rider_near: testo, canale orders, solo order_id nei dati', () => {
     android: { priority: 'HIGH', ttl: '3600s', collapse_key: `order_${OID}`, notification: { channel_id: 'orders', tag: `order_${OID}` } },
   });
 });
-Deno.test('delivery_available: rider, canale deliveries, alta priorità, 10 minuti', () => {
+Deno.test('delivery_available (Fase 3): rider, allarme new_deliveries_v1 con la sirena rider, tag delivery_<id>, 10 minuti', () => {
   const m = buildMessage({ kind: 'delivery_available', app: 'rider', payload: { order_id: OID, location_id: 'loc-1' } }, 'TOK', NOW)!;
   assertEquals(m, {
     token: 'TOK',
     notification: { title: 'Nuova consegna disponibile', body: "Un ordine è pronto da consegnare: aprilo nell'app per prenderlo" },
     data: { kind: 'delivery_available', order_id: OID, location_id: 'loc-1' },
-    android: { priority: 'HIGH', ttl: '600s', collapse_key: `order_${OID}`, notification: { channel_id: 'deliveries', tag: `order_${OID}` } },
+    android: {
+      priority: 'HIGH', ttl: '600s', collapse_key: `delivery_${OID}`,
+      notification: { channel_id: 'new_deliveries_v1', sound: 'new_delivery_alarm_v1', tag: `delivery_${OID}` },
+    },
   });
+});
+Deno.test('delivery_waiting (Fase 3): «Consegna ancora libera», allarme new_deliveries_v1, sirena rider, TTL 120 s, tag delivery_<id>', () => {
+  const m = buildMessage({ kind: 'delivery_waiting', app: 'rider', payload: { order_id: OID, location_id: 'loc-1', minutes_waiting: 3 } }, 'TOK', NOW)!;
+  assertEquals(m, {
+    token: 'TOK',
+    notification: { title: 'Consegna ancora libera', body: "Un ordine aspetta un rider: aprilo nell'app per prenderlo" },
+    data: { kind: 'delivery_waiting', order_id: OID, location_id: 'loc-1' },
+    android: {
+      priority: 'HIGH', ttl: '120s', collapse_key: `delivery_${OID}`,
+      notification: { channel_id: 'new_deliveries_v1', sound: 'new_delivery_alarm_v1', tag: `delivery_${OID}` },
+    },
+  });
+});
+Deno.test('rider: stesso tag e collapse_key per i quattro tipi dello stesso ordine (il rinvio sostituisce, annullo/rilascio tolgono l\'allarme); ordini diversi = tag diversi', () => {
+  const OID2 = '22222222-2222-3333-4444-555555555555';
+  const tags = (oid: string) => ['delivery_available', 'delivery_waiting', 'delivery_cancelled', 'delivery_released'].map((kind) => {
+    const m = buildMessage({ kind, app: 'rider', payload: { order_id: oid, location_id: 'l', minutes_waiting: 1 } }, 'T', NOW)!;
+    return [m.android.notification.tag, m.android.collapse_key];
+  });
+  for (const [tag, ck] of tags(OID)) assertEquals([tag, ck], [`delivery_${OID}`, `delivery_${OID}`]);
+  for (const [tag] of tags(OID2)) assertEquals(tag, `delivery_${OID2}`);
+});
+Deno.test('rider: allarme mai silenzioso né «una sola volta»; annullo e rilascio sul canale normale deliveries', () => {
+  for (const kind of ['delivery_available', 'delivery_waiting', 'delivery_cancelled', 'delivery_released']) {
+    const m = buildMessage({ kind, app: 'rider', payload: { order_id: OID, location_id: 'l' } }, 'T', NOW)!;
+    const dump = JSON.stringify(m);
+    assertEquals(/onlyAlertOnce|only_alert_once|silent|notification_count/i.test(dump), false, kind);
+    assertEquals(m.android.priority, 'HIGH', kind);
+    const alarm = kind === 'delivery_available' || kind === 'delivery_waiting';
+    assertEquals(m.android.notification.channel_id, alarm ? 'new_deliveries_v1' : 'deliveries', kind);
+    assertEquals(m.android.notification.sound, alarm ? 'new_delivery_alarm_v1' : undefined, kind);
+  }
+});
+Deno.test('delivery_waiting: messaggio sotto il limite di FCM', () => {
+  const m = buildMessage({ kind: 'delivery_waiting', app: 'rider', payload: { order_id: OID, location_id: OID, minutes_waiting: 9999 } }, 'T', NOW)!;
+  assert(fcmPayloadBytes(m) <= 4000);
 });
 Deno.test('delivery_released: rider, canale deliveries, testo della riassegnazione', () => {
   const m = buildMessage({ kind: 'delivery_released', app: 'rider', payload: { order_id: OID } }, 'TOK', NOW)!;
@@ -227,14 +266,14 @@ Deno.test('delivery_released: rider, canale deliveries, testo della riassegnazio
     token: 'TOK',
     notification: { title: 'Consegna riassegnata', body: "La consegna è stata riassegnata: non portarla, controlla l'app" },
     data: { kind: 'delivery_released', order_id: OID },
-    android: { priority: 'HIGH', ttl: '3600s', collapse_key: `order_${OID}`, notification: { channel_id: 'deliveries', tag: `order_${OID}` } },
+    android: { priority: 'HIGH', ttl: '3600s', collapse_key: `delivery_${OID}`, notification: { channel_id: 'deliveries', tag: `delivery_${OID}` } },
   });
 });
 Deno.test('delivery_cancelled: rider, canale deliveries', () => {
   const m = buildMessage({ kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID } }, 'TOK', NOW)!;
   assertEquals(m.notification, { title: 'Consegna annullata', body: "Un ordine che stai consegnando è stato annullato: controlla l'app" });
   assertEquals(m.data, { kind: 'delivery_cancelled', order_id: OID });
-  assertEquals(m.android, { priority: 'HIGH', ttl: '3600s', collapse_key: `order_${OID}`, notification: { channel_id: 'deliveries', tag: `order_${OID}` } });
+  assertEquals(m.android, { priority: 'HIGH', ttl: '3600s', collapse_key: `delivery_${OID}`, notification: { channel_id: 'deliveries', tag: `delivery_${OID}` } });
 });
 const BASE = 'https://abc.supabase.co/storage/v1/object/public/promo-images';
 const CFG = { promoImagesBase: BASE };
@@ -300,6 +339,7 @@ Deno.test('rejectReason: tipi noti con app e payload giusti -> null', () => {
     { kind: 'delivery_available', app: 'rider', payload: { order_id: OID } },
     { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID } },
     { kind: 'delivery_released', app: 'rider', payload: { order_id: OID } },
+    { kind: 'delivery_waiting', app: 'rider', payload: { order_id: OID } },
     camp('campaign_promotion'), camp('campaign_info'), camp('campaign_info', { image_url: null, deep_link: null }),
     camp('campaign_info', { deep_link: 'hamburgeria://menu' }), camp('campaign_info', { deep_link: `hamburgeria://menu?location=${OID}` }),
   ];
@@ -314,12 +354,16 @@ Deno.test('rejectReason: app sbagliata per il tipo', () => {
   assertEquals(rejectReason({ kind: 'rider_near', app: 'rider', payload: { order_id: OID } }), 'app rider not allowed for rider_near');
   assertEquals(rejectReason({ kind: 'delivery_available', app: 'staff', payload: { order_id: OID } }), 'app staff not allowed for delivery_available');
   assertEquals(rejectReason({ kind: 'delivery_released', app: 'customer', payload: { order_id: OID } }), 'app customer not allowed for delivery_released');
+  for (const app of ['customer', 'staff']) {
+    assertEquals(rejectReason({ kind: 'delivery_waiting', app, payload: { order_id: OID } }), `app ${app} not allowed for delivery_waiting`);
+  }
   assertEquals(rejectReason({ ...camp('campaign_promotion'), app: 'staff' }), 'app staff not allowed for campaign_promotion');
 });
 Deno.test('rejectReason: payload non valido', () => {
   for (const r of [
     { kind: 'order_status', app: 'customer', payload: {} },
     { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: 5 } },
+    { kind: 'delivery_waiting', app: 'rider', payload: { location_id: 'l' } },
     { kind: 'rider_near', app: 'customer', payload: null as unknown as Record<string, unknown> },
     camp('campaign_info', { campaign_id: undefined }),
     camp('campaign_info', { title: '' }),
@@ -335,6 +379,7 @@ Deno.test('kind × app (Blocco C): rider_near solo clienti, consegne solo rider,
     assertEquals(buildMessage({ kind: 'delivery_available', app, payload: { order_id: OID } }, 'T', NOW), null);
     assertEquals(buildMessage({ kind: 'delivery_cancelled', app, payload: { order_id: OID } }, 'T', NOW), null);
     assertEquals(buildMessage({ kind: 'delivery_released', app, payload: { order_id: OID } }, 'T', NOW), null);
+    assertEquals(buildMessage({ kind: 'delivery_waiting', app, payload: { order_id: OID } }, 'T', NOW), null);
   }
   for (const app of ['staff', 'rider']) assertEquals(buildMessage({ ...camp('campaign_info'), app }, 'T', NOW), null);
 });
@@ -345,6 +390,7 @@ Deno.test('Blocco C: dati solo stringhe, nessun dato personale nei messaggi', ()
     { kind: 'delivery_available', app: 'rider', payload: { order_id: OID, location_id: 'l', ...pii } },
     { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID, ...pii } },
     { kind: 'delivery_released', app: 'rider', payload: { order_id: OID, ...pii } },
+    { kind: 'delivery_waiting', app: 'rider', payload: { order_id: OID, location_id: 'l', minutes_waiting: 4, ...pii } },
     camp('campaign_promotion', pii), camp('campaign_info', pii),
   ];
   for (const r of rows) {

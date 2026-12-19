@@ -38,7 +38,7 @@ select is((select string_agg(p.proname, ',' order by p.proname) from pg_proc p j
   'nessun''altra funzione di public legge app.settings.* direttamente');
 select is((select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'public' and p.prosrc like '%app_setting(%' and p.proname <> 'app_setting'),
-  'campaign_image_url_ok,campaigns_validate,log_marketing_consent,request_push_drain,set_marketing_consent,unseen_reminder_minutes,unseen_reminder_seconds',
+  'campaign_image_url_ok,campaigns_validate,log_marketing_consent,request_push_drain,set_marketing_consent,shift_auto_close_hours,unclaimed_reminder_seconds,unseen_reminder_minutes,unseen_reminder_seconds',
   'le funzioni che leggono impostazioni passano da app_setting');
 -- attributi invariati delle funzioni ridefinite
 select ok((select not prosecdef and 'search_path=""' = any(proconfig) and provolatile = 's' from pg_proc where oid = 'public.campaign_image_url_ok(text)'::regprocedure),

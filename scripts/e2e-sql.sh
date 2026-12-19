@@ -475,8 +475,9 @@ sq "select count(*) from public.rider_events where order_id='$OR1' and kind='cla
 sq "select (count(*) - $OB_BEFORE) || '|' || string_agg(kind || ':' || (payload->>'status'), ',') filter (where payload->>'status'='in_consegna') from public.notifications_outbox where payload->>'order_id'='$OR1'"
 eq_out "(m) corsa 1: una sola notifica in_consegna al cliente" "1|order_status:in_consegna"
 
-aq authenticated "$RIDER1" "select phone || '|' || address_notes || '|' || note from public.orders where id='$OR1'"
-eq_out "(m) il rider assegnato legge i dati completi" "333 9990001|Interno 3, citofono Verdi|Portare resto da 50"
+aq authenticated "$RIDER1" "select phone || '|' || address_notes from public.my_deliveries() where id='$OR1'"
+eq_out "(m) il rider assegnato legge telefono e note da my_deliveries (0024)" "333 9990001|Interno 3, citofono Verdi"
+aq authenticated "$RIDER1" "select count(*) from public.orders where id='$OR1'"; eq_out "(m) dal 0024 nemmeno il rider assegnato legge orders direttamente" 0
 aq authenticated "$RIDER2" "select count(*) from public.orders where id='$OR1'"; eq_out "(m) l'altro rider non legge l'ordine" 0
 aq authenticated "$RIDER1" "select public.end_shift();"; err "(m) con una consegna in corso il turno non si chiude" P0001 delivery_in_progress
 aq authenticated "$RIDER1" "select public.complete_delivery('$OR1', 'card');"; err "(m) pagamento non valido" P0001 invalid_payment
@@ -1025,6 +1026,151 @@ ok_rc "(q) l'admin riapre l'orario e sospende l'unica zona"
 po_zone e2e00000-0000-4000-8000-000000000e06 delivery "'$ZQ'"; err "(q) nessuna zona attiva: delivery_unavailable" P0001 delivery_unavailable
 aq authenticated "$ADMIN" "delete from public.delivery_zones where id = '$ZQ';"
 ok_rc "(q) l'admin ripristina orario e zone"
+
+# --------------------------------------------------------------------------------------------
+# (r) Fase 3 Blocco A (0024-0025): app rider con sessioni reali. Elenco senza coordinate, job dei
+#     rinvii eseguito due volte insieme (nessun doppione), skip locked, presa contesa fra due
+#     rider, my_deliveries solo al vincitore, posizione, chiusura con contanti, report; chiusura
+#     automatica dei turni dimenticati contro una presa in corso (nei due versi).
+# --------------------------------------------------------------------------------------------
+CUST_R=e2e00000-0000-4000-8000-0000000000c9
+RA=e2e00000-0000-4000-8000-0000000000ba
+RB=e2e00000-0000-4000-8000-0000000000bb
+bgs() { # bgs <nome> <sql>: sessione da superutente in background (job pg_cron simulato)
+  local name=$1 sql=$2
+  ( printf "set application_name = '%s';\n%s\n" "$name" "$sql" \
+      | pgsql -d "$DB" -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f - >"$TMPD/$name.out" 2>"$TMPD/$name.err"
+    echo $? >"$TMPD/$name.rc" ) &
+  BGPID[$name]=$!
+}
+# frammento: la sessione aspetta (max ~30 s) che il test scriva il segnale <nome> in e2e_r.flag
+wait_flag() { printf "do \$\$ begin for i in 1..1500 loop exit when exists (select 1 from e2e_r.flag where name = '%s'); perform pg_sleep(0.02); end loop; end \$\$;\n" "$1"; }
+# cancello: <nome> lock consultivo <id> <sessione1> <sessione2>; tiene chiuso finché entrambe aspettano
+gate() {
+  ( printf "set application_name = '%s';\nselect pg_advisory_lock(%s);\ndo \$\$ begin for i in 1..1500 loop exit when (select count(*) from pg_stat_activity where application_name in ('%s','%s') and wait_event = 'advisory') = 2; perform pg_sleep(0.02); perform pg_stat_clear_snapshot(); end loop; end \$\$;\nselect (select count(*) from pg_stat_activity where application_name in ('%s','%s') and wait_event = 'advisory') = 2;\nselect pg_advisory_unlock(%s);\n" "$1" "$2" "$3" "$4" "$3" "$4" "$2" \
+      | pgsql -d "$DB" -A -t -v ON_ERROR_STOP=1 -f - >"$TMPD/$1.out" 2>&1 ) &
+  GATE=$!
+}
+sq "create schema e2e_r; create table e2e_r.flag (name text primary key);
+    grant usage on schema e2e_r to authenticated; grant select on e2e_r.flag to authenticated;
+    insert into auth.users (id, email, raw_user_meta_data) values
+      ('$CUST_R', 'cliente-r@e2e.invalid', '{\"full_name\":\"Cliente Erre\"}'), ('$RA', 'rider-a@e2e.invalid', '{}'), ('$RB', 'rider-b@e2e.invalid', '{}');
+    update public.profiles set role = 'rider', location_id = '$LEQUILE' where id in ('$RA', '$RB');
+    -- FIXTURE: Lequile senza altri rider in turno né altre consegne libere (conteggi esatti)
+    update public.rider_shifts set ended_at = now() where ended_at is null;
+    update public.orders set status = 'annullato' where type = 'delivery' and status = 'pronto';"
+ok_rc "(r) fixture: rider A e B, cliente, Lequile senza altri turni né consegne libere"
+for R in "$RA" "$RB"; do
+  aq authenticated "$R" "select public.register_push_token('e2e-tok-${R: -2}', 'android', 'rider');"; ok_rc "(r) rider ${R: -2}: token rider"
+  aq authenticated "$R" "select public.start_shift() is not null;"; eq_out "(r) rider ${R: -2}: apre il turno" t
+done
+po_rider "$CUST_R" e2e00000-0000-4000-8000-000000000f01; ok_rc "(r) ordine 1 in consegna"; ORR1="$OUT"
+to_ready "$ORR1"; ok_rc "(r) ordine 1 pronto"
+sq "select (ready_at = (select max(at) from (select now() as at) x) or ready_at > now() - interval '1 minute')::text from public.orders where id = '$ORR1'"
+eq_out "(r) ready_at impostata al passaggio a pronto" true
+aq authenticated "$RA" "select string_agg(k, ',' order by k) from public.available_deliveries() d, jsonb_object_keys(to_jsonb(d)) k where d.id = '$ORR1';"
+eq_out "(r) elenco: solo le chiavi del contratto (niente coordinate)" "address,customer_name,id,items_count,promised_time,ready_at,requested_time,total"
+aq authenticated "$RA" "select count(*) from public.available_deliveries() d where to_jsonb(d)::text ~ '(40\\.3051|18\\.1342|9990001|Interno|resto|@)';"
+eq_out "(r) elenco senza coordinate, telefono, note, email" 0
+
+# --- rinvii: due esecuzioni del job nello stesso istante (cancello) -> una sola serie di righe
+sq "update public.orders set ready_at = now() - interval '60 seconds', rider_alert_at = null where id = '$ORR1'"
+gate gate_r1 4244 job_a job_b
+until_true "(r) rinvii: cancello chiuso" "select exists (select 1 from pg_locks where locktype = 'advisory' and objid = 4244 and granted)"
+bgs job_a "select pg_advisory_lock_shared(4244); select public.enqueue_unclaimed_delivery_reminders(public.unclaimed_reminder_seconds(), 2);"
+bgs job_b "select pg_advisory_lock_shared(4244); select public.enqueue_unclaimed_delivery_reminders(public.unclaimed_reminder_seconds(), 2);"
+wait "$GATE"; eq "(r) rinvii: le due esecuzioni erano ferme al cancello" t "$(sed -n 2p "$TMPD/gate_r1.out")"
+bgwait job_a; JA="$(printf '%s\n' "$OUT" | tail -n 1)"; RCA=$RC
+bgwait job_b; JB="$(printf '%s\n' "$OUT" | tail -n 1)"; RCB=$RC
+eq "(r) rinvii: entrambe senza errori, la consegna contata una sola volta" "0|0|1" "$RCA|$RCB|$((JA + JB))"
+sq "select string_agg(right(user_id::text, 2) || ':' || n, ',' order by 1) from (select user_id, count(*) n from public.notifications_outbox
+     where kind = 'delivery_waiting' and payload ->> 'order_id' = '$ORR1' group by user_id) s"
+eq_out "(r) rinvii: una riga per rider in turno, nessun doppione" "ba:1,bb:1"
+sq "select payload - 'order_id' from public.notifications_outbox where kind = 'delivery_waiting' and payload ->> 'order_id' = '$ORR1' limit 1"
+eq_out "(r) rinvio: solo sede e minuti (nessun dato personale)" "{\"location_id\": \"$LEQUILE\", \"minutes_waiting\": 1}"
+aq service_role "" "select public.enqueue_unclaimed_delivery_reminders();"; err "(r) service_role non esegue i rinvii" 42501 "permission denied for function enqueue_unclaimed_delivery_reminders"
+aq authenticated "$RA" "select public.close_stale_shifts();"; err "(r) un rider non esegue la chiusura dei turni" 42501 "permission denied for function close_stale_shifts"
+
+# --- skip locked: una riga d'ordine bloccata non ferma il job (nessuna attesa), viene ripresa dopo
+sq "update public.orders set rider_alert_at = now() - interval '60 seconds' where id = '$ORR1'"
+bgs hold_r1 "begin; select 1 from public.orders where id = '$ORR1' for update;
+$(wait_flag go_r1)
+commit;"
+until_true "(r) skip locked: la riga dell'ordine è bloccata da un'altra sessione" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'hold_r1' and state = 'active' and query ~ 'for i in')"
+sq "set lock_timeout = '5s'; select public.enqueue_unclaimed_delivery_reminders(public.unclaimed_reminder_seconds(), 2);"
+eq_out "(r) skip locked: il job salta la riga bloccata senza aspettare" 0
+sq "insert into e2e_r.flag values ('go_r1')"; bgwait hold_r1; ok_rc "(r) skip locked: la sessione che bloccava conclude"
+sq "select public.enqueue_unclaimed_delivery_reminders(public.unclaimed_reminder_seconds(), 2);"; eq_out "(r) skip locked: al giro dopo la consegna è avvisata" 1
+
+# --- presa contesa: A e B toccano insieme, una sola vince
+gate gate_r2 4245 claim_a claim_b
+until_true "(r) presa: cancello chiuso" "select exists (select 1 from pg_locks where locktype = 'advisory' and objid = 4245 and granted)"
+bgq claim_a "$RA" "select pg_advisory_lock_shared(4245); select public.claim_delivery('$ORR1');"
+bgq claim_b "$RB" "select pg_advisory_lock_shared(4245); select public.claim_delivery('$ORR1');"
+wait "$GATE"; eq "(r) presa: A e B erano fermi al cancello" t "$(sed -n 2p "$TMPD/gate_r2.out")"
+bgwait claim_a; RC_A=$RC; ERR_A=$ERR
+bgwait claim_b; RC_B=$RC; ERR_B=$ERR
+if { [ "$RC_A" -eq 0 ] && [ "$RC_B" -ne 0 ] && printf '%s' "$ERR_B" | grep -q 'P0001: already_claimed'; } \
+   || { [ "$RC_B" -eq 0 ] && [ "$RC_A" -ne 0 ] && printf '%s' "$ERR_A" | grep -q 'P0001: already_claimed'; }; then
+  pass "(r) presa: esattamente un vincitore, l'altro riceve already_claimed"
+else fail "(r) presa: esattamente un vincitore" "A: rc=$RC_A $ERR_A | B: rc=$RC_B $ERR_B"; fi
+if [ "$RC_A" -eq 0 ]; then W=$RA; L=$RB; else W=$RB; L=$RA; fi
+aq authenticated "$W" "select id || '|' || status || '|' || customer_name || '|' || phone || '|' || address_notes || '|' || dest_lat || '|' || jsonb_array_length(items) from public.my_deliveries();"
+eq_out "(r) my_deliveries del vincitore: dati per la consegna" "$ORR1|in_consegna|Anna Verdi|333 9990001|Interno 3, citofono Verdi|40.3051|2"
+aq authenticated "$W" "select count(*) from public.my_deliveries() d where to_jsonb(d)::text ~ '(resto|cliente-r@|$CUST_R)';"
+eq_out "(r) my_deliveries: niente nota per la cucina, email, user_id" 0
+aq authenticated "$W" "select count(*) from public.orders;"; eq_out "(r) il vincitore non legge orders direttamente" 0
+aq authenticated "$L" "select count(*) from public.my_deliveries();"; eq_out "(r) my_deliveries dell'altro rider: vuoto" 0
+aq authenticated "$STAFF_LEQ" "select count(*) from public.my_deliveries();"; eq_out "(r) my_deliveries dello staff: vuoto" 0
+aq authenticated "$CUST_R" "select count(*) from public.my_deliveries();"; eq_out "(r) my_deliveries del cliente: vuoto" 0
+aq anon "" "select count(*) from public.my_deliveries();"; err "(r) anon: my_deliveries negato" 42501 "permission denied for function my_deliveries"
+sq "update public.orders set rider_alert_at = now() - interval '10 minutes' where id = '$ORR1';
+    select count(*) from public.notifications_outbox where kind = 'delivery_waiting' and payload ->> 'order_id' = '$ORR1'"; NDW="$OUT"
+sq "select public.enqueue_unclaimed_delivery_reminders();
+    select count(*) - $NDW from public.notifications_outbox where kind = 'delivery_waiting' and payload ->> 'order_id' = '$ORR1'"
+eq_last "(r) consegna presa: i rinvii si fermano" 0
+aq authenticated "$W" "select public.push_location('$ORR1', 40.31, 18.14, 10, 0, 3);"; ok_rc "(r) il vincitore invia la posizione"
+aq authenticated "$W" "select public.complete_delivery('$ORR1', 'cash');"; ok_rc "(r) il vincitore consegna: contanti"
+aq authenticated "$W" "select status || '|' || paid_with || '|' || (delivered_at is not null) from public.my_deliveries() where id = '$ORR1';"
+eq_out "(r) my_deliveries: consegna conclusa con contanti" "completato|cash|true"
+sq "select count(*) from public.rider_locations where order_id = '$ORR1'"; eq_out "(r) posizione cancellata a consegna conclusa" 0
+aq authenticated "$W" "select r ->> 'deliveries' || '|' || (r ->> 'cash_total') || '|' || (r ->> 'pos_total') from (select public.shift_report_summary(s.id) r from public.rider_shifts s where s.rider_id = '$W' and s.ended_at is null) x;"
+eq_out "(r) report del turno: una consegna, 12.50 in contanti" "1|12.50|0.00"
+
+# --- turno dimenticato: presa in corso (FOR SHARE del turno) contro close_stale_shifts -> saltato
+po_rider "$CUST_R" e2e00000-0000-4000-8000-000000000f02; ok_rc "(r) ordine 2 in consegna"; ORR2="$OUT"
+to_ready "$ORR2"; ok_rc "(r) ordine 2 pronto"
+sq "update public.rider_shifts set started_at = now() - interval '15 hours' where rider_id = '$L' and ended_at is null"; ok_rc "(r) fixture: turno di L aperto da 15 ore"
+bgq hold_claim "$L" "begin;
+select public.claim_delivery('$ORR2');
+$(wait_flag go_r2)
+commit;"
+until_true "(r) turni: la presa di L è in corso (turno tenuto FOR SHARE)" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'hold_claim' and state = 'active' and query ~ 'for i in')"
+sq "set lock_timeout = '5s'; select public.close_stale_shifts();"; eq_out "(r) turni: la chiusura automatica salta il turno bloccato senza aspettare" 0
+sq "select count(*) from public.rider_shifts where rider_id = '$L' and ended_at is null"; eq_out "(r) turni: il turno di L resta aperto" 1
+sq "insert into e2e_r.flag values ('go_r2')"; bgwait hold_claim; ok_rc "(r) turni: la presa di L va a buon fine"
+sq "select public.close_stale_shifts();"; eq_out "(r) turni: con una consegna in corso il turno non si chiude" 0
+aq authenticated "$L" "select public.complete_delivery('$ORR2', 'pos');"; ok_rc "(r) L consegna con POS"
+sq "select public.close_stale_shifts();"; eq_out "(r) turni: consegna conclusa, il turno dimenticato si chiude" 1
+aq authenticated "$L" "select * from public.available_deliveries();"; err "(r) L non è più in turno" P0001 not_in_shift
+
+# --- verso opposto: chiusura automatica tenuta aperta contro una presa -> not_in_shift
+po_rider "$CUST_R" e2e00000-0000-4000-8000-000000000f03; ok_rc "(r) ordine 3 in consegna"; ORR3="$OUT"
+to_ready "$ORR3"; ok_rc "(r) ordine 3 pronto"
+sq "update public.rider_shifts set started_at = now() - interval '15 hours' where rider_id = '$W' and ended_at is null"; ok_rc "(r) fixture: turno di W aperto da 15 ore"
+bgs hold_close "begin;
+select public.close_stale_shifts();
+$(hold_until_waiting claim_w)
+commit;"
+until_true "(r) turni: la chiusura automatica del turno di W è in corso" \
+  "select exists (select 1 from pg_stat_activity where application_name = 'hold_close' and state = 'active' and query ~ 'pg_sleep|for i in')"
+bgq claim_w "$W" "select public.claim_delivery('$ORR3');"
+bgwait hold_close; eq_last "(r) turni: la presa ha aspettato la chiusura" t
+bgwait claim_w; err "(r) turni: poi la presa trova il turno chiuso" P0001 not_in_shift
+sq "select status || '|' || coalesce(rider_id::text, 'null') from public.orders where id = '$ORR3'"; eq_out "(r) turni: l'ordine 3 resta libero" "pronto|null"
+sq "drop schema e2e_r cascade"
 
 # --------------------------------------------------------------------------------------------
 echo

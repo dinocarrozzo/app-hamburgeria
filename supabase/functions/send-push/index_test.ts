@@ -493,6 +493,48 @@ Deno.test('delivery_available: oltre 10 minuti -> saltato senza lettura', async 
   const body = await (await call(s.handler)).json();
   assertEquals([s.log.statusReads.length, s.log.sent.length, body.skipped], [0, 0, 1]);
 });
+// delivery_waiting (Fase 3): obsoleto se l'ordine non è più 'pronto' o se la riga ha più di 2 minuti
+// (un rinvio vecchio non serve: ne arriva un altro entro 45 s)
+const waiting = (over: Partial<OutboxRow> = {}) =>
+  row('1', { kind: 'delivery_waiting', app: 'rider', payload: { order_id: OID, location_id: 'l1', minutes_waiting: 2 }, ...over });
+for (const st of ['in_consegna', 'annullato', 'completato', 'accettato', null]) {
+  Deno.test(`delivery_waiting: ordine ${st ?? 'inesistente'} -> saltato, nessun invio`, async () => {
+    const s = setup({ batches: [[waiting({ created_at: ago(1) })]], status: { [OID]: st } }, { now: () => T0 });
+    const body = await (await call(s.handler)).json();
+    assertEquals([s.log.sent.length, s.log.tokensFor.length], [0, 0]);
+    assertEquals(s.log.finishes, [{ id: '1', attempts: 1, ok: true, error: null, retryIn: 0 }]);
+    assertEquals([body.sent, body.skipped], [0, 1]);
+  });
+}
+Deno.test('delivery_waiting: ordine pronto, riga di 2 minuti esatti -> inviata ai token rider con la sirena', async () => {
+  const s = setup({ batches: [[waiting({ created_at: ago(2) })]], status: { [OID]: 'pronto' } }, { now: () => T0 });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.statusReads, [OID]);
+  assertEquals(s.log.tokensFor, [['u-1', 'rider', false]]);
+  assertEquals(s.log.sent.map((m) => [m.notification.title, m.android.notification.channel_id, m.android.notification.sound]),
+    [['Consegna ancora libera', 'new_deliveries_v1', 'new_delivery_alarm_v1']]);
+});
+Deno.test('delivery_waiting: riga di oltre 2 minuti -> saltata senza lettura né invio', async () => {
+  const s = setup({ batches: [[waiting({ created_at: new Date(T0 - 2 * 60_000 - 1).toISOString() })]], status: { [OID]: 'pronto' } }, { now: () => T0 });
+  const body = await (await call(s.handler)).json();
+  assertEquals([s.log.statusReads.length, s.log.sent.length, body.skipped], [0, 0, 1]);
+});
+Deno.test('delivery_waiting: errore nella lettura dello stato -> ritento', async () => {
+  const s = setup({ batches: [[waiting({ attempts: 2, created_at: ago(1) })]], status: { [OID]: new Error('db down') } }, { now: () => T0 });
+  const body = await (await call(s.handler)).json();
+  assertEquals([s.log.sent.length, body.retried], [0, 1]);
+});
+Deno.test('delivery_waiting con app diversa da rider -> fallita subito (tipo ammesso solo per i rider)', async () => {
+  const s = setup({ batches: [[waiting({ app: 'customer', created_at: ago(1) })]], status: { [OID]: 'pronto' } }, { now: () => T0 });
+  const body = await (await call(s.handler)).json();
+  assertEquals([s.log.sent.length, s.log.fails.length, body.rejected], [0, 1, 1]);
+  assertEquals(s.log.fails[0].error, 'permanent: app customer not allowed for delivery_waiting');
+});
+Deno.test('delivery_available resta con la soglia di 10 minuti (non quella di 2 dei rinvii)', async () => {
+  const s = setup({ batches: [[avail({ created_at: ago(5) })]], status: { [OID]: 'pronto' } }, { now: () => T0 });
+  await (await call(s.handler)).body?.cancel();
+  assertEquals(s.log.sent.length, 1);
+});
 Deno.test('delivery_cancelled: nessun controllo di stato (l\'ordine è annullato per definizione)', async () => {
   const s = setup({ batches: [[row('1', { kind: 'delivery_cancelled', app: 'rider', created_at: ago(60), payload: { order_id: OID } })]], status: { [OID]: 'annullato' } }, { now: () => T0 });
   await (await call(s.handler)).body?.cancel();

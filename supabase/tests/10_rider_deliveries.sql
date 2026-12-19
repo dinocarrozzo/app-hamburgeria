@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare i blocchi di riga
-select plan(261);
+select plan(262);
 
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti, 0007 categorie,
@@ -161,8 +161,8 @@ select is((select proacl::text from pg_proc where oid = f::regprocedure), a, f |
   from (values ('public.set_order_status(uuid,public.order_status)', '{postgres=X/postgres,authenticated=X/postgres}'),
                ('public.apply_order_cancel(uuid)', '{postgres=X/postgres}')) v(f, a);
 select is((select pg_get_function_result('public.available_deliveries()'::regprocedure)),
-  'TABLE(id uuid, customer_name text, address text, requested_time timestamp with time zone, promised_time timestamp with time zone, items_count integer, total numeric, dest_lat double precision, dest_lng double precision, created_at timestamp with time zone)',
-  'available_deliveries: colonne esatte (nessun telefono, email, nota, address_notes)');
+  'TABLE(id uuid, customer_name text, address text, requested_time timestamp with time zone, promised_time timestamp with time zone, items_count integer, total numeric, ready_at timestamp with time zone)',
+  'available_deliveries: colonne esatte (nessun telefono, email, nota, address_notes; dal 0024 niente coordinate né created_at, con ready_at)');
 
 -- ===========================================================================
 -- Vincoli sulle colonne nuove (superutente)
@@ -284,10 +284,10 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select is((select array_agg(d.id) from public.available_deliveries() d),
   array[test_h.oid(2), test_h.oid(11), test_h.oid(1), test_h.oid(12), test_h.oid(13), test_h.oid(14)],
   'r1: consegne pronte e libere di Lequile, ordinate per orario promesso (niente asporto, niente in preparazione, niente Lecce)');
-select is((select d.customer_name || '|' || d.address || '|' || d.items_count || '|' || d.total || '|' || d.dest_lat || '|' || d.dest_lng || '|'
-                  || (d.promised_time = now() + interval '30 minutes') || '|' || coalesce(d.requested_time::text, 'null') || '|' || (d.created_at = now())
+select is((select d.customer_name || '|' || d.address || '|' || d.items_count || '|' || d.total || '|'
+                  || (d.promised_time = now() + interval '30 minutes') || '|' || coalesce(d.requested_time::text, 'null') || '|' || (d.ready_at = now())
              from public.available_deliveries() d where d.id = test_h.oid(1)),
-  'Mario Rossi|Via Roma 1, Lequile|2|10.50|40.35|18.15|true|null|true', 'ordine 1: nome, via SENZA note, 2 righe, totale 8.50+2.00, coordinate, orari');
+  'Mario Rossi|Via Roma 1, Lequile|2|10.50|true|null|true', 'ordine 1: nome, via SENZA note, 2 righe, totale 8.50+2.00, orari, pronto da adesso (0024: niente coordinate)');
 select ok(not exists (select 1 from public.available_deliveries() d where to_jsonb(d)::text ~* '(333 1234567|Suonare|Scala B|citofono|c1@x)'),
   'elenco senza telefono, nota, note indirizzo, email');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a3';
@@ -359,12 +359,14 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select throws_ok(format('select public.claim_delivery(%L)', test_h.oid(1)), 'P0001', 'already_claimed', 'r1 di nuovo sullo stesso ordine -> already_claimed');
 select is(test_h.ev(1), array['claim:a1:a1:true'], 'nessun evento in più dai tentativi respinti');
 
--- RLS del rider dopo l'accettazione: dati completi SOLO dei propri ordini
-select is((select array_agg(id) from public.orders), array[test_h.oid(1)], 'r1 legge solo l''ordine assegnato');
-select is((select phone || '|' || email || '|' || address || '|' || address_notes || '|' || note from public.orders where id = test_h.oid(1)),
-  '333 1234567|c1@x.it|Via Roma 1, Lequile|Scala B, citofono Rossi|Suonare due volte', 'r1: dati completi dell''ordine assegnato');
-select is((select count(*) from public.order_items where order_id = test_h.oid(1)), 2::bigint, 'r1 legge le righe dell''ordine assegnato');
-select is((select count(*) from public.order_items), 2::bigint, 'r1 non legge righe di altri ordini');
+-- Dopo la presa: dati per portarla SOLO dei propri ordini, da my_deliveries (0024: niente più
+-- lettura diretta di orders/order_items, quindi niente email né nota per la cucina)
+select is((select array_agg(d.id) from public.my_deliveries() d), array[test_h.oid(1)], 'r1: my_deliveries ha solo l''ordine assegnato');
+select is((select d.phone || '|' || d.address || '|' || d.address_notes from public.my_deliveries() d where d.id = test_h.oid(1)),
+  '333 1234567|Via Roma 1, Lequile|Scala B, citofono Rossi', 'r1: telefono, indirizzo e note dell''ordine assegnato');
+select is((select jsonb_array_length(d.items) from public.my_deliveries() d where d.id = test_h.oid(1)), 2, 'r1: le righe dell''ordine assegnato');
+select is((select count(*) from public.orders), 0::bigint, 'r1: dal 0024 nessuna lettura diretta, nemmeno dell''ordine assegnato');
+select is((select count(*) from public.order_items), 0::bigint, 'r1: dal 0024 nessuna riga leggibile direttamente');
 select is((select count(*) from public.rider_events), 0::bigint, 'r1 non legge rider_events (solo staff/admin)');
 select throws_ok(format('update public.orders set status = ''completato'' where id = %L', test_h.oid(1)), '42501', 'permission denied for table orders', 'r1: UPDATE diretto su orders negato');
 select throws_ok(format('insert into public.rider_events (order_id, kind) values (%L, ''claim'')', test_h.oid(1)), '42501', 'permission denied for table rider_events', 'r1: INSERT su rider_events negato');
@@ -430,7 +432,7 @@ select is(test_h.rs(1), 'pronto|-|-|-|-|-', 'ordine 1 di nuovo pronto, senza rid
 select is((test_h.o(1)).near_notified_at, null::timestamptz, 'rilascio: near_notified_at azzerato (il prossimo rider riavvisa)');
 select is(test_h.n_outbox() - (select n from outbox_before_rel), 0::bigint, 'rilascio: nessuna notifica al cliente');
 select is(test_h.ev(1), array['claim:a1:a1:true', 'release:a1:a1:true'], 'rilascio: evento release (rider r1, autore r1)');
-select is((select count(*) from public.orders), 0::bigint, 'r1 dopo il rilascio non legge più l''ordine');
+select is((select count(*) from public.my_deliveries()), 0::bigint, 'r1 dopo il rilascio non vede più l''ordine');
 select throws_ok(format('select public.release_delivery(%L)', test_h.oid(1)), 'P0001', 'forbidden', 'r1: secondo rilascio (non è più suo) -> forbidden');
 select is((select array_agg(d.id) from public.available_deliveries() d),
   array[test_h.oid(2), test_h.oid(11), test_h.oid(1), test_h.oid(12), test_h.oid(13), test_h.oid(14)], 'l''ordine rilasciato torna nell''elenco');
@@ -511,7 +513,7 @@ select is(test_h.ev(1), array['claim:a1:a1:true', 'claim:a1:a1:true', 'complete:
 select throws_ok(format('select public.complete_delivery(%L, ''cash'')', test_h.oid(1)), 'P0001', 'invalid_transition', 'secondo completamento -> invalid_transition');
 select throws_ok(format('select public.release_delivery(%L)', test_h.oid(1)), 'P0001', 'invalid_transition', 'rilascio di una consegna completata -> invalid_transition');
 select is(test_h.points(1), 8, 'nessun accredito doppio');
-select is((select count(*) from public.orders where id = test_h.oid(1)), 1::bigint, 'r1 legge ancora la consegna appena completata (finestra di 12 ore)');
+select is((select count(*) from public.my_deliveries() d where d.id = test_h.oid(1)), 1::bigint, 'r1 vede ancora la consegna appena completata (finestra di 12 ore)');
 select lives_ok($$select public.end_shift()$$, 'r1 a consegna completata può chiudere il turno');
 select lives_ok($$select public.start_shift()$$, 'r1 riapre il turno');
 
@@ -567,22 +569,22 @@ update public.orders set location_id = '00000000-0000-0000-0002-000000000001' wh
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
 select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(15)), 'r1 prende l''ordine 15');
-select is((select array_agg(id order by id) from public.orders),
+select is((select array_agg(d.id order by d.id) from public.my_deliveries() d),
   (select array_agg(x order by x) from unnest(array[test_h.oid(1), test_h.oid(12), test_h.oid(13), test_h.oid(15)]) x),
-  'r1 legge: in corso (15), completate (1, 13) e annullata (12) prese da meno di 12 ore');
+  'r1 vede: in corso (15), completate (1, 13) e annullata (12) prese da meno di 12 ore');
 reset role;
 -- FIXTURE: le prese di r1 risalgono a 13 ore fa (completate, annullata e quella in corso)
 update public.orders set rider_claimed_at = now() - interval '13 hours'
  where rider_id = '00000000-0000-0000-0001-0000000000a1';
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
-select is((select array_agg(id) from public.orders), array[test_h.oid(15)], 'dopo 12 ore: r1 legge solo la consegna ancora in corso');
-select is((select count(*) from public.order_items), 2::bigint, 'dopo 12 ore: righe solo della consegna in corso');
+select is((select array_agg(d.id) from public.my_deliveries() d), array[test_h.oid(15)], 'dopo 12 ore: r1 vede solo la consegna ancora in corso');
+select is((select count(*) from public.orders), 0::bigint, 'dopo 12 ore: nessuna lettura diretta');
 reset role;
 update public.orders set rider_claimed_at = now() - interval '11 hours 59 minutes' where id = test_h.oid(1); -- FIXTURE: dentro la finestra
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
-select is((select count(*) from public.orders where id = test_h.oid(1)), 1::bigint, 'presa 11h59m fa: ancora leggibile');
+select is((select count(*) from public.my_deliveries() d where d.id = test_h.oid(1)), 1::bigint, 'presa 11h59m fa: ancora visibile');
 -- ruolo perso: le consegne fuori finestra restano illeggibili; quella in corso resta leggibile
 -- (un rider retrocesso a metà consegna deve poterla concludere)
 reset role;
@@ -590,10 +592,10 @@ update public.profiles set role = 'customer' where id = '00000000-0000-0000-0001
 update public.orders set rider_claimed_at = now() - interval '13 hours' where id = test_h.oid(1);
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
-select is((select array_agg(id) from public.orders), array[test_h.oid(15)], 'rider retrocesso: legge solo la consegna in corso');
+select is((select array_agg(d.id) from public.my_deliveries() d), array[test_h.oid(15)], 'rider retrocesso: vede solo la consegna in corso');
 select lives_ok(format('select public.complete_delivery(%L, ''cash'')', test_h.oid(15)), 'rider retrocesso: può concludere la consegna in corso');
-select is((select count(*) from public.orders), 0::bigint, 'rider retrocesso, consegna conclusa (presa 13 ore fa): nessun ordine leggibile');
-select is((select count(*) from public.order_items), 0::bigint, 'rider retrocesso: nessuna riga leggibile');
+select is((select count(*) from public.my_deliveries()), 0::bigint, 'rider retrocesso, consegna conclusa (presa 13 ore fa): nessuna consegna visibile');
+select is((select count(*) from public.orders) + (select count(*) from public.order_items), 0::bigint, 'rider retrocesso: nessuna lettura diretta');
 reset role;
 
 -- ===========================================================================

@@ -183,8 +183,9 @@ la query di recupero in «Notifiche push», punto 4.
 **Prima** di caricare le migrazioni, dalla Dashboard → *Database → Extensions* attiva **`pg_cron`** e
 **`pg_net`**. La migrazione `0007_push.sql` pianifica i job solo se `pg_cron` è già disponibile in quel
 momento, e così `0013_rider_location.sql` per la pulizia delle posizioni dei rider e
-`0016_push_rider_cron.sql` per l'invio delle campagne (se te ne accorgi dopo:
-`select public.schedule_push_jobs(); select public.schedule_rider_location_jobs(); select public.schedule_campaign_jobs();`
+`0016_push_rider_cron.sql` per l'invio delle campagne e `0025_rider_alerts.sql` per i rinvii ai rider e i
+turni dimenticati (se te ne accorgi dopo:
+`select public.schedule_push_jobs(); select public.schedule_rider_location_jobs(); select public.schedule_campaign_jobs(); select public.schedule_rider_alert_jobs();`
 dallo SQL editor, vedi punto 5). `0015_campaigns.sql` crea anche il bucket Storage `promo-images`
 (pubblico in lettura, caricamento solo admin); se lo schema `storage` non c'era ancora:
 `select public.setup_promo_images_storage();`.
@@ -232,9 +233,12 @@ alter database postgres set "app.settings.webhook_secret" = '<stesso valore di W
 alter database postgres set "app.settings.unseen_reminder_seconds" = '45';  -- CONSIGLIATA 45 (10..3600; ripiego 10 se manca: con 10 la sirena di 45 s verrebbe riavviata ogni 10 s); sostituisce unseen_reminder_minutes, che i job non leggono più
 alter database postgres set "app.settings.promo_images_base_url" = 'https://<ref>.supabase.co/storage/v1/object/public/promo-images'; -- obbligatoria per le immagini delle campagne
 alter database postgres set "app.settings.marketing_policy_version" = 'marketing-2026-12-v1'; -- uguale alla prima riga di apps/customer/assets/legal/informativa_marketing.md
+alter database postgres set "app.settings.unclaimed_reminder_seconds" = '45'; -- facoltativa (0025): rinvio ai rider per una consegna pronta e libera; 10..3600, ripiego 45
+alter database postgres set "app.settings.shift_auto_close_hours" = '14';     -- facoltativa (0025): chiusura dei turni dimenticati; 4..48 ore, ripiego 14
 select public.schedule_push_jobs();
 select public.schedule_rider_location_jobs();
 select public.schedule_campaign_jobs();
+select public.schedule_rider_alert_jobs();
 ```
 
 - Le impostazioni si leggono a ogni esecuzione dei job e valgono per le **nuove connessioni**: i job
@@ -249,6 +253,17 @@ select public.schedule_campaign_jobs();
   avvia le campagne programmate e accoda i lotti oltre i primi 500 destinatari) e restituisce
   `job pianificati: 1`. **Senza questo job le campagne programmate non partono e quelle con più di 500
   destinatari restano `sending` dopo il primo lotto.**
+- `schedule_rider_alert_jobs()` (0025, Fase 3) pianifica `enqueue-unclaimed-delivery-reminders` (ogni
+  10 s, ripiego al minuto se `pg_cron` non accetta i secondi: accoda `delivery_waiting` a ogni rider in
+  turno nella sede, con token dell'app rider, per le consegne `pronto` senza rider da almeno
+  `unclaimed_reminder_seconds`; tetto 120 rinvii per rider e ordine) e `rider-stale-shifts` (ogni 15
+  minuti: chiude i turni aperti da oltre `shift_auto_close_hours` senza consegne in corso) e
+  restituisce `job pianificati: 2`. Idempotente. Dalla 0024 `orders.ready_at` registra il primo
+  passaggio a `pronto` di una consegna (un rilascio del rider la conserva) e il rider legge le
+  consegne **solo** da `available_deliveries()` (senza dati personali né coordinate) e
+  `my_deliveries()`: le policy di lettura diretta di `orders`/`order_items` per il rider non ci sono più.
+  **Rilascio: prima `supabase functions deploy send-push`, poi `supabase db push`** (una `send-push`
+  vecchia chiuderebbe le righe `delivery_waiting` come `unknown kind`).
 - `promo_images_base_url` (**obbligatoria per le immagini**, `https`): le campagne accettano solo
   immagini sotto quel prefisso; **senza, nessuna immagine è accettata** (le campagne senza immagine
   funzionano). Lo stesso valore va nel secret `PROMO_IMAGES_BASE_URL` di `send-push` (sezione 3).
@@ -852,7 +867,7 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 5. [ ] `supabase functions deploy send-push` **prima** delle migrazioni; subito dopo `curl -X POST https://<ref>.supabase.co/functions/v1/send-push` senza header deve rispondere 401.
 6. [ ] `supabase db push` (applica 0001…0021, ciascuna nella propria transazione), poi `supabase migration list`: locale e remoto coincidono fino a 0021. **Ordine di rilascio delle zone:** prima 0021, poi un'app clienti che invia `p_zone_id`, solo dopo `supabase/menu/lequile_zone_consegna.sql` (con le zone attive una consegna senza zona riceve `invalid_zone`; lo script va eseguito una volta: rieseguirlo cancella le zone create a mano e riattiva quelle sospese). Dal SQL editor, `supabase/menu/lequile_zone_consegna.sql` (zone e orario di consegna di Lequile) e controllare con un ordine di prova: Lequile 8 € → `below_minimum`, 10 € → consegna 3 €, «Altro comune» → 5 € con minimo 20 €, consegna programmata alle 19:15 → `delivery_closed`, «prima possibile» alle 19:00 → accettato (arrivo 19:30), alle 22:50 → `delivery_closed`, asporto alle 19:00 → accettato.
 7. [ ] Impostazioni (sezione 5): `functions_url`, `webhook_secret`, `promo_images_base_url`, `marketing_policy_version` (ed eventualmente `unseen_reminder_seconds`) con `alter database`; se è negato, gli stessi nomi in **Vault**. Con `alter database` i valori valgono per le nuove connessioni: riavvia il progetto (*Settings → General → Restart*) prima di provare le immagini delle campagne.
-8. [ ] Job: `select public.schedule_push_jobs(); select public.schedule_rider_location_jobs(); select public.schedule_campaign_jobs();` (idempotenti).
+8. [ ] Job: `select public.schedule_push_jobs(); select public.schedule_rider_location_jobs(); select public.schedule_campaign_jobs(); select public.schedule_rider_alert_jobs();` (idempotenti).
 9. [ ] Seed, una volta sola; poi utenti admin, staff e un rider di prova con i ruoli assegnati via SQL (sezione 8).
 10. [ ] Pannello (web e APK) compilato con `SUPABASE_URL`, `SUPABASE_ANON_KEY` ed eventualmente `MAP_TILE_URL`/`MAP_TILE_ATTRIBUTION`, **dopo** il `db push` (un pannello nuovo su un database vecchio non ha le pagine Promozioni e Rider funzionanti).
 - [ ] **Se `db push` si ferma a metà:** ogni file riuscito resta applicato (registrato in `supabase_migrations.schema_migrations`), quello fallito è annullato per intero. Leggi l'errore, correggi la causa (o il file, se non è mai stato applicato altrove) e rilancia `supabase db push`, che riprende dal file fallito. **Mai `supabase db reset` su un progetto con dati: si corregge in avanti.** Punti dove un errore è plausibile sul progetto reale: 0010 (`drop constraint profiles_check`, se il vincolo è stato toccato a mano), 0015 (bucket e policy su `storage.objects`: se il ruolo delle migrazioni non può crearli, creali dalla Dashboard e rendi tollerante la chiamata prima di rilanciare), 0004/0013 (`alter publication supabase_realtime`). Finché `migration list` non arriva a 0018 **non usare la pagina Promozioni** (fra 0015 e 0016 manca `fail_outbox`). Per tornare davvero indietro (non ci sono migrazioni «down»): progetto di prova → ricrealo; con dati → ripristina il dump del passo 2 (o il backup giornaliero/PITR) in un progetto nuovo e ridistribuisci la `send-push` della versione precedente. Il valore `rider` dell'enum (0009) non si toglie ed è innocuo.

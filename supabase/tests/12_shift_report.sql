@@ -241,7 +241,7 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a2';
 select is((select array_agg(order_id) from public.shift_report_rows((select s2 from sh))), array[test_h.oid(9)],
   'turno aperto da giorni: il rider non legge la consegna di 2 giorni fa, legge quella ancora in corso');
-select is((select count(*) from public.orders), 1::bigint, 'coerente con la RLS di orders (solo la consegna in corso)');
+select is((select array_agg(d.id) from public.my_deliveries() d), array[test_h.oid(9)], 'coerente con my_deliveries, stessa finestra della vecchia RLS (solo la consegna in corso)');
 reset role;
 update public.orders set rider_claimed_at = now() - interval '11 hours 59 minutes' where id = test_h.oid(8); -- FIXTURE: presa entro 12 ore
 set local role authenticated;

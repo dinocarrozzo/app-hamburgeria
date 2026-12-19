@@ -44,8 +44,12 @@ type RowResult =
 const cap = (s: string) => s.slice(0, 200);
 
 /** Avvisi che perdono senso se l'ordine non è più nello stato atteso o se sono vecchi (staff: 'nuovo'; rider: 'pronto'). */
-const STALE_CHECK: Record<string, string> = { new_order: 'nuovo', order_unseen: 'nuovo', delivery_available: 'pronto' };
+const STALE_CHECK: Record<string, string> = {
+  new_order: 'nuovo', order_unseen: 'nuovo', delivery_available: 'pronto', delivery_waiting: 'pronto',
+};
 const STALE_AFTER_MS = 10 * 60_000;
+/** Età massima per tipo (default STALE_AFTER_MS): un rinvio ai rider di oltre 2 minuti è superato dal successivo (ogni 45 s). */
+const STALE_AFTER_MS_BY_KIND: Record<string, number> = { delivery_waiting: 2 * 60_000 };
 /** Interruttore: almeno 4 token tentati nel lotto e più della metà non validi -> non si cancella nulla. */
 const BREAKER_MIN_ATTEMPTS = 4;
 const BREAKER_RATIO = 0.5;
@@ -66,7 +70,8 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     const expected = STALE_CHECK[row.kind];
     if (expected) {
       const created = row.created_at ? Date.parse(row.created_at) : NaN;
-      if (Number.isFinite(created) && deps.now() - created > STALE_AFTER_MS) return { kind: 'skipped' };
+      const maxAge = STALE_AFTER_MS_BY_KIND[row.kind] ?? STALE_AFTER_MS;
+      if (Number.isFinite(created) && deps.now() - created > maxAge) return { kind: 'skipped' };
       const orderId = row.payload?.order_id;
       if (typeof orderId === 'string') {
         // Se la lettura fallisce l'eccezione porta al ritento: un ordine forse nuovo non si scarta.
