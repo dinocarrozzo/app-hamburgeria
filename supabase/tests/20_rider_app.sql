@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(144);
+select plan(147);
 
 -- ===========================================================================
 -- 0024 (Fase 3, Blocco A): orders.ready_at, available_deliveries senza coordinate, my_deliveries,
@@ -212,7 +212,9 @@ reset role;
 -- FIXTURE: righe dell'ordine 2 in ordine diverso da quello di inserimento (position decide)
 update public.order_items set position = 3 where order_id = test_h.oid(2) and position = 1;
 update public.order_items set position = 1 where order_id = test_h.oid(2) and position = 2;
-update public.order_items set addons = '[{"name":"Salsa","extra_price":0.5}]', removed_ingredients = '["sale"]'
+-- formato vero di place_order (0003): {option_id, name, price}; removed_ingredients = nomi
+update public.order_items set addons = '[{"option_id":"00000000-0000-0000-0005-000000000001","name":"Salsa","price":0.5},{"option_id":"00000000-0000-0000-0005-000000000002","name":"Cheddar","price":1.0}]',
+       removed_ingredients = '["sale"]'
  where order_id = test_h.oid(2) and product_name = 'Patatine';
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';
@@ -225,8 +227,10 @@ select is((select d.status || '|' || d.customer_name || '|' || d.phone || '|' ||
   'in_consegna|Mario Rossi|333 1234567|Via Roma 2, Lequile|Scala B, citofono 2|40.302|18.13|10.50|true|null|null|true|null',
   'my_deliveries: dati completi per portare la consegna');
 select is((select d.items from public.my_deliveries() d),
-  '[{"addons": [], "quantity": 1, "is_reward": false, "product_name": "Bibita", "removed_ingredients": []}, {"addons": [{"name": "Salsa", "extra_price": 0.5}], "quantity": 2, "is_reward": false, "product_name": "Patatine", "removed_ingredients": ["sale"]}]'::jsonb,
-  'my_deliveries: righe per position con nome, quantità, aggiunte, ingredienti tolti, premio');
+  '[{"addons": [], "quantity": 1, "is_reward": false, "product_name": "Bibita", "removed_ingredients": []}, {"addons": ["Salsa", "Cheddar"], "quantity": 2, "is_reward": false, "product_name": "Patatine", "removed_ingredients": ["sale"]}]'::jsonb,
+  'my_deliveries: righe per position con nome, quantità, aggiunte (solo i nomi, in ordine), ingredienti tolti, premio');
+select ok(not exists (select 1 from public.my_deliveries() d where d.items::text ~ '(option_id|price|0005-0000)'),
+  'my_deliveries: aggiunte senza id né prezzi');
 select is((select array_agg(k order by k) from public.my_deliveries() d, jsonb_object_keys(to_jsonb(d)) k),
   array['address', 'address_notes', 'claimed_at', 'customer_name', 'delivered_at', 'dest_lat', 'dest_lng', 'id', 'items', 'paid_with',
         'phone', 'promised_time', 'requested_time', 'status', 'total'],
@@ -294,6 +298,11 @@ select is(test_h.mine(), array[test_h.oid(2), test_h.oid(6), test_h.oid(7), test
 select is((select string_agg(d.status || ':' || coalesce(d.paid_with, '-'), ',') from public.my_deliveries() d),
   'in_consegna:-,completato:cash,completato:pos,annullato:-', 'stato e pagamento di ogni consegna');
 select is((select (d.delivered_at = now())::text from public.my_deliveries() d where d.id = test_h.oid(6)), 'true', 'delivered_at della consegna conclusa');
+select is((select string_agg(d.status || ':' || coalesce(d.phone, '-') || ':' || coalesce(d.address_notes, '-') || ':' || coalesce(d.dest_lat::text, '-')
+                            || ':' || coalesce(d.dest_lng::text, '-') || ':' || (d.address is not null) || ':' || (d.customer_name is not null), ',')
+             from public.my_deliveries() d where d.id in (test_h.oid(2), test_h.oid(6), test_h.oid(5))),
+  'in_consegna:333 1234567:Scala B, citofono 2:40.302:18.13:true:true,completato:-:-:-:-:true:true,annullato:-:-:-:-:true:true',
+  'telefono, note dell''indirizzo e coordinate solo per la consegna in corso; nome e via restano');
 reset role;
 update public.orders set rider_claimed_at = now() - interval '11 hours 59 minutes' where id = test_h.oid(6);
 update public.orders set rider_claimed_at = now() - interval '12 hours 1 minute', delivered_at = now() - interval '12 hours' where id = test_h.oid(7);
@@ -322,11 +331,18 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
 select isnt(test_h.po(n), null::uuid, 'c2 crea l''ordine ' || n) from generate_series(11, 13) n;
 reset role;
-select test_h.ready(n) from generate_series(11, 13) n;
 insert into public.push_tokens (user_id, token, platform, app) values ('00000000-0000-0000-0001-0000000000d1', 'tok-rider-da-cancellare', 'android', 'rider');
+-- FIXTURE: rd ha anche una riga di consenso (come se avesse usato l'app clienti)
+insert into public.consent_log (user_id, granted, policy_version) values ('00000000-0000-0000-0001-0000000000d1', true, 'marketing-test');
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000d1';
-select lives_ok($$select public.start_shift()$$, 'rd apre il turno');
+select lives_ok($$select public.start_shift()$$, 'rd apre il turno (prima che gli ordini siano pronti: riceve gli avvisi)');
+reset role;
+select test_h.ready(n) from generate_series(11, 13) n;
+select is((select count(*) from public.notifications_outbox where user_id = '00000000-0000-0000-0001-0000000000d1' and kind = 'delivery_available'),
+  3::bigint, 'rd ha 3 avvisi delivery_available in coda');
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000d1';
 select lives_ok(format('select public.claim_delivery(%L)', test_h.oid(n)), 'rd prende l''ordine ' || n) from generate_series(11, 13) n;
 select lives_ok(format('select public.complete_delivery(%L, ''cash'')', test_h.oid(11)), 'rd consegna l''11 (contanti)');
 select lives_ok(format('select public.complete_delivery(%L, ''pos'')', test_h.oid(12)), 'rd consegna il 12 (POS)');
@@ -336,8 +352,8 @@ create temp table rd_shift on commit drop as
   select id from public.rider_shifts where rider_id = '00000000-0000-0000-0001-0000000000d1' and ended_at is null;
 grant select on rd_shift to authenticated;
 select is(test_h.leaks('00000000-0000-0000-0001-0000000000d1'),
-  'auth.users:1 orders:3 profiles:1 push_tokens:1 rider_events:5 rider_locations:1 rider_shifts:1',
-  'prima della cancellazione: l''id di rd compare in utente, profilo, token, turno, consegne, eventi e posizione');
+  'auth.users:1 consent_log:1 notifications_outbox:3 orders:3 profiles:1 push_tokens:1 rider_events:5 rider_locations:1 rider_shifts:1',
+  'prima della cancellazione: l''id di rd compare in utente, profilo, consenso, coda push, token, turno, consegne, eventi e posizione');
 delete from auth.users where id = '00000000-0000-0000-0001-0000000000d1';
 select is(test_h.leaks('00000000-0000-0000-0001-0000000000d1'), null, 'dopo la cancellazione: l''id di rd non compare più in nessuna tabella');
 select is(test_h.leaks(v), null, 'dopo la cancellazione: nessuna traccia di ' || v)

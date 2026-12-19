@@ -194,7 +194,7 @@ Implementato secondo il piano `plans/2026-12-10-fase1b-rider-promo.md` (Blocco A
 - **Percorso staff (0012, I3):** `set_order_status` e `apply_order_cancel` ridefiniti con `create or replace` (stessa firma, stessi grant; corpi copiati da quelli VIVI di 0005, diff verificato anche sul `prosrc` del catalogo: cambiano solo le righe indicate). Completamento dello staff di un ordine con `rider_id` → `delivered_at = now()` ed evento `complete` con `actor_id` = chi ha completato; `paid_with` resta null (= "non indicato"). Annullo dello staff di un ordine `in_consegna` con rider → evento `cancel` (nuovo valore nel CHECK di `rider_events`) con autore; `rider_id` resta sull'ordine annullato (il turno torna chiudibile). Annulli di ordini senza rider o non in consegna non scrivono eventi.
 - **`release_delivery`:** rider assegnato, staff della sede o admin; solo `in_consegna`. Staff e admin possono rilasciare anche un `in_consegna` **senza rider** (M3: messo a mano dallo staff o rimasto orfano per account cancellato); l'evento `release` ha allora `rider_id` null, il rider non assegnato riceve `forbidden`. Azzera anche `near_notified_at`. **Nessuna notifica al cliente** (fatto interno; il cliente vedrà la nuova presa in carico, che rimanda `order_status` `in_consegna`: il cliente può quindi ricevere due volte "consegnato al rider").
 - **`available_deliveries`:** `items_count` = numero di righe dell'ordine (come `new_order` in 0007, non la somma delle quantità); `total` restituito come `numeric`; ordinamento `coalesce(promised_time, requested_time, created_at), id`. Il rider non ha alcuna SELECT diretta sugli ordini non assegnati.
-- **RLS del rider (I2):** policy separate `orders_select_rider` e `order_items_select_rider` limitate a `rider_id = auth.uid() and (status = 'in_consegna' or rider_claimed_at > now() - interval '12 hours')`: dopo 12 ore dalla presa il rider non legge più telefono, indirizzo e note delle consegne concluse. Nessun controllo di ruolo (un rider retrocesso a metà consegna deve poterla leggere e concludere; poi non vede più nulla). Il report di turno del Blocco B passerà da una RPC security definer senza dati personali. La finestra in `order_items_select_rider` è ridondante (la sottoquery su `orders` è già filtrata dalla RLS di `orders`: la mutazione che la toglie è equivalente) ma resta come difesa in profondità. `rider_events`: lettura solo admin e staff della sede dell'ordine; nessuna scrittura dai client.
+- **RLS del rider (I2)** (**tolta dalla 0024**: il rider legge solo da `my_deliveries`, vedi §31)**:** policy separate `orders_select_rider` e `order_items_select_rider` limitate a `rider_id = auth.uid() and (status = 'in_consegna' or rider_claimed_at > now() - interval '12 hours')`: dopo 12 ore dalla presa il rider non legge più telefono, indirizzo e note delle consegne concluse. Nessun controllo di ruolo (un rider retrocesso a metà consegna deve poterla leggere e concludere; poi non vede più nulla). Il report di turno del Blocco B passerà da una RPC security definer senza dati personali. La finestra in `order_items_select_rider` è ridondante (la sottoquery su `orders` è già filtrata dalla RLS di `orders`: la mutazione che la toglie è equivalente) ma resta come difesa in profondità. `rider_events`: lettura solo admin e staff della sede dell'ordine; nessuna scrittura dai client.
 - **`place_order`:** `drop` della firma a 11 parametri + `create` a 15 (`p_customer_name`, `p_address_notes`, `p_dest_lat`, `p_dest_lng`, tutti con default); corpo copiato da 0005 (diff verificato anche sul `prosrc` del catalogo: 3 righe sostituite, il resto aggiunte). `customer_name` = parametro ripulito (oltre 100 → `invalid_request`) oppure nome del profilo ripulito e **troncato** a 100 (il profilo non ha limiti). Note e coordinate sono validate sempre (`invalid_request`, NaN/infiniti esclusi) ma **salvate solo per la consegna**, come l'indirizzo. CHECK sulle colonne: coordinate entrambe o nessuna (con `coalesce`, perché `between` con un NULL superava il CHECK: difetto trovato dal test), `address_notes` ≤ 300, `customer_name` ≤ 100, `paid_with in ('cash','pos')`. I test 03/05 sono stati aggiornati alla nuova firma (solo i riferimenti di catalogo; `pronargdefaults` ora 5).
 - **Test:** `09_rider_shifts.sql` (111), `10_rider_deliveries.sql` (222); il `FOR UPDATE` di `end_shift`/`close_shift` si verifica dal sorgente perché `pgrowlocks` non lo vede dopo l'UPDATE di una riga inserita nella stessa transazione (mostra solo "For Key Share"); il comportamento è provato con sessioni reali in `e2e-sql.sh` (sezione (m): interleaving forzato, corsa simultanea con un "cancello" a lock consultivo, presa vs chiusura turno nei due versi). Nei cicli di attesa SQL serve `pg_stat_clear_snapshot()`: `pg_stat_activity` resta fotografato per tutta la transazione.
 - **Test (dopo il round di correzioni):** `09_rider_shifts.sql` 112, `10_rider_deliveries.sql` 261 asserzioni; suite 11/11; `e2e-sql.sh` 208 asserzioni.
@@ -670,55 +670,121 @@ Il titolare ha deciso: **«Per ora riquadro senza mappa. Anche perché a volte i
 
 ## 31. Fase 3 Blocco A: SQL dell'app rider e `send-push` (migrazioni 0024–0025)
 
-Piano `plans/2026-12-19-fase3-app-rider.md` A1–A6, D1–D16. Scelte non ovvie prese durante l'esecuzione e scostamenti dal piano:
+Piano `plans/2026-12-19-fase3-app-rider.md` A1–A6, D1–D16. Scelte non ovvie e scostamenti dal piano, **aggiornati dopo la revisione indipendente** (§31.3). 0024 e 0025 non sono ancora installate sul Supabase vero: le correzioni sono state fatte direttamente su quei file, senza una 0026.
 
-- **`ready_at` conservata al rilascio (0024).** Il trigger `orders_set_ready_at` la imposta solo al passaggio a `pronto` di una **consegna** che non viene da `pronto` né da `in_consegna`: un rilascio del rider (`in_consegna → pronto`) conserva l'ora originale, perché il cibo è pronto da allora e `minutes_waiting` nei rinvii deve dirlo. Uno staff che riporta un ordine indietro (`pronto → in_preparazione → pronto`) la reimposta: è un nuovo «pronto». Ordini storici: `ready_at` nulla, i rinvii ripiegano su `created_at` (testato).
-- **`available_deliveries()` ridefinita** (drop + create: cambia il tipo di ritorno): tolte `dest_lat`/`dest_lng`, aggiunta `ready_at`. Nessuna app la usava ancora (solo e2e e test); controlli di ruolo e turno invariati (0011).
-- **`my_deliveries()` senza controllo di ruolo** (come da piano): un rider retrocesso a cliente continua a vedere e concludere la consegna in corso; filtro solo `rider_id = auth.uid()` e finestra di 12 ore (`in_consegna` sempre). Nessun dato oltre a quelli che servono (niente email, `user_id`, nota per la cucina, `idempotency_key`, prezzi unitari, `product_id`). Le policy `orders_select_rider` e `order_items_select_rider` sono **tolte**: il rider non legge più `orders`/`order_items` direttamente, nemmeno le proprie consegne (un rider che ordina come cliente legge il proprio ordine tramite le policy cliente, invariate).
-- **Nessun EXECUTE a `service_role` sulle funzioni nuove dei job** (`unclaimed_reminder_seconds`, `shift_auto_close_hours`, `enqueue_unclaimed_delivery_reminders`, `close_stale_shifts`, `schedule_rider_alert_jobs*`). Il piano diceva «solo `service_role`»/«`service_role` solo se serve al job»: i job di `pg_cron` girano come proprietario e nessuna Edge Function le chiama, quindi per §17.2 (privilegi minimi) non serve alcun grant. Testato (42501 per authenticated, service_role, anon).
-- **Tetto dei rinvii per rider** (120 righe `delivery_waiting` per rider e ordine, contate anche le fallite): un rider entrato tardi riceve i suoi rinvii anche se gli altri sono al tetto; se tutti sono al tetto non si accoda nulla e `rider_alert_at` resta invariata.
-- **`rider_alert_at` non si azzera al rilascio:** dopo un rilascio la consegna torna libera e il rinvio successivo parte entro la soglia dall'ultimo avviso (o subito se l'ultimo è più vecchio); il rilascio ha già la sua notifica (`delivery_available` dal trigger di 0014).
-- **`close_stale_shifts`:** prende il turno `for update skip locked` (una `claim_delivery` in corso tiene il turno `FOR SHARE`: la chiusura lo salta e riprova al giro dopo) e poi **ricontrolla in una nuova istruzione** l'assenza di consegne `in_consegna` del turno (in READ COMMITTED ogni istruzione vede una nuova istantanea: una presa conclusa subito prima viene vista). Verso opposto: se la chiusura tiene il turno, la presa aspetta e poi riceve `not_in_shift` (e2e (r)).
-- **`delivery_waiting` scade dopo 2 minuti in `send-push`** (`STALE_AFTER_MS_BY_KIND`), gli altri tipi restano a 10 minuti: un rinvio vecchio non deve suonare, ne arriva un altro entro 45 s. Si salta anche se l'ordine non è più `pronto` (`STALE_CHECK`).
-- **Tag `delivery_<id>` per i quattro tipi rider** e `collapse_key` uguale: rinvio, rilascio e annullo sostituiscono l'allarme della stessa consegna. `delivery_available` e `delivery_waiting` sul canale `new_deliveries_v1` con il suono `new_delivery_alarm_v1`; `delivery_released`/`delivery_cancelled` sul canale `deliveries`.
-- **Sirena del rider non generata in questo blocco:** il piano assegna `scripts/gen-delivery-alarm.py` e il file `new_delivery_alarm_v1` al Blocco B (B3). `send-push` usa già il nome del suono; finché l'app rider non esiste nessun telefono lo riceve.
-- **Prova della cancellazione di un rider** (A5, `20_rider_app.sql`): scansione di **ogni riga** degli schemi `public` e `auth` (`row::text`) per uuid, email, nome, telefono e token del rider: prima 7 tabelle li contengono, dopo nessuna.
-- **`14_rider_push.sql` e `07_push.sql` non cambiati:** il conteggio delle tabelle (22) e i job di 0007 non cambiano; i tipi nuovi sono coperti da 21 e dai test Deno.
+- **`ready_at` conservata al rilascio (0024).** Il trigger `orders_set_ready_at` la imposta solo quando una **consegna** passa a `pronto` da uno stato diverso da `pronto` e da `in_consegna`. Un rilascio del rider (`in_consegna → pronto`) conserva quindi l'ora originale, perché il cibo è pronto da allora. Una consegna riportata indietro e di nuovo a `pronto` prende una `ready_at` nuova. Questo succede **solo da SQL**, perché `set_order_status` non ha transizioni all'indietro (0012). Gli ordini precedenti alla 0024 hanno `ready_at` nulla e **non generano mai rinvii**.
+- **`available_deliveries()` ridefinita** (drop + create, perché cambia il tipo di ritorno). Sono tolte `dest_lat`/`dest_lng` ed è aggiunta `ready_at`. Restituisce il nome del cliente e l'indirizzo completo (via, civico, città), ma non telefono, note, email o coordinate. Il civico prima della presa resta una domanda aperta: la proposta «via senza civico prima della presa» è nel piano, domanda 5. Nessuna app usava ancora questa funzione (solo e2e e test).
+- **`my_deliveries()` senza controllo di ruolo** (come da piano). Un rider retrocesso a cliente continua a vedere e concludere la consegna in corso. Il filtro è `rider_id = auth.uid()`, con una finestra di 12 ore (le consegne `in_consegna` restano sempre visibili).
+  - **Minimizzazione:** `phone`, `address_notes`, `dest_lat` e `dest_lng` sono nulli se la consegna non è `in_consegna`. Dopo la fine all'app basta lo stato; il report usa `shift_report_rows`, che non contiene questi dati.
+  - `items.addons` contiene **solo i nomi**: `place_order` salva `{option_id, name, price}`, ma id e prezzi al rider non servono.
+  - Non restituisce mai email, `user_id`, nota per la cucina, `idempotency_key`, prezzi unitari o `product_id`.
+  - Le policy `orders_select_rider` e `order_items_select_rider` (§15 I2) sono **tolte**. Un rider che ordina come cliente legge il proprio ordine tramite le policy cliente, che non cambiano.
+- **Nessun EXECUTE a `service_role` sulle funzioni dei job.** Riguarda `unclaimed_reminder_seconds`, `shift_auto_close_hours`, `enqueue_unclaimed_delivery_reminders`, `close_stale_shifts` e `schedule_rider_alert_jobs*`. Il piano diceva «solo `service_role`», ma i job di `pg_cron` girano come proprietario e nessuna Edge Function chiama queste funzioni: per §17.2 non serve alcun grant.
+- **Rinvii (`enqueue_unclaimed_delivery_reminders`), decisioni del titolare dopo la revisione:**
+  - **Ripiego della soglia: 40 s** (non 45), con tolleranza di 2 s e giri ogni 10 s. Il rinvio parte al giro dei 40 s, cioè **prima** che finisca la sirena di ~45 s, quindi non ci sono silenzi fra due sirene. Il riavvio a metà è voluto (stesso tag). Con 45 il rinvio sarebbe arrivato ogni ~50 s, con ~5 s di silenzio.
+  - **Destinatari:** chi ha un turno aperto nella sede e un token `rider`, **tranne:**
+    - chi ha già una consegna `in_consegna`: niente sirena alla guida. Si applica anche a `delivery_available`; quel rider vede la consegna nell'elenco e la riceve coi rinvii appena conclude la sua.
+    - chi ha perso **questa** consegna negli ultimi 10 minuti (evento `release` con lui come rider): «Consegna riassegnata: non portarla» ha lo stesso tag e non deve essere sostituita da «Consegna ancora libera». Per `delivery_available` a un rilascio è escluso `old.rider_id`.
+  - **Quali ordini:**
+    - solo quelli con `ready_at` non nulla e di meno di **3 ore**;
+    - solo con la **sede aperta** (`opening_hours_contains`, come 0023);
+    - soglia misurata da `greatest(rider_alert_at, ready_at)`: una consegna riportata a `pronto` riparte da capo.
+  - **Tetto:** 120 rinvii per rider e ordine (contate anche le righe fallite), cioè circa 80 minuti a 40 s. Il tetto è per rider: chi entra tardi riceve i suoi rinvii anche se gli altri sono al tetto. Se tutti sono al tetto non si accoda nulla e `rider_alert_at` resta invariata.
+  - `rider_alert_at` non si azzera al rilascio (la riga si blocca con `for update of o skip locked`).
+- **`delivery_available` (trigger di 0016) ridefinito in 0025** con le due esclusioni dei rinvii, perché dal Blocco A è sullo stesso canale d'allarme. Il resto è identico a 0016 (dedup per rider e ordine, WARNING senza bloccare).
+- **Turni dimenticati (`close_stale_shifts`):**
+  - Chiude i turni aperti da oltre `shift_auto_close_hours` (ripiego 14) che non hanno consegne `in_consegna` **del turno** (`rider_shift_id`). Una consegna dimenticata su un turno vecchio non blocca il turno nuovo.
+  - Oltre **`greatest(24, ore)`** chiude il turno **comunque**. La consegna dimenticata resta `in_consegna` e assegnata: è la scelta più sicura. Rimetterla `pronto` la offrirebbe ad altri rider (cibo di ore prima, forse già consegnato e pagato) e farebbe partire sirene. Il rider può ancora concluderla, perché `complete_delivery` non chiede il turno aperto; lo staff la vede in «In consegna» e la conclude o la rilascia. A turno chiuso il rider non riceve più avvisi.
+  - Prima delle 24 ore il turno resta aperto, ma quel rider non riceve sirene, perché ha una consegna in corso.
+  - **Concorrenza:** il turno si prende `for update skip locked`, e una `claim_delivery` in corso tiene il turno `FOR SHARE`. Poi una nuova istruzione ricontrolla le consegne in corso (nuova istantanea in READ COMMITTED). Nel verso opposto, se la chiusura tiene il turno, la presa aspetta e poi riceve `not_in_shift` (e2e (r)).
+- **`delivery_waiting` scade dopo 2 minuti in `send-push`** (`STALE_AFTER_MS_BY_KIND`); gli altri tipi restano a 10 minuti. Si salta anche se l'ordine non è più `pronto` (`STALE_CHECK`).
+- **Tag `delivery_<id>` per i quattro tipi rider**, con `collapse_key` uguale: rinvio, rilascio e annullo sostituiscono l'allarme della stessa consegna. `delivery_available` e `delivery_waiting` usano il canale `new_deliveries_v1` con il suono `new_delivery_alarm_v1`; `delivery_released` e `delivery_cancelled` usano il canale `deliveries`.
+- **Rumore Realtime accettato:** ogni rinvio aggiorna `orders.rider_alert_at`. `orders` è pubblicata, quindi pannello e app clienti ricevono un evento ogni ~40 s per consegna libera. È lo stesso schema di `last_alert_at` (0023, ogni 10 s per ordine nuovo), con al massimo poche consegne libere per volta. La variante `for no key update` non è stata adottata, perché la riga deve conflittare con `claim_delivery`.
+- **Sirena del rider non generata in questo blocco:** il piano assegna `scripts/gen-delivery-alarm.py` e `new_delivery_alarm_v1` al Blocco B (B3). La durata deve restare **≥ 40 s** (§31.2).
+- **Prova della cancellazione di un rider** (A5, `20_rider_app.sql`): scansiona **ogni riga** degli schemi `public` e `auth` (`row::text`) cercando uuid, email, nome, telefono e token del rider. Prima della cancellazione questi dati compaiono in 9 tabelle (comprese la coda delle notifiche, con 3 `delivery_available`, e `consent_log`); dopo in nessuna. Restano fuori dal test `auth.audit_log_entries` e i log e backup della piattaforma (README, «Cancellazione di un rider»).
+- **`14_rider_push.sql` e `07_push.sql` non cambiati:** il conteggio delle tabelle (22) e i job di 0007 restano uguali, e i tipi nuovi sono coperti da 21 e dai test Deno.
 
-### 31.1 Verifiche e mutazioni del Blocco A
+### 31.1 Verifiche e mutazioni del Blocco A (dopo le correzioni)
 
-pgTAP 22/22 file (nuovi `20_rider_app` 144, `21_rider_alerts` 151; aggiornati 10 → 262, 12, 16); e2e-sql 464 asserzioni con la sezione (r) (55: due job dei rinvii insieme al cancello, `skip locked` contro una riga bloccata, presa contesa A/B, `my_deliveries` solo al vincitore, posizione, contanti, report, `close_stale_shifts` contro una presa tenuta aperta nei due versi); Deno 213 test, `deno check` e `deno lint` puliti.
+**Risultati dei test:**
+- **pgTAP:** 22/22 file. Nuovi `20_rider_app` 147 e `21_rider_alerts` 178; aggiornati 10 (262), 12 e 16.
+- **e2e-sql:** 464 asserzioni, di cui 55 nella sezione (r): due job dei rinvii insieme al cancello, `skip locked` contro una riga bloccata, presa contesa A/B, `my_deliveries` solo al vincitore, posizione, contanti, report, `close_stale_shifts` contro una presa tenuta aperta nei due versi.
+- **Deno:** 213 test; `deno check` e `deno lint` puliti.
 
-Mutazioni (ognuna applicata, test eseguiti, file ripristinato): **21/21 rilevate**.
+**Mutazioni dell'autore** (ognuna applicata, test eseguiti, file ripristinato): **37 su 37 rilevate**. Le mutazioni M14 e M15 sono state provate due volte, una con pgTAP e una con e2e, per un totale di 39 esecuzioni.
 
 | # | Mutazione | Rilevata da |
 |---|---|---|
-| M1 | `my_deliveries` senza filtro `rider_id = auth.uid()` | pgTAP 10/20 (r1 vede consegne altrui) |
-| M2 | finestra 12 h → 24 h | pgTAP 10/20 (confini, rider retrocesso) |
-| M3 | `email` aggiunta agli items | pgTAP 20 (dato esatto, «niente email») |
+| M1 | `my_deliveries` senza filtro `rider_id = auth.uid()` | pgTAP 10/20 |
+| M2 | finestra 12 h → 24 h | pgTAP 10/20 |
+| M3 | `email` aggiunta agli items | pgTAP 20 |
 | M4 | controllo di ruolo rider in `my_deliveries` | pgTAP 10/20 (`forbidden` per il retrocesso) |
-| M5 | policy di lettura diretta mantenute | pgTAP 10/20 (lettura diretta = 0) |
+| M5 | policy di lettura diretta mantenute | pgTAP 10/20 |
 | M6 | `ready_at` anche per l'asporto | pgTAP 20 |
-| M7 | `ready_at` a ogni passaggio a `pronto` | pgTAP 20 (asporto, pronto → pronto) |
-| M8 | ripiego della soglia 45 → 10 | pgTAP 21 |
-| M9 | tolleranza ignorata | pgTAP 21 (44 s con tolleranza 2) |
-| M10 | destinatari senza filtro sul turno aperto | pgTAP 21 — **sopravvissuta al primo giro**: a4 non aveva alcun turno; aggiunto un turno chiuso di a4 a Lequile, ora rilevata |
-| M11 | `rider_alert_at` aggiornata anche con zero righe | pgTAP 21 (Galatina senza rider) |
+| M7 | `ready_at` a ogni passaggio a `pronto` | pgTAP 20 |
+| M8 | ripiego della soglia 45 → 10 (primo giro; sostituita da N16 dopo il ripiego 40) | pgTAP 21 |
+| M9 | tolleranza ignorata | pgTAP 21 |
+| M10 | destinatari senza filtro sul turno aperto | pgTAP 21 (**sopravvissuta al primo giro**: aggiunto un turno chiuso di a4) |
+| M11 | `rider_alert_at` aggiornata anche con zero righe | pgTAP 21 |
 | M12 | tetto 120 → 1000 | pgTAP 21 |
 | M13 | `close_stale_shifts` ignora le consegne in corso | pgTAP 21 |
-| M14 | rinvii senza `skip locked` | pgTAP 21 (sorgente) **ed** e2e (r) (il job aspetta la riga bloccata: `lock_timeout`) |
-| M15 | `close_stale_shifts` senza `skip locked` | pgTAP 21 (sorgente) **ed** e2e (r) (la chiusura aspetta la presa) |
-| M16 | tag diverso per `delivery_cancelled` | Deno (tag uguali per i quattro tipi) |
+| M14 | rinvii senza `skip locked` | pgTAP 21 (sorgente) ed e2e (r) |
+| M15 | `close_stale_shifts` senza `skip locked` | pgTAP 21 (sorgente) ed e2e (r) |
+| M16 | tag diverso per `delivery_cancelled` | Deno |
 | M17 | canale dell'allarme diverso | Deno |
-| M18 | scadenza di `delivery_waiting` 2 → 10 minuti | Deno (`index_test.ts`) |
-| M19 | `delivery_waiting` tolto da `KIND_APP` | Deno (`rejectReason`) |
+| M18 | scadenza di `delivery_waiting` 2 → 10 minuti | Deno |
+| M19 | `delivery_waiting` tolto da `KIND_APP` | Deno |
+| N1 | rinvii anche a chi è in consegna | pgTAP 21 |
+| N2 | rinvii anche a chi ha appena perso la consegna | pgTAP 21 |
+| N3 | esclusione dopo il rilascio 10 → 60 minuti | pgTAP 21 (11 minuti) |
+| N4 | nessuna chiusura forzata | pgTAP 21 |
+| N5 | tetto della chiusura forzata 24 → 48 | pgTAP 21 |
+| N6 | nessun limite di età | pgTAP 21 |
+| N7 | limite di età 3 → 6 ore | pgTAP 21 |
+| N8 | nessun controllo della sede aperta | pgTAP 21 |
+| N9 | `ready_at` nulla ripiega su `created_at` | pgTAP 21 |
+| N10 | soglia con `coalesce` invece di `greatest` (m2) | pgTAP 21 |
+| N11 | `delivery_available` anche a chi è in consegna | pgTAP 21 |
+| N12 | `delivery_available` anche a chi aveva la consegna rilasciata | pgTAP 21 |
+| N13 | telefono anche a consegna conclusa | pgTAP 20 |
+| N14 | coordinate anche a consegna conclusa | pgTAP 20 |
+| N15 | aggiunte grezze (id e prezzi) | pgTAP 20 |
+| N16 | ripiego della soglia 40 → 45 | pgTAP 21 |
+| X6 | `ready_at` mai reimpostata (`coalesce(old.ready_at, now())`) | pgTAP 21 (sopravvissuta alla revisione, ora rilevata) |
+| Y11 | `close_stale_shifts` sulle consegne del rider e solo ultime 24 h | pgTAP 21 (sopravvissuta alla revisione, ora rilevata dal caso b1 con una consegna su un turno vecchio). Equivalenza da sapere: la parte «solo ultime 24 h» da sola è equivalente, perché una consegna presa più di 24 ore fa sta su un turno di più di 24 ore, che viene chiuso comunque |
 
 ### 31.2 Requisiti dell'allarme del rider da mantenere (parte server)
 
-Dalle richieste del titolare sull'allarme dello staff (§27–§29: «deve essere continuo e ripetitivo», «passa troppo tempo tra un suono e l'altro»), valgono anche per il rider. Ogni modifica futura a `send-push` o alle migrazioni dei rinvii deve conservarli; la parte dell'app (suono continuo, canale con `USAGE_ALARM`) spetta al Blocco B e completerà questo elenco.
+Valgono per il rider le richieste del titolare sull'allarme dello staff (§27–§29: «deve essere continuo e ripetitivo», «passa troppo tempo tra un suono e l'altro»), più la sicurezza alla guida. Ogni modifica futura a `send-push` o alle migrazioni dei rinvii deve conservare questi requisiti. La parte dell'app (suono continuo di ~45 s, canale con `USAGE_ALARM`) spetta al Blocco B e completerà questo elenco.
 
-1. `delivery_available` e `delivery_waiting` sul canale **`new_deliveries_v1`** con suono **`new_delivery_alarm_v1`**, priorità `HIGH`, nessun `onlyAlertOnce` né messaggio silenzioso. Un canale esistente non si cambia: suono o importanza nuovi = id di canale nuovo (app, template, test).
-2. **Rinvio dal server** finché la consegna è `pronto` e libera: ogni `unclaimed_reminder_seconds` (ripiego **45**, uguale alla durata prevista della sirena così un rinvio non la interrompe a metà), job ogni 10 s con tolleranza 2 s, solo ai rider in turno nella sede con token `rider`, tetto 120 per rider e ordine.
-3. **Stesso tag `delivery_<id>`** e `collapse_key` per i quattro tipi: il rinvio sostituisce la notifica, rilascio e annullo tolgono l'allarme.
-4. Rinvii vecchi (oltre 2 minuti) o per consegne non più `pronto` non suonano (`send-push` li salta).
-5. Nessun dato personale nei testi e nel payload (`order_id`, `location_id`, `minutes_waiting`).
+1. **Canale e suono.** `delivery_available` e `delivery_waiting` usano il canale **`new_deliveries_v1`** con il suono **`new_delivery_alarm_v1`**, priorità `HIGH`, senza `onlyAlertOnce` e senza messaggi silenziosi. Un canale esistente non si cambia: suono o importanza nuovi richiedono un id di canale nuovo (app, template, test).
+2. **Rinvio senza silenzi.** Il server rinvia finché la consegna è `pronto` e libera, ogni `unclaimed_reminder_seconds`:
+   - ripiego e valore consigliato **40**;
+   - la soglia deve restare **minore della durata della sirena** (~45 s), così il rinvio la riavvia prima che finisca;
+   - job ogni 10 s con tolleranza 2 s;
+   - tetto di 120 rinvii per rider e ordine (~80 minuti);
+   - solo consegne pronte da meno di 3 ore, solo con la sede aperta.
+3. **Mai sirene a chi sta guidando** con una consegna `in_consegna` (né rinvii né `delivery_available`).
+4. **«Consegna riassegnata» non viene coperta:** nessun rinvio per 10 minuti, e nessun `delivery_available`, al rider che ha appena perso quella consegna.
+5. **Stesso tag `delivery_<id>`** e stesso `collapse_key` per i quattro tipi: il rinvio sostituisce la notifica, rilascio e annullo tolgono l'allarme.
+6. **Rinvii scaduti non suonano:** `send-push` salta quelli più vecchi di 2 minuti e quelli di consegne non più `pronto`.
+7. **Nessun dato personale** nei testi e nel payload (solo `order_id`, `location_id`, `minutes_waiting`).
+
+### 31.3 Revisione indipendente e correzioni
+
+La revisione (verdetto «approvabile con correzioni») ha rilevato 25 mutazioni su 27; le due sopravvissute erano X6 e Y11. Come sono stati chiusi i punti (le decisioni sono del coordinatore, a cui il titolare ha delegato):
+
+| Punto | Correzione |
+|---|---|
+| M1 | ripiego 40 |
+| M2 | esclusione di 10 minuti dopo il rilascio |
+| M3 | chiusura forzata a 24 h, consegna lasciata `in_consegna` |
+| M4 | limite di 3 ore, sede aperta, `ready_at` nulla ignorata, controllo prima del rilascio nel README |
+| M5 | dati di contatto e coordinate solo per le consegne in corso |
+| M6 | niente sirene a chi è in consegna |
+| m1 | formato vero di `addons`, restituiti solo i nomi |
+| m2 | `greatest` nella soglia, più il test di riapertura |
+| m3 | coda delle notifiche e `consent_log` nella prova di cancellazione; `auth.audit_log_entries` nel README |
+| m4 | documentato qui |
+| m5 | documentazione allineata (README, §15 I2, piano) |
+| m6 | resta una domanda aperta (piano, domanda 5) |

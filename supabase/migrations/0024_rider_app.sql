@@ -24,7 +24,9 @@
 -- Un rilascio (in_consegna -> pronto, rider che non può più portarla) la CONSERVA: il cibo è
 -- pronto da allora e il rider deve vederlo («Pronta da 25 minuti», non «da 0»). Asporto mai; un
 -- aggiornamento da 'pronto' a 'pronto' (solo correzioni da SQL) non la tocca. Ammessa nulla (ordini
--- precedenti a questa migrazione, asporto): chi la usa ripiega su created_at.
+-- precedenti a questa migrazione, asporto): i rinvii di 0025 la ignorano (nessuna sirena per
+-- ordini storici). Una consegna riportata indietro e di nuovo 'pronto' (solo da SQL:
+-- set_order_status non ha transizioni all'indietro) prende una ready_at nuova.
 -- ---------------------------------------------------------------------------
 alter table public.orders add column ready_at timestamptz;
 
@@ -93,7 +95,10 @@ grant execute on function public.available_deliveries() to authenticated;
 -- leggere e concludere (come §15); dopo la finestra non vede più nulla.
 -- Ordine: prima le 'in_consegna' per ora di presa, poi le altre dalla più recente
 -- (coalesce(delivered_at, rider_claimed_at) desc), a parità per id.
--- items = [{product_name, quantity, addons, removed_ingredients, is_reward}] per position.
+-- items = [{product_name, quantity, addons, removed_ingredients, is_reward}] per position; addons
+-- SOLO i nomi (place_order salva {option_id, name, price}: id e prezzi al rider non servono).
+-- Telefono, note dell'indirizzo e coordinate SOLO finché la consegna è 'in_consegna' (dopo la fine
+-- all'app basta lo stato; il report del turno usa shift_report_rows): null per concluse e annullate.
 -- Errori: not_authenticated.
 -- ---------------------------------------------------------------------------
 create function public.my_deliveries()
@@ -109,11 +114,19 @@ begin
     raise exception using errcode = 'P0001', message = 'not_authenticated';
   end if;
   return query
-    select o.id, o.status::text, o.customer_name, o.phone, o.address, o.address_notes,
-           o.dest_lat, o.dest_lng, o.total::numeric, o.requested_time, o.promised_time,
+    select o.id, o.status::text, o.customer_name,
+           case when o.status = 'in_consegna' then o.phone end,
+           o.address,
+           case when o.status = 'in_consegna' then o.address_notes end,
+           case when o.status = 'in_consegna' then o.dest_lat end,
+           case when o.status = 'in_consegna' then o.dest_lng end,
+           o.total::numeric, o.requested_time, o.promised_time,
            o.rider_claimed_at, o.delivered_at, o.paid_with,
            coalesce((select jsonb_agg(jsonb_build_object(
-                              'product_name', i.product_name, 'quantity', i.quantity, 'addons', i.addons,
+                              'product_name', i.product_name, 'quantity', i.quantity,
+                              'addons', coalesce((select jsonb_agg(a.value ->> 'name' order by a.ord)
+                                                    from jsonb_array_elements(i.addons) with ordinality a(value, ord)
+                                                   where jsonb_typeof(a.value) = 'object' and a.value ->> 'name' is not null), '[]'::jsonb),
                               'removed_ingredients', i.removed_ingredients, 'is_reward', i.is_reward)
                             order by i.position)
                        from public.order_items i where i.order_id = o.id), '[]'::jsonb)
