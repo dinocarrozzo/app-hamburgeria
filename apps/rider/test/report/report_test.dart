@@ -314,7 +314,7 @@ void main() {
         expect(find.text(reportHiddenNamesMessage), findsOneWidget);
         expect(
           find.text(
-            'Per riservatezza i nomi dei clienti sono visibili per 12 ore dopo la consegna.',
+            'Per riservatezza i nomi dei clienti sono visibili per 12 ore dalla presa della consegna.',
           ),
           findsOneWidget,
         );

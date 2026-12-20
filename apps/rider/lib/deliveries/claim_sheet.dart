@@ -37,7 +37,11 @@ class _ClaimSheetState extends ConsumerState<ClaimSheet> {
     });
     final outcome = await ref.read(deliveryActionsProvider.notifier).claim(widget.delivery);
     if (!mounted) return;
-    if (outcome == null) return; // un'altra azione è già in corso: nessuna chiamata
+    if (outcome == null) {
+      // un'altra azione è già in corso: nessuna chiamata, i pulsanti tornano attivi (m-3)
+      setState(() => _busy = false);
+      return;
+    }
     if (outcome.success) {
       Navigator.of(context).pop(true);
       return;

@@ -113,10 +113,11 @@ void main() {
     });
 
     test('anche se il server mandasse coordinate, il modello non le tiene', () {
-      final t = Tracking.fromJson(trackingRow(rider: riderRow(lat: 40.31, lng: 18.12, recordedAt: '2026-12-16T19:58:30+00:00')));
+      final t = Tracking.fromJson(trackingRow(rider: legacyRiderRow(recordedAt: '2026-12-16T19:58:30+00:00')));
       expect(t.reason, isNull);
       expect(t.lastUpdate, DateTime.utc(2026, 12, 16, 19, 58, 30));
       expect(t.toString().contains('40.3'), isFalse);
+      expect(t.toString().contains('18.12'), isFalse);
     });
   });
 }

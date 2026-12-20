@@ -11,7 +11,7 @@ import 'report_providers.dart';
 import 'report_text.dart';
 
 const reportHiddenNamesMessage =
-    'Per riservatezza i nomi dei clienti sono visibili per 12 ore dopo la consegna.';
+    'Per riservatezza i nomi dei clienti sono visibili per 12 ore dalla presa della consegna.';
 const reportPartialMessage =
     'Il turno è ancora aperto: i numeri sono parziali.';
 

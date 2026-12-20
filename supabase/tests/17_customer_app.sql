@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap;
-select plan(132);
+select plan(134);
 
 -- ===========================================================================
 -- Letture per l'app clienti (0019): my_orders, my_order, my_order_tracking, loyalty_program,
@@ -207,11 +207,16 @@ set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
 select is(public.my_order_tracking(test_h.o(5)),
   jsonb_build_object('order_id', test_h.o(5), 'status', 'in_consegna', 'type', 'delivery', 'promised_time', now() + interval '20 minutes',
                      'dest', jsonb_build_object('lat', 40.3051, 'lng', 18.1342),
-                     'rider', jsonb_build_object('lat', 40.29, 'lng', 18.13, 'accuracy_m', 8, 'heading', 45, 'recorded_at', now() - interval '20 seconds'),
+                     'rider', jsonb_build_object('recorded_at', now() - interval '20 seconds'),
                      'reason', null),
-  'c1, o5 in consegna: destinazione e posizione del proprio rider, senza rider_id né velocità');
+  'c1, o5 in consegna: destinazione e SOLO l''ora dell''ultima posizione del rider (0026), senza coordinate né rider_id');
 select is((select array_agg(k order by k) from jsonb_object_keys(public.my_order_tracking(test_h.o(5)) -> 'rider') k),
-  array['accuracy_m', 'heading', 'lat', 'lng', 'recorded_at'], 'rider: solo lat, lng, accuratezza, direzione, ora');
+  array['recorded_at'], 'rider: solo l''ora (0026: niente lat, lng, accuratezza, direzione)');
+-- le coordinate del rider (fixture 40.29 / 18.13, accuratezza 8, direzione 45) non compaiono in nessun punto del JSON
+select ok(public.my_order_tracking(test_h.o(5))::text !~ '40\.29([^0-9]|$)|18\.13([^0-9]|$)|accuracy|heading|speed|rider_id',
+  'c1, o5: nel JSON del tracciamento non c''è nessuna coordinata del rider (0026)');
+select is((select count(*)::int from jsonb_path_query(public.my_order_tracking(test_h.o(5)), '$.**.lat')), 1,
+  'c1, o5: l''unico «lat» del JSON è quello della destinazione del cliente');
 select is(public.my_order_tracking(test_h.o(1)),
   jsonb_build_object('order_id', test_h.o(1), 'status', 'completato', 'type', 'delivery', 'promised_time', now() - interval '140 minutes',
                      'dest', null, 'rider', null, 'reason', 'none'),
@@ -222,7 +227,7 @@ select throws_ok(format('select public.my_order_tracking(%L)', test_h.o(6)), 'P0
 select throws_ok('select public.my_order_tracking(''00000000-0000-0000-0004-000000000099'')', 'P0001', 'order_not_found', 'c1: ordine inesistente -> order_not_found');
 select throws_ok('select public.my_order_tracking(null)', 'P0001', 'order_not_found', 'c1: id null -> order_not_found');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
-select is(public.my_order_tracking(test_h.o(6)) -> 'rider' ->> 'lat', '40.3', 'c2: posizione del proprio ordine (o6)');
+select is((public.my_order_tracking(test_h.o(6)) -> 'rider' ->> 'recorded_at') is not null, true, 'c2: posizione del proprio ordine (o6)');
 select throws_ok(format('select public.my_order_tracking(%L)', test_h.o(5)), 'P0001', 'order_not_found', 'c2: tracciamento di o5 -> order_not_found');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select throws_ok(format('select public.my_order_tracking(%L)', test_h.o(5)), 'P0001', 'order_not_found', 'staff: order_not_found');
@@ -272,9 +277,9 @@ insert into public.rider_locations (order_id, rider_id, lat, lng, recorded_at) v
 update public.rider_locations set recorded_at = now() - interval '4 minutes 59 seconds' where order_id = test_h.o(5);
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
-select is(public.my_order_tracking(test_h.o(5)) ->> 'reason' || '|' || (public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat'), null,
+select is(public.my_order_tracking(test_h.o(5)) ->> 'reason' || '|' || (public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'recorded_at'), null,
   'posizione di 4:59 fa: ancora mostrata (reason null)');
-select is(public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat', '40.29', 'posizione di 4:59 fa: lat');
+select is((public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'recorded_at') is not null, true, 'posizione di 4:59 fa: lat');
 reset role;
 update public.rider_locations set recorded_at = now() - interval '5 minutes 1 second' where order_id = test_h.o(5);
 set local role authenticated;
@@ -306,19 +311,19 @@ reset role;
 update public.orders set status = 'completato', delivered_at = now() where id = test_h.o(6);
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
-select is(public.my_order_tracking(test_h.o(5)) ->> 'reason' || '|' || (public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat'), null,
+select is(public.my_order_tracking(test_h.o(5)) ->> 'reason' || '|' || (public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'recorded_at'), null,
   'consegna precedente chiusa: posizione di nuovo visibile');
-select is(public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat', '40.29', 'consegna precedente chiusa: lat');
+select is((public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'recorded_at') is not null, true, 'consegna precedente chiusa: lat');
 -- un ordine del rider in altro stato (pronto) non conta come consegna in corso
 reset role;
 update public.orders set status = 'pronto', delivered_at = null where id = test_h.o(6);
 set local role authenticated;
-select is(public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat', '40.29', 'altro ordine del rider solo pronto: posizione visibile');
+select is((public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'recorded_at') is not null, true, 'altro ordine del rider solo pronto: posizione visibile');
 -- un altro ordine in consegna dello STESSO cliente con lo stesso rider non conta (B5)
 reset role;
 update public.orders set type = 'delivery', status = 'in_consegna', rider_id = '00000000-0000-0000-0001-0000000000a1' where id = test_h.o(3); -- FIXTURE
 set local role authenticated;
-select is(public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat', '40.29', 'due consegne dello stesso cliente con lo stesso rider: posizione visibile');
+select is((public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'recorded_at') is not null, true, 'due consegne dello stesso cliente con lo stesso rider: posizione visibile');
 select is(coalesce(public.my_order_tracking(test_h.o(5)) ->> 'reason', 'null'), 'null', 'due consegne dello stesso cliente: reason null');
 -- con in più l'ordine di un altro cliente (o6) torna other_delivery_first
 reset role;
@@ -341,7 +346,7 @@ insert into public.rider_locations (order_id, rider_id, lat, lng, recorded_at) v
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
 select is((select count(*)::int from public.rider_locations), 0, 'c1: nessuna lettura diretta di rider_locations (nemmeno del proprio ordine)');
-select is(public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'lat', '40.29', 'c1: la stessa posizione arriva da my_order_tracking');
+select is((public.my_order_tracking(test_h.o(5)) -> 'rider' ->> 'recorded_at') is not null, true, 'c1: la stessa posizione arriva da my_order_tracking');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c2';
 select is((select count(*)::int from public.rider_locations), 0, 'c2: nessuna lettura diretta');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000a1';

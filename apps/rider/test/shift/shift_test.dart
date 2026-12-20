@@ -196,6 +196,25 @@ void main() {
       expect(find.byKey(const Key('shift-closed-by-system')), findsNothing);
     });
 
+    testWidgets('lettura periodica in volo mentre il rider chiude il turno: nessun falso «chiuso dal locale» (m-5)', (t) async {
+      final shift = FakeShiftRepository(shift: shiftAt(t0));
+      final app = await _open(t, shift);
+      final gate = Completer<void>();
+      shift.currentGate = gate;
+      await t.pump(const Duration(seconds: 31)); // parte la lettura periodica e resta in attesa («aperto»)
+      await app.container.read(shiftControllerProvider.notifier).end(openReport: false);
+      await t.pump();
+      expect(find.text('Turno chiuso'), findsOneWidget);
+      // la vecchia risposta («aperto») arriva dopo la chiusura
+      gate.complete();
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 31));
+      await t.pumpAndSettle();
+      expect(shift.ends, 1);
+      expect(find.byKey(const Key('shift-closed-by-system')), findsNothing);
+      expect(find.text('Turno chiuso'), findsOneWidget);
+    });
+
     testWidgets('chiuso dal sistema: l\'elenco delle consegne lo dice', (t) async {
       final shift = FakeShiftRepository(shift: shiftAt(t0));
       final app = await _open(t, shift);

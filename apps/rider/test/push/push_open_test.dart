@@ -4,6 +4,7 @@ import 'package:rider/push/foreground_alarm.dart';
 import 'package:rider/push/messaging_facade.dart';
 import 'package:rider/push/push_open.dart';
 
+import '../support/delivery_fakes.dart' show FakeShiftRepository, shiftAt, t0;
 import '../support/fakes.dart';
 import '../support/harness.dart';
 
@@ -101,7 +102,7 @@ void main() {
 
     testWidgets('app aperta, avviso di nuova consegna: parte l\'allarme interno, non quello di sistema', (t) async {
       final m = FakeMessaging();
-      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m);
+      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m, shift: FakeShiftRepository(shift: shiftAt(t0)));
       m.foreground.add(const PushMessage(
           data: {'kind': 'delivery_available', 'order_id': _order}, title: 'Nuova consegna', body: 'x'));
       await t.pump();
@@ -119,7 +120,7 @@ void main() {
 
     testWidgets('«Vedi» ferma il suono e apre l\'elenco', (t) async {
       final m = FakeMessaging();
-      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m);
+      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m, shift: FakeShiftRepository(shift: shiftAt(t0)));
       m.foreground.add(const PushMessage(data: {'kind': 'delivery_waiting', 'order_id': _order}));
       await t.pump();
       await t.pump();
@@ -132,7 +133,7 @@ void main() {
 
     testWidgets('annullo o riassegnazione con l\'app aperta: l\'allarme di quella consegna finisce e compare l\'avviso', (t) async {
       final m = FakeMessaging();
-      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m);
+      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m, shift: FakeShiftRepository(shift: shiftAt(t0)));
       m.foreground.add(const PushMessage(data: {'kind': 'delivery_available', 'order_id': _order}));
       await t.pump();
       expect(app.player.playing, isTrue);
@@ -144,6 +145,17 @@ void main() {
       expect(find.byKey(const Key('alarm-banner')), findsNothing);
       expect(find.byKey(const Key('push-banner')), findsOneWidget);
       expect(find.text('Consegna annullata'), findsOneWidget);
+    });
+
+    testWidgets('turno chiuso: l\'allarme in primo piano non suona (m-6), con turno aperto sì', (t) async {
+      final m = FakeMessaging();
+      final shift = FakeShiftRepository();
+      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m, shift: shift);
+      m.foreground.add(const PushMessage(data: {'kind': 'delivery_available', 'order_id': _order}));
+      await t.pump();
+      await t.pump();
+      expect(app.player.starts, 0);
+      expect(find.byKey(const Key('alarm-banner')), findsNothing);
     });
 
     testWidgets('messaggi di altri tipi in primo piano: nessun suono', (t) async {
@@ -167,7 +179,7 @@ void main() {
 
     testWidgets('l\'allarme interno finisce da solo dopo la durata massima', (t) async {
       final m = FakeMessaging();
-      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m, alarmMax: const Duration(seconds: 45));
+      final app = await pumpRiderApp(t, userId: 'r-1', messaging: m, shift: FakeShiftRepository(shift: shiftAt(t0)), alarmMax: const Duration(seconds: 45));
       m.foreground.add(const PushMessage(data: {'kind': 'delivery_available', 'order_id': _order}));
       await t.pump();
       await t.pump();

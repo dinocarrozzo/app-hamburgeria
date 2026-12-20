@@ -6,8 +6,13 @@ import 'package:customer/core/link_opener.dart';
 
 import 'orders_fakes.dart';
 
-Map<String, dynamic> riderRow({double lat = 40.31, double lng = 18.12, String recordedAt = '2026-12-16T19:59:30+00:00'}) =>
-    {'lat': lat, 'lng': lng, 'accuracy_m': 12, 'heading': 90, 'recorded_at': recordedAt};
+/// `rider` di `my_order_tracking` dalla 0026 (decisions §36): solo l'ora dell'ultimo aggiornamento.
+Map<String, dynamic> riderRow({String recordedAt = '2026-12-16T19:59:30+00:00'}) => {'recorded_at': recordedAt};
+
+/// `rider` come lo mandava la 0019 (coordinate e direzione): solo per provare che, se un server
+/// vecchio le mandasse ancora, il modello le ignora.
+Map<String, dynamic> legacyRiderRow({String recordedAt = '2026-12-16T19:59:30+00:00'}) =>
+    {'lat': 40.31, 'lng': 18.12, 'accuracy_m': 12, 'heading': 90, 'recorded_at': recordedAt};
 
 /// Risposta di `my_order_tracking` (0019, campo `reason` di §20.1).
 Map<String, dynamic> trackingRow({

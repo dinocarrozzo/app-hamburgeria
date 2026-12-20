@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Informativa privacy per i rider - [[NOME_LOCALE]]</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; max-width: 46rem; margin: 0 auto; padding: 1rem; color: #1b1b1b; background: #fff; }
+  h1 { font-size: 1.6rem; } h2 { font-size: 1.15rem; margin-top: 2rem; }
+  .avviso { border: 3px solid #b00020; background: #fff3f3; padding: 1rem; margin: 1rem 0 2rem; font-weight: 600; }
+  .segnaposto { background: #fff3a3; padding: 0 .2em; }
+  @media (prefers-color-scheme: dark) { body { background: #151515; color: #eee; } .avviso { background: #3a1015; color: #ffd7dc; } .segnaposto { background: #5c5200; } }
+</style>
+</head>
+<body>
+
+<div class="avviso">
+  MODELLO DA CONFERMARE - NON PUBBLICARE COSÌ COM'È.<br>
+  Bozza di partenza, non un parere legale: <strong>da confermare da un professionista</strong>
+  (consulente privacy e, per i dipendenti, consulente del lavoro). Descrive solo ciò che il
+  sistema fa oggi; i punti che richiedono una decisione sono nell'ultima sezione. Sostituisci i
+  segnaposto evidenziati <span class="segnaposto">[[COSÌ]]</span> e <strong>cancella questo
+  riquadro</strong>. Il testo deve coincidere con quello letto dentro l'app
+  (<code>apps/rider/assets/legal/informativa_rider.md</code>, versione
+  <span class="segnaposto">[[VERSIONE, es. rider-2026-12-v1]]</span>): se cambia uno, cambia l'altro e
+  si aumenta la versione.
+</div>
+
+<h1>Informativa privacy per i rider di «<span class="segnaposto">[[NOME_APP_RIDER, es. Mister D Rider]]</span>»</h1>
+<p>Ultimo aggiornamento: <span class="segnaposto">[[DATA]]</span>.</p>
+
+<h2>Chi è il titolare</h2>
+<p>
+  <span class="segnaposto">[[RAGIONE_SOCIALE]]</span>, <span class="segnaposto">[[INDIRIZZO]]</span>,
+  partita IVA <span class="segnaposto">[[PARTITA_IVA]]</span>. Contatto per i dati personali:
+  <a href="mailto:[[EMAIL_PRIVACY]]"><span class="segnaposto">[[EMAIL_PRIVACY]]</span></a>.
+</p>
+
+<h2>Quali dati usiamo</h2>
+<ul>
+  <li>Il tuo nome, la tua email e il tuo telefono (se indicato), per farti entrare nell'app.</li>
+  <li>I tuoi turni: quando li apri e quando li chiudi, e in quale sede.</li>
+  <li>Le consegne che prendi: nome e indirizzo del cliente, importo, se hai incassato in contanti o con il POS, orari di presa e di consegna. Del cliente vedi telefono e note dell'indirizzo solo mentre la consegna è in corso.</li>
+  <li>La tua posizione, ma solo come spiegato qui sotto.</li>
+</ul>
+
+<h2>Quando condividi la posizione</h2>
+<ul>
+  <li>Solo con il turno aperto e una consegna in corso, dal momento in cui la prendi.</li>
+  <li>L'app manda la posizione al locale ogni 5–30 secondi, anche quando usi Google Maps. Compare una notifica fissa «Consegna in corso».</li>
+  <li>Appena consegni, rilasci la consegna, chiudi il turno o esci dall'app, la condivisione si ferma.</li>
+  <li>Fuori dalle consegne l'app non legge la tua posizione. Non chiediamo mai il permesso di leggerla «sempre» o con l'app chiusa.</li>
+  <li>Se non vuoi o non puoi condividerla puoi consegnare lo stesso: il locale però non vedrà dove sei. <span class="segnaposto">[[DA DECIDERE col titolare: il rider può spegnere la condivisione da solo durante una consegna?]]</span></li>
+</ul>
+
+<h2>Chi vede la tua posizione</h2>
+<ul>
+  <li>Lo staff della tua sede e l'amministratore.</li>
+  <li>Il cliente non vede dove sei né il tuo percorso: nell'app non c'è nessuna mappa e il server non gli manda mai le tue coordinate né la direzione. Riceve al massimo un messaggio di stato (per esempio «Il rider è in viaggio verso di te» con l'ora dell'ultimo aggiornamento, o l'avviso «Il rider è vicino»), e solo se stai portando soltanto la sua consegna.</li>
+  <li>Fornitori tecnici che trattano i dati per nostro conto: il fornitore del database e dell'accesso (Supabase, server in <span class="segnaposto">[[REGIONE_CONFERMATA, es. Francoforte/Irlanda]]</span>) e il fornitore delle notifiche (Google Firebase Cloud Messaging, che riceve il codice del telefono e il testo degli avvisi).</li>
+</ul>
+
+<h2>Per quanto tempo restano i dati</h2>
+<ul>
+  <li>Posizione: sul server resta solo l'ultima, cancellata a fine consegna e comunque dopo 6 ore. Sul telefono non viene salvata.</li>
+  <li>Turni e consegne: <span class="segnaposto">[[TEMPO_DI_CONSERVAZIONE, es. 10 anni per la contabilità]]</span>, per la contabilità e i report del locale.</li>
+  <li>Registri tecnici e copie di sicurezza del fornitore (accessi, richieste, backup): per il tempo previsto dal fornitore (<span class="segnaposto">[[GIORNI_DI_CONSERVAZIONE_LOG_E_BACKUP]]</span>), poi vengono eliminati; possono contenere il tuo indirizzo email e il tuo identificativo anche dopo la cancellazione dell'account.</li>
+</ul>
+
+<h2>Il report di fine turno</h2>
+<ul>
+  <li>Finito il turno puoi vedere il report: elenco delle consegne con il nome del cliente, importi in contanti e POS, orari.</li>
+  <li>I nomi dei clienti sono visibili per 12 ore dalla presa della consegna (e comunque non oltre 12 ore dopo la fine del turno).</li>
+  <li>Il report si condivide fuori dall'app solo se lo decidi tu, con il pulsante «Condividi»: contiene i nomi dei clienti e gli importi (mai indirizzi o telefoni), quindi mandalo solo a chi ti serve. <span class="segnaposto">[[DA CONFERMARE col titolare: la condivisione del report con i nomi]]</span></li>
+</ul>
+
+<h2>I tuoi diritti</h2>
+<ul>
+  <li>Puoi chiedere al locale una copia dei tuoi dati, la rettifica o la cancellazione, o opporti a un trattamento, scrivendo a <a href="mailto:[[EMAIL_PRIVACY]]"><span class="segnaposto">[[EMAIL_PRIVACY]]</span></a>. Dall'app non si può fare da soli. Risposta entro <span class="segnaposto">[[GIORNI, es. 30]]</span> giorni.</li>
+  <li>Se il tuo account viene cancellato, i turni e le consegne restano per la contabilità ma senza il tuo nome; profilo, codici del telefono, posizione e coda degli avvisi sono eliminati.</li>
+  <li>Puoi proporre reclamo al Garante per la protezione dei dati personali.</li>
+</ul>
+
+<h2>Punti ancora da decidere (non scrivere nulla finché non sono decisi)</h2>
+<ul>
+  <li>Base giuridica del trattamento: <span class="segnaposto">[[ES. contratto / legittimo interesse: da stabilire con il consulente]]</span>.</li>
+  <li>Che tipo di lavoratore è il rider (dipendente, collaboratore, autonomo): per i dipendenti l'uso della posizione può richiedere un accordo sindacale o un'autorizzazione dell'ispettorato (controllo a distanza dei lavoratori): <span class="segnaposto">[[ESITO]]</span>.</li>
+  <li>Tempi di conservazione di turni e consegne.</li>
+  <li>Se il rider può spegnere da solo la condivisione, e che cosa succede se non la dà.</li>
+  <li>Se la valutazione d'impatto sulla protezione dei dati è necessaria: <span class="segnaposto">[[ESITO]]</span>.</li>
+</ul>
+
+</body>
+</html>

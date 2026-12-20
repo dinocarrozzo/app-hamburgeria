@@ -328,9 +328,22 @@ class DeliveryActions extends Notifier<ActionState> {
               retryable: true,
             );
           }
-          if (!mine.any((d) => d.id == delivery.id && d.inProgress)) {
+          final now = mine.where((d) => d.id == delivery.id).firstOrNull;
+          if (now == null || !now.inProgress) {
             ref.read(trackingControllerProvider.notifier).markEnded(delivery.id);
             _refreshAll();
+            // m-4: «rilasciata» solo se è sparita dalle mie; se nel frattempo il locale l'ha
+            // annullata o chiusa, lo si dice (niente messaggio sbagliato).
+            if (now != null && now.status == DeliveryStatus.annullato) {
+              return const ActionOutcome.failure('Il locale ha annullato questa consegna: non portarla.', gone: true);
+            }
+            if (now != null && now.status == DeliveryStatus.completato) {
+              return ActionOutcome.failure(
+                'Questa consegna risulta già chiusa (${paidWithLabel(now.paidWith)}). Se non è giusto, avvisa il locale.',
+                gone: true,
+              );
+            }
+            if (now != null) return const ActionOutcome.failure('Questa consegna non è più in corso.', gone: true);
             return const ActionOutcome.success('Consegna rilasciata: torna a disposizione degli altri rider');
           }
           return ActionOutcome.failure(failure.message, retryable: true);

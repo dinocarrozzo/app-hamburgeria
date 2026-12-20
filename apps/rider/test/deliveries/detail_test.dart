@@ -291,6 +291,26 @@ void main() {
       expect(find.byKey(const Key('detail-release')), findsOneWidget);
     });
 
+    for (final c in [
+      (DeliveryStatus.annullato, 'Il locale ha annullato questa consegna'),
+      (DeliveryStatus.completato, 'Questa consegna risulta già chiusa'),
+    ]) {
+      testWidgets('rete persa e nel frattempo ${c.$1.name}: non dice «rilasciata» (m-4)', (t) async {
+        final repo = FakeDeliveriesRepository()
+          ..mineList = [myDel('m1')]
+          ..releaseError = FakeSocketException();
+        await detail(t, repo);
+        // La risposta del server si perde e, prima della rilettura, il locale chiude la consegna.
+        repo.mineList = [myDel('m1', status: c.$1, paidWith: 'cash', phone: null, notes: null, lat: null, lng: null)];
+        await t.tap(find.byKey(const Key('detail-release')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('release-confirm')));
+        await t.pumpAndSettle();
+        expect(find.textContaining(c.$2), findsOneWidget);
+        expect(find.textContaining('rilasciata'), findsNothing);
+      });
+    }
+
     testWidgets('doppio tocco su «Rilascia»: una sola chiamata', (t) async {
       final repo = FakeDeliveriesRepository()
         ..mineList = [myDel('m1')]

@@ -76,7 +76,7 @@ String buildReportText(ShiftReport report) {
     b
       ..writeln()
       ..writeln(
-        'Elenco non disponibile: i nomi dei clienti restano visibili per 12 ore dopo la consegna.',
+        'Elenco non disponibile: i nomi dei clienti restano visibili per 12 ore dalla presa della consegna.',
       );
   }
   return b.toString().trimRight();

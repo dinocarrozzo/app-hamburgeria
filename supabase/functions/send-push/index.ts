@@ -48,7 +48,7 @@ const STALE_CHECK: Record<string, string> = {
   new_order: 'nuovo', order_unseen: 'nuovo', delivery_available: 'pronto', delivery_waiting: 'pronto',
 };
 const STALE_AFTER_MS = 10 * 60_000;
-/** Età massima per tipo (default STALE_AFTER_MS): un rinvio ai rider di oltre 2 minuti è superato dal successivo (ogni 45 s). */
+/** Età massima per tipo (default STALE_AFTER_MS): un rinvio ai rider di oltre 2 minuti è superato dal successivo (ogni 40 s). */
 const STALE_AFTER_MS_BY_KIND: Record<string, number> = { delivery_waiting: 2 * 60_000 };
 /** Interruttore: almeno 4 token tentati nel lotto e più della metà non validi -> non si cancella nulla. */
 const BREAKER_MIN_ATTEMPTS = 4;

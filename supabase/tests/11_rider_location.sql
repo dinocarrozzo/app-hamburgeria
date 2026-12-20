@@ -407,7 +407,8 @@ select is((select count(*) from public.rider_locations where order_id = test_h.o
   'l''ex rider (r1, che l''aveva rilasciata) non legge la posizione del nuovo rider');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000c1';
 select is((select count(*) from public.rider_locations where order_id = test_h.oid(3)), 0::bigint, 'il cliente non legge la tabella');
-select is(public.my_order_tracking(test_h.oid(3)) -> 'rider' ->> 'lat', '40.3051', 'il cliente legge la posizione del nuovo rider da my_order_tracking');
+select is((select array_agg(k) from jsonb_object_keys(public.my_order_tracking(test_h.oid(3)) -> 'rider') k), array['recorded_at'],
+  'il cliente legge da my_order_tracking solo l''ora dell''ultima posizione del nuovo rider (0026), nessuna coordinata');
 set local request.jwt.claim.sub = '00000000-0000-0000-0001-0000000000e1';
 select lives_ok(format('select public.set_order_status(%L, ''completato'')', test_h.oid(3)), 'lo staff completa l''ordine 3 dal pannello');
 select is(test_h.has_loc(3), false, 'completato dallo staff: posizione cancellata');

@@ -648,8 +648,8 @@ ok_rc "(n) rider 1 invia la posizione (lontano) e subito dopo una seconda: nessu
 sq "select lat || '|' || lng || '|' || accuracy_m || '|' || heading || '|' || speed_mps from public.rider_locations where order_id='$OR6'"
 eq_out "(n) posizione salvata; la seconda (meno di 3 s) è stata ignorata" "40.29|18.13|8|45|6.5"
 aq authenticated "$CUST" "select count(*) from public.rider_locations"; eq_out "(n) il cliente non legge la tabella delle posizioni (0019)" 0
-aq authenticated "$CUST" "select (t->'rider'->>'lat') || '|' || (t->'rider'->>'lng') || '|' || (t->'rider'->>'accuracy_m') || '|' || (t->'rider'->>'heading') || '|' || (t ? 'rider_id')::text || '|' || (t->'rider' ? 'rider_id')::text from public.my_order_tracking('$OR6') t"
-eq_out "(n) il cliente legge la posizione da my_order_tracking, senza rider_id" "40.29|18.13|8|45|false|false"
+aq authenticated "$CUST" "select (select string_agg(k, ',' order by k) from jsonb_object_keys(t->'rider') k) || '|' || (t::text ~ '40\.29([^0-9]|$)|18\.13([^0-9]|$)|accuracy|heading|speed|rider_id')::text from public.my_order_tracking('$OR6') t"
+eq_out "(n) il cliente da my_order_tracking riceve solo l'ora della posizione: nessuna coordinata, direzione o rider_id (0026)" "recorded_at|false"
 aq authenticated "$CUST2" "select count(*) from public.rider_locations"; eq_out "(n) un altro cliente non legge la posizione" 0
 aq authenticated "$STAFF_LEC" "select count(*) from public.rider_locations"; eq_out "(n) lo staff di un'altra sede non legge la posizione" 0
 aq authenticated "$STAFF_LEQ" "select count(*) from public.rider_locations where order_id='$OR6'"; eq_out "(n) lo staff della sede legge la posizione" 1
@@ -940,8 +940,8 @@ aq authenticated "$RIDER1" "select public.start_shift() is not null;"; eq_out "(
 aq authenticated "$RIDER1" "select public.claim_delivery('$OP1');"; ok_rc "(p) rider 1 prende la consegna"
 aq authenticated "$CUST4" "select (t->>'status') || '|' || (t->'rider')::text || '|' || (t->>'reason') from public.my_order_tracking('$OP1') t"; eq_out "(p) in consegna, nessuna posizione ancora (reason none)" "in_consegna|null|none"
 aq authenticated "$RIDER1" "select public.push_location('$OP1', 40.29, 18.13, 12, 90, 5);"; ok_rc "(p) il rider invia la posizione"
-aq authenticated "$CUST4" "select (t->'rider'->>'lat') || '|' || (t->'rider'->>'lng') || '|' || (t->'rider'->>'accuracy_m') || '|' || (t::text ~ '$RIDER1')::text || '|' || coalesce(t->>'reason', 'null') from public.my_order_tracking('$OP1') t"
-eq_out "(p) il cliente segue il rider, senza il suo id (unica consegna, posizione recente: reason null)" "40.29|18.13|12|false|null"
+aq authenticated "$CUST4" "select (select string_agg(k, ',' order by k) from jsonb_object_keys(t->'rider') k) || '|' || (t::text ~ '$RIDER1')::text || '|' || (t::text ~ '40\.29([^0-9]|$)|18\.13([^0-9]|$)|accuracy|heading|speed')::text || '|' || coalesce(t->>'reason', 'null') from public.my_order_tracking('$OP1') t"
+eq_out "(p) il cliente segue il rider: solo l'ora, nessuna coordinata né id (unica consegna, posizione recente: reason null)" "recorded_at|false|false|null"
 aq authenticated "$CUST4" "select rider_assigned from public.my_order('$OP1')"; eq_out "(p) my_order: rider assegnato" t
 aq authenticated "$CUST4" "select count(*) from public.rider_locations"; eq_out "(p) il cliente non legge la tabella delle posizioni" 0
 aq authenticated "$CUST2" "select public.my_order_tracking('$OP1')"; err "(p) un altro cliente non segue la consegna" P0001 order_not_found

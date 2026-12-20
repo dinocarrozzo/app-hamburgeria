@@ -26,9 +26,9 @@ const locationNoticePoints = [
       'quando usi Google Maps. Compare una notifica fissa «Consegna in corso».',
   'Solo con il turno aperto e una consegna in corso. Appena consegni, rilasci la consegna, chiudi '
       'il turno o esci dall\'app, smette.',
-  'La vedono lo staff della tua sede e l\'amministratore. Il cliente non vede il tuo percorso: '
-      'riceve al massimo un messaggio di stato (per esempio «Il rider è vicino»), e solo se stai '
-      'portando soltanto la sua consegna.',
+  'La vedono lo staff della tua sede e l\'amministratore. Il cliente non vede dove sei né il '
+      'tuo percorso: il server non gli manda mai le tue coordinate. Riceve al massimo un messaggio '
+      'di stato (per esempio «Il rider è vicino»), e solo se stai portando soltanto la sua consegna.',
   'Sul server resta solo l\'ultima posizione, cancellata a fine consegna (e comunque dopo 6 ore). '
       'Sul telefono non viene salvata.',
   'Se non vuoi o non puoi condividerla, puoi consegnare lo stesso: il locale però non vedrà dove sei.',

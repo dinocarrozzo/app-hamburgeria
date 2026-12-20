@@ -218,6 +218,9 @@ class ShiftController extends Notifier<ShiftState> {
 
   /// Rilegge il turno per sapere come è finita. true se lo stato è quello atteso.
   Future<bool> _settle({required bool expectOpen}) async {
+    // m-5: una lettura periodica partita prima dell'azione scarta la sua risposta (ancora «aperto»
+    // o «chiuso» di prima) invece di sovrascrivere questo esito.
+    _feed?.invalidate();
     try {
       final shift = await ref.read(shiftRepositoryProvider).current();
       await _applyShift(shift);

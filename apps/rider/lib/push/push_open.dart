@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/rider_access.dart';
+import '../shift/shift_controller.dart';
 import 'foreground_alarm.dart';
 import 'messaging_facade.dart';
 
@@ -146,6 +147,9 @@ class _PushOpenBindingState extends ConsumerState<PushOpenBinding> {
     ref.read(riderPushSignalProvider.notifier).notify(push);
     final alarm = ref.read(foregroundAlarmProvider.notifier);
     if (push.kind.alarm) {
+      // m-6: l'allarme in primo piano suona solo a turno aperto (una consegna arrivata subito dopo
+      // la chiusura del turno non si può prendere); l'avviso di sistema resta comunque.
+      if (!ref.read(shiftControllerProvider).isOpen) return;
       alarm.trigger(push.orderId);
       return;
     }

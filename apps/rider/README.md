@@ -4,9 +4,10 @@ App Android per i rider (package `it.hamburgeria.rider`). Nessuna registrazione,
 
 - **Blocco B (fatto):** accesso con email e password (primo accesso con codice di 6 cifre), solo ruolo `rider`, notifiche push e allarme «nuova consegna».
 - **Blocco C (fatto):** turno (apri e chiudi), consegne libere, presa in due passi, «Rilascia», le mie consegne (in corso e concluse), dettaglio con «Chiama il cliente» e «Apri in Google Maps».
-- **Blocco D (fatto):** consegna in corso con «Consegnata» (contanti o POS), «Segna come prossima» e condivisione della posizione col locale durante la consegna (servizio in primo piano di tipo `location`). **Blocchi E e F (da fare):** report di fine turno, profilo, informativa completa, uscita bloccata con una consegna in corso, build e guida.
+- **Blocco D (fatto):** consegna in corso con «Consegnata» (contanti o POS), «Segna come prossima» e condivisione della posizione col locale durante la consegna (servizio in primo piano di tipo `location`). - **Blocco E (fatto):** report di fine turno, profilo con informativa (testo **provvisorio**), uscita e chiusura turno bloccate con una consegna in corso.
+- **Blocchi F e G (fatti):** build e guida per il titolare, checklist di prova su telefono, modello legale dell'informativa, app clienti senza mappa; migrazione **0026** (il cliente non riceve più le coordinate del rider: decisions §36). **Non provata su un telefono vero**: manca il Passo 0 qui sotto.
 
-Guida completa (creare un rider, Firebase, build e firma, requisiti dell'allarme): **README principale, sezione 9g**. Decisioni: `docs/superpowers/decisions.md` §32 (scheletro), §33 (turni e consegne) e §34 (consegna in corso e posizione).
+Guida completa (creare un rider, cancellarlo, Firebase, build e firma, distribuzione dell'APK, requisiti dell'allarme, limiti noti): **README principale, sezione 9g**; checklist su telefono: README §11, blocco «App rider (Fase 3, Blocco F)». Decisioni: `docs/superpowers/decisions.md` §32 (scheletro), §33 (turni e consegne), §34 (consegna in corso e posizione), §35 (report, profilo, uscita) e §36 (chiusura della Fase 3).
 
 ```bash
 flutter pub get
@@ -63,7 +64,7 @@ Qui non c'è un telefono: questa prova va fatta su un **Android 14** reale (megl
 
 ## Blocco E: report, profilo, uscita
 
-- **Report di fine turno:** si apre alla chiusura del turno (nomi dei clienti, contanti, POS, orari); «Condividi il report» manda **solo testo** (senza indirizzi o telefoni). Gli ultimi 7 giorni sono nella pagina Turno; i nomi restano visibili 12 ore dopo la consegna (regola del server).
-- **Uscita e chiusura turno** sono bloccate con una consegna in corso; all'uscita i dati locali si cancellano.
+- **Report di fine turno:** si apre alla chiusura del turno (nomi dei clienti, contanti, POS, orari); «Condividi il report» manda **solo testo** (senza indirizzi o telefoni). Gli ultimi 7 giorni sono nella pagina Turno; i nomi restano visibili 12 ore dalla presa della consegna (e non oltre 12 ore dopo la fine del turno: regola del server).
+- **Uscita e chiusura turno** sono bloccate con una consegna in corso; all'uscita i dati locali si cancellano. **Offline voluto:** se all'avvio il profilo non si legge (rete assente) l'uscita non è bloccata dalla guardia «consegna in corso» (non si resta intrappolati nell'app); la posizione in quel caso non era partita (decisions §35/§36).
 - **Profilo:** nome, email, notifiche, informativa rider (`assets/legal/informativa_rider.md`, **segnaposto da far rivedere**), guida batteria. «Scarica i miei dati» non c'è (manca una RPC per i rider); per cancellare i dati si scrive al locale (`PRIVACY_CONTACT_EMAIL` opzionale via `--dart-define`).
 - Dettagli e prove di mutazione: `docs/superpowers/decisions.md` §35.

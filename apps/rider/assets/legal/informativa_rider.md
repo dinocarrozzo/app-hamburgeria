@@ -22,16 +22,17 @@ TESTO PROVVISORIO: va fatto rivedere dal titolare e da un consulente prima di co
 
 ## Chi vede la tua posizione
 - Lo staff della tua sede e l'amministratore.
-- Il cliente non vede il tuo percorso e nell'app non c'è nessuna mappa. Riceve al massimo un messaggio di stato (per esempio «Il rider è in viaggio verso di te»), e solo se stai portando soltanto la sua consegna.
+- Il cliente non vede dove sei né il tuo percorso: nell'app non c'è nessuna mappa e il server non gli manda mai le tue coordinate né la direzione. Riceve al massimo un messaggio di stato (per esempio «Il rider è in viaggio verso di te», con l'ora dell'ultimo aggiornamento, o l'avviso «Il rider è vicino»), e solo se stai portando soltanto la sua consegna.
 
 ## Per quanto tempo restano i dati
 - Posizione: sul server resta solo l'ultima, cancellata a fine consegna e comunque dopo 6 ore. Sul telefono non viene salvata.
 - Turni e consegne: [[tempo di conservazione da definire]], per la contabilità e i report del locale.
+- Registri tecnici e copie di sicurezza del fornitore: per il tempo previsto dal fornitore, poi vengono eliminati; possono contenere la tua email e il tuo identificativo anche dopo la cancellazione dell'account.
 
 ## Il report di fine turno
 - Finito il turno puoi vedere il report: elenco delle consegne con il nome del cliente, importi in contanti e POS, orari.
-- I nomi dei clienti sono visibili per 12 ore dopo la consegna.
-- Il report si condivide fuori dall'app solo se lo decidi tu, con il pulsante «Condividi»: contiene i nomi dei clienti e gli importi, quindi mandalo solo a chi ti serve.
+- I nomi dei clienti sono visibili per 12 ore dalla presa della consegna (e comunque non oltre 12 ore dopo la fine del turno).
+- Il report si condivide fuori dall'app solo se lo decidi tu, con il pulsante «Condividi»: contiene i nomi dei clienti e gli importi (mai indirizzi o telefoni), quindi mandalo solo a chi ti serve.
 
 ## I tuoi diritti
 - Puoi chiedere al locale una copia dei tuoi dati o la loro cancellazione. Dall'app non si può fare da soli: scrivi o parla con il locale.

@@ -89,6 +89,30 @@ void main() {
       expect(repo.claimCalls, ['a']);
     });
 
+    testWidgets('un\'altra azione in volo: il pannello non resta bloccato per sempre (m-3)', (t) async {
+      final repo = FakeDeliveriesRepository()
+        ..releaseGate = Completer<void>()
+        ..mineList = [myDel('m1')]
+        ..availableList = [avail('a')];
+      final app = await pumpDeliveries(t, deliveries: repo);
+      await _openSheet(t);
+      // Un rilascio parte da un'altra parte mentre il pannello è aperto.
+      final other = app.container.read(deliveryActionsProvider.notifier).release(myDel('m1'));
+      await t.pump();
+      await t.tap(find.byKey(const Key('claim-confirm')));
+      await t.pump();
+      expect(repo.claimCalls, isEmpty, reason: 'nessuna presa mentre un\'altra azione è in corso');
+      final confirm = t.widget<FilledButton>(find.byKey(const Key('claim-confirm')));
+      expect(confirm.onPressed, isNotNull, reason: 'il pulsante torna attivo');
+      final cancel = t.widget<OutlinedButton>(find.byKey(const Key('claim-cancel')));
+      expect(cancel.onPressed, isNotNull, reason: '«Annulla» resta usabile');
+      repo.releaseGate!.complete();
+      await other;
+      await t.pumpAndSettle();
+      await _confirm(t);
+      expect(repo.claimCalls, ['a']);
+    });
+
     testWidgets('mentre una presa è in volo le altre schede sono bloccate', (t) async {
       final repo = FakeDeliveriesRepository()..claimGate = Completer<void>();
       await pumpDeliveries(

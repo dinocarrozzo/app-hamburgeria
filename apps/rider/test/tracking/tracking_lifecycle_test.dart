@@ -227,6 +227,20 @@ void main() {
       expect(app.positions.active, isFalse);
     });
 
+    testWidgets('«Rilascia» riuscito ma la rilettura delle consegne fallisce: servizio fermo subito (m-1)', (t) async {
+      final app = await sharing(t);
+      await t.tap(find.byKey(const Key('mine-m1')));
+      await t.pumpAndSettle();
+      // Da qui in poi ogni rilettura fallisce: l'elenco locale dice ancora «m1 in corso».
+      app.deliveries.mineError = FakeSocketException();
+      await tapKey(t, 'detail-release');
+      await tapKey(t, 'release-confirm');
+      expect(app.deliveries.releaseCalls, ['m1']);
+      expect(app.positions.active, isFalse, reason: 'markEnded ferma la condivisione senza aspettare la rilettura');
+      await emitFresh(app);
+      expect(app.locations.pushes, isEmpty);
+    });
+
     testWidgets('annullata dal locale (rilettura): servizio fermo', (t) async {
       final app = await sharing(t);
       app.deliveries.mineList = [myDel('m1', status: DeliveryStatus.annullato, phone: null, notes: null)];

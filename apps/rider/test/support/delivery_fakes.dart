@@ -39,13 +39,22 @@ class FakeShiftRepository implements ShiftRepository {
   bool endAppliesOnError = false;
   Completer<void>? startGate;
   Completer<void>? endGate;
+
+  /// Trattiene UNA lettura del turno (la risposta resta quella di prima dell'attesa).
+  Completer<void>? currentGate;
   DateTime nextStart = t0;
 
   @override
   Future<Shift?> current() async {
     currentCalls++;
     if (currentError != null) throw currentError!;
-    return shift;
+    final snapshot = shift; // la risposta fotografa il server PRIMA dell'attesa
+    final gate = currentGate;
+    if (gate != null) {
+      currentGate = null; // trattiene solo la lettura successiva
+      await gate.future;
+    }
+    return snapshot;
   }
 
   @override

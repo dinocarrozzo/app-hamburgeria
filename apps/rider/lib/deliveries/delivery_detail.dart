@@ -92,6 +92,13 @@ class _DeliveryDetailViewState extends ConsumerState<DeliveryDetailView> {
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(outcome.message ?? 'Consegna rilasciata')));
       widget.onGone?.call();
+    } else if (outcome != null && outcome.gone) {
+      // La consegna non è più in corso per altri motivi (annullata o chiusa dal locale): si dice
+      // com'è andata e si torna all'elenco (m-4).
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(outcome.message ?? 'Questa consegna non è più in corso'), duration: const Duration(seconds: 6)),
+      );
+      widget.onGone?.call();
     }
   }
 

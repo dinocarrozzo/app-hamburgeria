@@ -146,7 +146,7 @@ class ShiftReport {
   final ReportSummary summary;
   final List<ReportRow> rows;
 
-  /// I nomi dei clienti non si possono più mostrare (oltre 12 ore dalla consegna: per riservatezza
+  /// I nomi dei clienti non si possono più mostrare (oltre 12 ore dalla presa della consegna: per riservatezza
   /// il server non li dà). L'app non cerca di ricostruirli.
   final bool namesHidden;
 }

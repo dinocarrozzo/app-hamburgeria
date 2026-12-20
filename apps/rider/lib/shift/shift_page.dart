@@ -266,7 +266,7 @@ class _OpenCard extends ConsumerWidget {
 }
 
 /// Report dei turni degli ultimi 7 giorni (il riepilogo c'è sempre; i nomi dei clienti solo entro
-/// 12 ore dalla consegna).
+/// 12 ore dalla presa della consegna).
 class _RecentReports extends ConsumerWidget {
   const _RecentReports();
 
