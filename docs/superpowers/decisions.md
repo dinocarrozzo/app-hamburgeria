@@ -1011,3 +1011,14 @@ Dopo la revisione finale indipendente (nessun Critical né Major; verdetto «non
 
 **Non fatto (e perché):** nessun push di «consegna presa» (MD-2); nessuna prova su telefono (Passo 0 e checklist da fare col titolare); nessuna unione in `main` (serve l'approvazione del titolare, piano F4); nessun rilascio e nessuna modifica al Supabase vero.
 
+
+## 37. Pagina «Zone di consegna» nel pannello admin (nessuna migrazione)
+
+Sezione «Zone» del pannello (`apps/admin/lib/zones`): elenco per sede, aggiunta, modifica (nome, costo, ordine minimo, posizione, attiva), interruttore attiva/disattiva e eliminazione con conferma. **Nessuna migrazione**: bastano la tabella e le policy di 0021 (`delivery_zones_admin_write` solo `is_admin()`; lettura delle non attive solo all'admin). Nessun permesso allargato.
+- **Solo admin.** Lo staff può solo leggere le zone *attive* (policy di lettura) e non scrivere: quindi la sezione non compare per staff, rider e clienti (`sectionsForRole`), e la pagina risponde «Non autorizzato» senza leggere nulla. Se un giorno lo staff dovesse gestirle serve una decisione del titolare e una migrazione (0027) con policy e pgTAP.
+- **Sede.** Un menu a tendina sceglie la sede (nascosto se ce n'è una sola); l'admin vede le zone anche non attive. La sede di una zona non si cambia dopo la creazione.
+- **«Fuori zona» (`is_fallback`).** Si sceglie solo alla creazione e solo se la sede non ne ha già una (indice unico di 0021); in modifica non si tocca (`toUpdate` non invia mai `location_id` né `is_fallback`). Si può eliminare, con avviso nella conferma.
+- **Importi** in centesimi nell'app, con virgola o punto e al massimo 2 decimali (stesso `parsePrice` del menu); al server vanno come numeri. Posizione nell'elenco = `sort_order` intero.
+- **Errori in italiano** da codice: `23505` nome già usato nella sede, `23514` valore fuori limiti, `42501` non consentito; mai testo grezzo. Update/delete senza righe toccate (RLS) diventano errore (`expectRow`), come nelle altre pagine. Una scrittura alla volta; dopo ogni scrittura l'elenco si rilegge dal server.
+- **Eliminare una zona** non tocca gli ordini passati (la zona non si salva sull'ordine, §21). Se una sede resta con tutte le zone eliminate torna al comportamento «senza zone» di 0021 (tariffa della sede); per chiudere le consegne in un comune basta disattivarla.
+- Non provato contro un Supabase vero (non disponibile): test con repository finto e client HTTP finto.

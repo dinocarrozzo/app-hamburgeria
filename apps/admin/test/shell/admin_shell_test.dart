@@ -139,7 +139,7 @@ void main() {
     });
     expect(
         [for (final d in tester.widget<NavigationRail>(find.byType(NavigationRail)).destinations) (d.label as Text).data],
-        ['Ordini', 'Menu', 'Fedeltà', 'Novità', 'Promozioni', 'Rider', 'Mappa']);
+        ['Ordini', 'Menu', 'Fedeltà', 'Novità', 'Promozioni', 'Rider', 'Zone', 'Mappa']);
     await tester.tap(find.text('Promozioni'));
     await tester.pump();
     expect(find.text('PAGINA PROMO'), findsOneWidget);
@@ -155,7 +155,14 @@ void main() {
         scrollable: find.descendant(of: find.byKey(const ValueKey('shell-rail')), matching: find.byType(Scrollable)));
     await tester.tap(find.text('Mappa'));
     await tester.pump();
-    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 6);
+    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 7);
+  });
+
+  testWidgets('Zone di consegna: solo admin (le policy di 0021 scrivono solo l\'admin)', (tester) async {
+    expect(sectionsForRole(AppRole.admin), contains(AdminSection.zones));
+    for (final r in [AppRole.staff, AppRole.rider, AppRole.customer]) {
+      expect(sectionsForRole(r), isNot(contains(AdminSection.zones)), reason: r.name);
+    }
   });
 
   testWidgets('sezione senza pagina: "In arrivo"', (tester) async {

@@ -137,7 +137,7 @@ void main() {
       await enterKey(tester, 'zone-min', '0');
       await tester.tap(key('save-zone'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('esiste già'), findsOneWidget);
+      expect(find.textContaining('Esiste già'), findsOneWidget);
       expect(find.textContaining('duplicate key raw'), findsNothing);
     });
   });

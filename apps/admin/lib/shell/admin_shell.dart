@@ -15,6 +15,7 @@ enum AdminSection {
   news('Novità', Icons.campaign),
   promotions('Promozioni', Icons.local_offer),
   riders('Rider', Icons.delivery_dining),
+  zones('Zone', Icons.pin_drop),
   map('Mappa', Icons.map);
 
   const AdminSection(this.label, this.icon);

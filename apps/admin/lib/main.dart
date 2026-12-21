@@ -17,6 +17,8 @@ import 'menu/menu_page.dart';
 import 'menu/menu_repository.dart';
 import 'news/news_page.dart';
 import 'news/news_repository.dart';
+import 'zones/zone_page.dart';
+import 'zones/zone_repository.dart';
 import 'orders/orders_page.dart';
 import 'orders/orders_repository.dart';
 import 'promotions/campaigns_repository.dart';
@@ -39,6 +41,7 @@ final Map<AdminSection, WidgetBuilder> adminPages = {
   AdminSection.menu: (_) => const MenuPage(),
   AdminSection.loyalty: (_) => const LoyaltyPage(),
   AdminSection.news: (_) => const NewsPage(),
+  AdminSection.zones: (_) => const ZonePage(),
   AdminSection.promotions: (_) => const PromotionsPage(),
   AdminSection.riders: (_) => const RidersPage(),
   AdminSection.map: (_) => const DeliveriesMapPage(),
@@ -103,6 +106,7 @@ Future<void> main() async {
       menuRepositoryProvider.overrideWithValue(SupabaseMenuRepository(client)),
       loyaltyRepositoryProvider.overrideWithValue(SupabaseLoyaltyRepository(client)),
       newsRepositoryProvider.overrideWithValue(SupabaseNewsRepository(client)),
+      zoneRepositoryProvider.overrideWithValue(SupabaseZoneRepository(client)),
       campaignsRepositoryProvider.overrideWithValue(SupabaseCampaignsRepository(client)),
       ridersRepositoryProvider.overrideWithValue(SupabaseRidersRepository(client)),
       ...platformOverrides(push, isAndroid: isAndroid),
