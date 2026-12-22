@@ -23,7 +23,7 @@ class SupabaseMenuRepository implements MenuRepository {
     final rows = await _client
         .from('locations')
         .select('id, name, address, opening_hours, delivery_hours, orders_enabled, '
-            'orders_supported, delivery_fee, min_lead_minutes')
+            'orders_supported, delivery_fee, min_lead_minutes, phone')
         .order('name', ascending: true);
     return [for (final r in rows) Location.fromJson(r)];
   }
