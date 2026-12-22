@@ -152,9 +152,12 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
   }
 
   Future<void> _edit([Campaign? existing]) async {
-    final draft = await CampaignDialog.show(context, existing: existing, targets: _targets, promotions: _items);
+    final draft = await CampaignDialog.show(context,
+        initial: existing == null ? null : CampaignDraft.fromCampaign(existing),
+        targets: _targets,
+        promotions: _items);
     if (draft == null || !mounted) return;
-    await _run(() => _repo.save(draft), done: 'Bozza salvata');
+    await _run(() => _repo.save(draft), done: 'Bozza salvata: premi «Invia notifica» per mandarla ai clienti');
   }
 
   Future<void> _delete(Campaign c) async {
@@ -228,8 +231,8 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
         ),
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 8),
-          child: Text('Prepara la bozza, poi premi «Invia»: vedrai quanti clienti la riceveranno prima di '
-              'confermare.'),
+          child: Text('Prepara la bozza, poi premi «Invia notifica»: arriva sul telefono dei clienti. Prima di '
+              'confermare vedrai quanti la riceveranno.'),
         ),
         Text('Da inviare', style: text.titleLarge),
         if (pending.isEmpty) const Padding(padding: EdgeInsets.all(8), child: Text('Nessuna bozza')),
@@ -297,7 +300,7 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
                     key: ValueKey('send-campaign-${c.id}'),
                     onPressed: _busy ? null : () => _send(c),
                     icon: const Icon(Icons.send),
-                    label: const Text('Invia'),
+                    label: const Text('Invia notifica'),
                   ),
                   OutlinedButton.icon(
                     key: ValueKey('edit-campaign-${c.id}'),

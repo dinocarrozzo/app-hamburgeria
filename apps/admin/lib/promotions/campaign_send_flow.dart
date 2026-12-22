@@ -19,8 +19,9 @@ String _dayAt(DateTime t) {
 /// 4. se il server risponde `frequency_limit_exceeded` (limite MORBIDO): "N clienti hanno già
 ///    ricevuto una promozione nelle ultime 24 ore" con "Annulla" / "Invia comunque"; solo
 ///    "Invia comunque" richiama `send_campaign(id, true)`.
-/// Ogni errore diventa un messaggio italiano in [notify].
-Future<void> runSendFlow(
+/// Ogni errore diventa un messaggio italiano in [notify]. `true` se l'invio è partito o è
+/// programmato; `false` se è fallito o annullato (la bozza resta).
+Future<bool> runSendFlow(
   BuildContext context, {
   required CampaignsRepository repo,
   required Campaign campaign,
@@ -32,33 +33,37 @@ Future<void> runSendFlow(
     audience = await repo.preview(campaign.id);
   } catch (e) {
     notify(describeCampaignError(e));
-    return;
+    return false;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) return false;
   final force = await SendConfirmDialog.show(context, campaign: campaign, audience: audience, now: now);
-  if (force == null || !context.mounted) return;
+  if (force == null || !context.mounted) return false;
   try {
     var outcome = await repo.send(campaign.id, force: force);
     if (outcome is LimitExceeded) {
-      if (!context.mounted) return;
+      if (!context.mounted) return false;
       final override = await LimitDialog.show(context, outcome.counts);
       if (!override) {
         notify('Invio annullato: la promozione resta in bozza');
-        return;
+        return false;
       }
       outcome = await repo.send(campaign.id, force: true);
     }
     switch (outcome) {
       case SendStarted(:final recipients):
         notify('Invio avviato: $recipients destinatari');
+        return true;
       case SendScheduled(:final at):
         notify(at == null ? 'Invio programmato' : 'Invio programmato per il ${_dayAt(at)}');
+        return true;
       case LimitExceeded():
         // Non dovrebbe accadere dopo force=true: il server non applica il limite.
         notify(describeCampaignError(StateError('limite')));
+        return false;
     }
   } catch (e) {
     notify(describeCampaignError(e));
+    return false;
   }
 }
 

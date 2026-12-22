@@ -231,6 +231,18 @@ class CampaignDraft {
     this.scheduledAt,
   });
 
+  factory CampaignDraft.fromCampaign(Campaign c) => CampaignDraft(
+        id: c.id,
+        kind: c.kind,
+        title: c.title,
+        body: c.body,
+        imageUrl: c.imageUrl,
+        deepLink: c.deepLink,
+        segment: c.segment,
+        scheduledAt: c.scheduledAt,
+      );
+
+  /// null = bozza non ancora salvata.
   final String? id;
   final CampaignKind kind;
   final String title;
@@ -241,6 +253,16 @@ class CampaignDraft {
 
   /// null = "Invia subito" (all'invio). Sempre scritto in UTC.
   final DateTime? scheduledAt;
+
+  CampaignDraft withoutImage() => CampaignDraft(
+        id: id,
+        kind: kind,
+        title: title,
+        body: body,
+        deepLink: deepLink,
+        segment: segment,
+        scheduledAt: scheduledAt,
+      );
 
   /// Solo le colonne di composizione (le uniche con grant): mai stato o contatori.
   Map<String, dynamic> toRow() => {
@@ -284,9 +306,26 @@ String? imageExtension(String fileName) {
 }
 
 String? promoImageError(String fileName, int sizeBytes) {
-  if (imageExtension(fileName) == null) return 'Formato non ammesso: usa JPG, PNG o WEBP';
+  if (imageExtension(fileName) == null) return imageFormatError;
+  return imageSizeError(sizeBytes);
+}
+
+const imageFormatError = 'Formato non ammesso: usa JPG, PNG o WEBP';
+
+String? imageSizeError(int sizeBytes) {
   if (sizeBytes > maxImageBytes) return 'Immagine troppo grande (massimo 2 MB)';
   if (sizeBytes == 0) return 'Immagine vuota';
+  return null;
+}
+
+/// Formato ricavato dai primi byte, per i file senza estensione nel nome (alcune gallerie Android).
+String? sniffImageExtension(List<int> bytes) {
+  bool at(int offset, List<int> magic) =>
+      bytes.length >= offset + magic.length &&
+      [for (var i = 0; i < magic.length; i++) bytes[offset + i] == magic[i]].every((ok) => ok);
+  if (at(0, const [0xFF, 0xD8, 0xFF])) return 'jpg';
+  if (at(0, const [0x89, 0x50, 0x4E, 0x47])) return 'png';
+  if (at(0, 'RIFF'.codeUnits) && at(8, 'WEBP'.codeUnits)) return 'webp';
   return null;
 }
 

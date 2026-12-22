@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -71,22 +72,30 @@ class PickedImage {
   Future<Uint8List> readAsBytes() => read();
 }
 
-/// Sceglie un'immagine (galleria/file del tablet o del computer). Nessun permesso: su Android
-/// usa il selettore di sistema.
+/// Sceglie un'immagine (galleria del tablet o file del computer).
 abstract class ImagePickerSource {
-  /// null se l'utente annulla.
+  /// null se l'utente annulla; un errore del selettore si propaga (mai silenzioso).
   Future<PickedImage?> pick();
 }
 
+/// - Android: `FileType.image` = `ACTION_GET_CONTENT` con `image/*`, cioè la galleria o il
+///   selettore foto di sistema. Il filtro per estensioni (`FileType.custom`) usa invece
+///   `ACTION_OPEN_DOCUMENT`, cioè l'app «File», che su alcuni tablet manca o è disattivata.
+///   Nessun permesso né voce nel manifest: si legge solo la foto scelta.
+/// - Web e computer: finestra dei file con le sole estensioni ammesse.
+///
+/// Niente `compressionQuality`: su Android il plugin ricodifica la foto perdendo l'orientamento
+/// EXIF (le foto verticali finirebbero ruotate).
 class FilePickerImageSource implements ImagePickerSource {
   const FilePickerImageSource();
 
   @override
   Future<PickedImage?> pick() async {
+    final gallery = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final file = await FilePicker.pickFile(
       dialogTitle: 'Scegli un\'immagine',
-      type: FileType.custom,
-      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
+      type: gallery ? FileType.image : FileType.custom,
+      allowedExtensions: gallery ? null : const ['jpg', 'jpeg', 'png', 'webp'],
     );
     if (file == null) return null;
     // dimensione dal risultato del selettore (nessuna lettura); i byte solo se serve

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/external_actions.dart';
+import '../core/image_field.dart';
 import '../news/news_dialogs.dart' show newsPickersProvider;
 import '../news/news_models.dart' show formatNewsDate;
 import '../orders/order_format.dart' show clockProvider;
@@ -11,21 +11,42 @@ import 'campaign_models.dart';
 import 'campaigns_repository.dart';
 
 /// Finestra "Nuova promozione" / "Modifica bozza". Restituisce la bozza o null se annullata.
+/// Con [initial] senza id è una bozza nuova già compilata (es. la notifica di una novità, con
+/// [title] e [submitLabel] propri); con l'id è la modifica di quella bozza.
 /// L'immagine si carica subito nel bucket `promo-images` (l'URL pubblico va nella bozza).
 class CampaignDialog extends ConsumerStatefulWidget {
-  const CampaignDialog({super.key, this.existing, required this.targets, required this.promotions});
+  const CampaignDialog({
+    super.key,
+    this.initial,
+    this.title,
+    this.submitLabel = 'Salva bozza',
+    required this.targets,
+    required this.promotions,
+  });
 
-  final Campaign? existing;
+  final CampaignDraft? initial;
+  final String? title;
+  final String submitLabel;
   final LinkTargets targets;
 
   /// Promozioni esistenti, per il collegamento "Una promozione".
   final List<Campaign> promotions;
 
   static Future<CampaignDraft?> show(BuildContext context,
-          {Campaign? existing, required LinkTargets targets, required List<Campaign> promotions}) =>
+          {CampaignDraft? initial,
+          String? title,
+          String submitLabel = 'Salva bozza',
+          required LinkTargets targets,
+          required List<Campaign> promotions}) =>
       showDialog<CampaignDraft>(
         context: context,
-        builder: (_) => CampaignDialog(existing: existing, targets: targets, promotions: promotions),
+        builder: (_) => CampaignDialog(
+          initial: initial,
+          title: title,
+          submitLabel: submitLabel,
+          targets: targets,
+          promotions: promotions,
+        ),
       );
 
   @override
@@ -43,7 +64,6 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
   late DeepLinkKind _linkKind;
   String? _linkId;
   String? _imageUrl;
-  String? _imageError;
   bool _uploading = false;
   bool _schedule = false;
   DateTime? _date;
@@ -58,7 +78,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
   @override
   void initState() {
     super.initState();
-    final e = widget.existing;
+    final e = widget.initial;
     _title = TextEditingController(text: e?.title ?? '');
     _body = TextEditingController(text: e?.body ?? '');
     _kind = e?.kind ?? CampaignKind.promotion;
@@ -146,36 +166,6 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
       _link.isComplete &&
       !_uploading;
 
-  Future<void> _pickImage() async {
-    final picked = await ref.read(imagePickerSourceProvider).pick();
-    if (picked == null || !mounted) return;
-    // formato e dimensione nota PRIMA di leggere il file (un file enorme non entra in memoria)
-    final early = promoImageError(picked.name, picked.length ?? 1);
-    if (early != null) {
-      setState(() => _imageError = early);
-      return;
-    }
-    setState(() {
-      _uploading = true;
-      _imageError = null;
-    });
-    try {
-      final bytes = await picked.readAsBytes();
-      if (!mounted) return;
-      final error = promoImageError(picked.name, bytes.length);
-      if (error != null) {
-        setState(() => _imageError = error);
-        return;
-      }
-      final url = await ref.read(campaignsRepositoryProvider).uploadImage(bytes, imageExtension(picked.name)!);
-      if (mounted) setState(() => _imageUrl = url);
-    } catch (e) {
-      if (mounted) setState(() => _imageError = describeCampaignError(e));
-    } finally {
-      if (mounted) setState(() => _uploading = false);
-    }
-  }
-
   Future<void> _pickDate() async {
     final now = ref.read(clockProvider)();
     final today = DateTime(now.year, now.month, now.day);
@@ -196,7 +186,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
     if (!_valid || _done) return;
     _done = true;
     Navigator.of(context).pop(CampaignDraft(
-      id: widget.existing?.id,
+      id: widget.initial?.id,
       kind: _kind,
       title: _title.text,
       body: _body.text,
@@ -211,7 +201,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: Text(widget.existing == null ? 'Nuova promozione' : 'Modifica bozza'),
+      title: Text(widget.title ?? (widget.initial?.id == null ? 'Nuova promozione' : 'Modifica bozza')),
       content: SizedBox(
         width: 640,
         child: SingleChildScrollView(
@@ -265,7 +255,12 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 8),
-              _imageSection(),
+              ImageField(
+                url: _imageUrl,
+                upload: ref.read(campaignsRepositoryProvider).uploadImage,
+                onChanged: (url) => setState(() => _imageUrl = url),
+                onBusyChanged: (busy) => setState(() => _uploading = busy),
+              ),
               const SizedBox(height: 16),
               _linkSection(),
               const SizedBox(height: 16),
@@ -283,7 +278,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
         FilledButton(
           key: const ValueKey('save-campaign'),
           onPressed: _valid ? _save : null,
-          child: const Text('Salva bozza'),
+          child: Text(widget.submitLabel),
         ),
       ],
     );
@@ -292,48 +287,6 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
   /// Errore mostrato solo quando il campo non è vuoto (il pulsante resta comunque disabilitato).
   String? _fieldError(TextEditingController c, String? Function(String) check) =>
       c.text.isEmpty ? null : check(c.text);
-
-  Widget _imageSection() {
-    final url = _imageUrl;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Immagine (facoltativa, JPG/PNG/WEBP fino a 2 MB)', style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            if (url != null) ...[
-              SizedBox(
-                key: const ValueKey('image-preview'),
-                height: 80,
-                width: 120,
-                child: Image.network(url,
-                    fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined)),
-              ),
-              const SizedBox(width: 8),
-              TextButton.icon(
-                key: const ValueKey('remove-image'),
-                onPressed: _uploading ? null : () => setState(() => _imageUrl = null),
-                icon: const Icon(Icons.delete_outline),
-                label: const Text('Rimuovi immagine'),
-              ),
-            ] else
-              OutlinedButton.icon(
-                key: const ValueKey('upload-image'),
-                onPressed: _uploading ? null : _pickImage,
-                icon: _uploading
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.image_outlined),
-                label: Text(_uploading ? 'Caricamento…' : 'Carica immagine'),
-              ),
-          ],
-        ),
-        if (_imageError != null)
-          Text(_imageError!,
-              key: const ValueKey('image-error'), style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      ],
-    );
-  }
 
   List<DropdownMenuItem<String?>> _targetItems() {
     List<DropdownMenuItem<String?>> withUnknown(List<(String, String)> options) {
@@ -355,7 +308,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
       DeepLinkKind.product => withUnknown([for (final p in widget.targets.products) (p.id, p.label)]),
       DeepLinkKind.promo => withUnknown([
           for (final c in widget.promotions)
-            if (c.kind == CampaignKind.promotion && c.id != widget.existing?.id) (c.id, c.title),
+            if (c.kind == CampaignKind.promotion && c.id != widget.initial?.id) (c.id, c.title),
         ]),
     };
   }

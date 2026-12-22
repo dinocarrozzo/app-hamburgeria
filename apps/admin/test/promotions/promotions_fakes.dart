@@ -77,6 +77,9 @@ class FakeCampaignsRepository implements CampaignsRepository {
   ];
   Object? loadError;
   Object? saveError;
+
+  /// Errore solo per le bozze con foto.
+  Object? imageSaveError;
   Object? previewError;
   Object? sendError;
   Object? uploadError;
@@ -99,6 +102,7 @@ class FakeCampaignsRepository implements CampaignsRepository {
   Future<String> save(CampaignDraft draft) async {
     saved.add(draft);
     if (saveError != null) throw saveError!;
+    if (imageSaveError != null && draft.imageUrl != null) throw imageSaveError!;
     return draft.id ?? 'c-new';
   }
 
@@ -157,11 +161,19 @@ class FakeImagePicker implements ImagePickerSource {
   FakeImagePicker([this.result]);
 
   PickedImage? result;
+
+  /// Il selettore non si apre.
+  Object? error;
+
+  /// Galleria aperta finché non si completa.
+  Completer<void>? gate;
   int calls = 0;
 
   @override
   Future<PickedImage?> pick() async {
     calls++;
+    await gate?.future;
+    if (error != null) throw error!;
     return result;
   }
 }

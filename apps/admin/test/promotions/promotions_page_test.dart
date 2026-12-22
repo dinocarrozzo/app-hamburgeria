@@ -176,7 +176,7 @@ void main() {
       expect((d.id, d.kind, d.title, d.body, d.imageUrl, d.deepLink, d.scheduledAt),
           (null, CampaignKind.promotion, 'Panino del mese', 'Solo questo weekend', null, null, null));
       expect(d.segment.toJson(), {'type': 'all'});
-      expect(find.text('Bozza salvata'), findsOneWidget);
+      expect(find.textContaining('Bozza salvata: premi «Invia notifica»'), findsOneWidget);
     });
 
     testWidgets('limiti: titolo 80, testo 500', (tester) async {
