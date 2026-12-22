@@ -188,7 +188,7 @@ end
 $sba$;
 
 -- 7. Prezzo delle salse (decisione del titolare 2026-12-22): ogni salsa aggiunta costa 0,50 €
---    sugli Special Burgers e sugli Smashburger. «Panini fai da te» non si tocca.
+--    sugli Special Burgers, sugli Smashburger e su «Panini fai da te» (confermato dal titolare).
 --    Idempotente: porta a 0,50 solo le salse ancora a 0,00.
 update public.options o
    set extra_price = 0.50
@@ -197,5 +197,5 @@ update public.options o
   join public.categories c on c.id = p.category_id
  where o.group_id = g.id
    and g.name = 'Salse'
-   and c.name in ('Special Burgers', 'Smashburger')
+   and c.name in ('Special Burgers', 'Smashburger', 'Panini fai da te')
    and o.extra_price = 0;
