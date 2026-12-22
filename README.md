@@ -397,6 +397,27 @@ Registra l'indirizzo del pannello in Supabase (*Authentication → URL Configura
 Redirect URLs). Le registrazioni libere (`enable_signup`) creano solo clienti, che il pannello respinge
 con «Accesso non autorizzato».
 
+### Recupero e cambio password del pannello (staff e admin)
+
+Nella pagina di accesso c'è «Password dimenticata?»: email → codice di 6 cifre ricevuto per email →
+nuova password (almeno 8 caratteri, scritta due volte). Dopo l'accesso, in alto a destra, «Cambia password»
+(non chiede quella attuale). Perché funzioni davvero, in Supabase:
+
+1. **Il template email «Reset password» deve contenere `{{ .Token }}`** (*Authentication → Emails →
+   Templates → Reset password*). Senza, la mail arriva con il solo collegamento e **nessun codice**: il
+   pannello chiede il codice, quindi chi non lo trova non può proseguire. Esempio di corpo:
+   `<p>Il tuo codice per scegliere la nuova password:</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">{{ .Token }}</p>`.
+   La lunghezza del codice (*Authentication → Providers → Email → OTP length*) resta a **6 cifre**.
+2. **Serve un SMTP personalizzato** (*Authentication → Emails → SMTP Settings*). Il servizio email
+   predefinito di Supabase ha un limite molto basso di invii all'ora per tutto il progetto e consegna solo a
+   indirizzi del team: oltre il limite le richieste di codice **falliscono o vengono bloccate** (il pannello
+   in quel caso dice «Troppi tentativi: riprova tra qualche minuto»). Vale la stessa configurazione dell'app
+   clienti (sezione 9f, punto 3); mittente e dominio con SPF/DKIM.
+3. Il recupero vale per qualunque account del progetto, ma il pannello fa entrare solo staff e admin
+   (gli altri vedono «Accesso non autorizzato»).
+4. Se *Secure password change* è attivo, «Cambia password» può chiedere un accesso recente: il pannello in
+   quel caso dice di uscire e accedere di nuovo.
+
 ## 9b. App Android per i tablet
 
 Stesso codice del pannello (`apps/admin`), compilato come app nativa **«Hamburgeria Gestione»**

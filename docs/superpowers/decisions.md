@@ -1022,3 +1022,21 @@ Sezione «Zone» del pannello (`apps/admin/lib/zones`): elenco per sede, aggiunt
 - **Errori in italiano** da codice: `23505` nome già usato nella sede, `23514` valore fuori limiti, `42501` non consentito; mai testo grezzo. Update/delete senza righe toccate (RLS) diventano errore (`expectRow`), come nelle altre pagine. Una scrittura alla volta; dopo ogni scrittura l'elenco si rilegge dal server.
 - **Eliminare una zona** non tocca gli ordini passati (la zona non si salva sull'ordine, §21). Se una sede resta con tutte le zone eliminate torna al comportamento «senza zone» di 0021 (tariffa della sede); per chiudere le consegne in un comune basta disattivarla.
 - Non provato contro un Supabase vero (non disponibile): test con repository finto e client HTTP finto.
+
+## 38. Recupero e cambio password nel pannello admin (`apps/admin`, nessuna migrazione)
+
+Sul modello del rider (`apps/rider/lib/auth`) e dell'app clienti, adattato al pannello (tablet Android e web).
+
+**Recupero («Password dimenticata?» nella pagina di accesso).** Tre passi su una pagina sola (`PasswordRecoveryPage`, aperta con `Navigator.push`: il pannello non usa un router): 1) email → `resetPasswordForEmail`; 2) codice di 6 cifre → `verifyOTP(type: recovery)`; 3) nuova password (min 8, doppio inserimento) → `updateUser(password)`. Il rider ha codice e password nella stessa schermata; qui i passi sono separati come da richiesta del titolare.
+- **Risposta neutra:** `describePasswordResetRequest` dà sempre «Se l'email è registrata, ti abbiamo inviato un codice» e passa al codice, anche per email sconosciuta o errore del server. Fanno eccezione solo rete assente e troppi tentativi (non dicono nulla sull'esistenza dell'account).
+- **Codice consumato dalla verifica:** `verifyOTP` crea la sessione e consuma il codice; se `updateUser` fallisce (password debole, uguale alla precedente, rete) si ritenta dal passo 3 **senza** un nuovo codice. Chi abbandona dopo la verifica resta collegato con la password vecchia (ha dimostrato di possedere l'email), come nell'app clienti e nel rider. La pagina di recupero resta sopra l'AuthGate, che sotto passa al pannello: a fine flusso `popUntil(isFirst)` mostra il pannello.
+- **Errori:** `AuthFailure` (copia di quello del rider, più `reauthenticationNeeded` e `sessionExpired`) e messaggi fissi in italiano; mai il testo del server. La rete si distingue sempre dalle credenziali/dal codice. `signIn` e la pagina di accesso non cambiano (restano i messaggi della correzione precedente: rete vs «Credenziali non valide»).
+
+**«Cambia password» dopo l'accesso.** Pulsante nell'intestazione del pannello (accanto a «Esci»; non un menu, per non toccare «Esci» né i test esistenti), per staff e admin. Stesso modulo «nuova password» del recupero (`NewPasswordForm`); la password attuale **non** è richiesta perché c'è una sessione valida. Se il progetto ha *Secure password change* e il server chiede una riautenticazione, il messaggio dice di uscire e accedere di nuovo (non si implementa il flusso `reauthenticate` con codice: non richiesto).
+
+**Per il titolare (README, sezione 9):** il template «Reset password» deve contenere `{{ .Token }}`, la lunghezza OTP resta 6 e serve SMTP personalizzato (il limite email predefinito di Supabase blocca o limita l'invio).
+
+**Test (repository finto e client HTTP finto, nessuna rete):** mappatura errori e neutralità; percorso completo a tre passi; email non valida; email sconosciuta/rete/troppi tentativi; codice non a 6 cifre (solo cifre) e codice sbagliato; password < 8 e due password diverse; salvataggio fallito poi riuscito senza nuova verifica; doppio tocco; «Cambia password» per staff e admin, errori, doppio invio; chiamate vere di `SupabaseAuthRepository` (`/recover`, `/verify` con `type: recovery`, `PUT /user`). Mutazioni provate e rilevate: risposta non neutra, tipo `signup` al posto di `recovery`, minimo 8 tolto, guardia `_busy` tolta.
+
+**Non fatto / non provato:** nessuna prova contro un Supabase vero né su tablet (nessuna rete verso Supabase in questo lavoro); la consegna reale dell'email e il template vanno verificati in STAGING.
+
