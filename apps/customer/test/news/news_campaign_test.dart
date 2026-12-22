@@ -41,10 +41,31 @@ void main() {
     expect(find.text('Patatine in omaggio'), findsOneWidget);
     expect(find.text('Promozione'), findsWidgets);
     expect(find.text('15/12/2026'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Ordina ora'), findsOneWidget);
     await t.tap(find.byKey(const Key('promo-action')));
     await t.pumpAndSettle();
     expect(app.location, '/product/$bigBaconId');
     expect(find.text('BigBacon Cheese'), findsWidgets);
+  });
+
+  Future<void> promoWithProduct(WidgetTester t, String productId) async {
+    final campaigns = FakeCampaignsRepository([
+      Campaign(id: promoId, kind: 'promotion', title: 'Promo', body: 'Testo', deepLink: 'hamburgeria://product/$productId'),
+    ]);
+    final app = await pumpCustomerApp(t, campaigns: campaigns);
+    await app.go('/promo/$promoId');
+  }
+
+  testWidgets('promozione con prodotto di una sede senza ordini in app: «Vedi il prodotto»', (t) async {
+    await promoWithProduct(t, classicId);
+    expect(find.widgetWithText(FilledButton, 'Vedi il prodotto'), findsOneWidget);
+    expect(find.text('Ordina ora'), findsNothing);
+  });
+
+  testWidgets('promozione con prodotto non più in vendita: messaggio, nessun pulsante', (t) async {
+    await promoWithProduct(t, 'cccccccc-0000-4000-8000-000000000009');
+    expect(find.text('Questo prodotto non è più disponibile'), findsOneWidget);
+    expect(find.byKey(const Key('promo-action')), findsNothing);
   });
 
   testWidgets('promozione con collegamento non ammesso o assente: nessun pulsante', (t) async {

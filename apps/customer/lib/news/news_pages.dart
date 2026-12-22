@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/deep_links.dart';
 import '../core/load_errors.dart';
 import '../core/rome_time.dart';
+import '../menu/product_lookup.dart';
 import '../widgets/home_fallback.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/states.dart';
@@ -105,21 +106,45 @@ class CampaignPage extends ConsumerWidget {
               imageUrl: c.imageUrl,
               date: c.sentAt == null ? null : formatRomeDate(c.sentAt!),
               label: c.isPromotion ? 'Promozione' : 'Avviso',
-              action: route == null || route.startsWith('/promo/$campaignId')
-                  ? null
-                  : FilledButton(
-                      key: const Key('promo-action'),
-                      onPressed: () => context.push(route),
-                      child: Text(_actionLabel(route)),
-                    ),
+              action: route == null || route.startsWith('/promo/$campaignId') ? null : _PromoAction(route: route),
             );
           },
         ),
       ),
     );
   }
+}
 
-  static String _actionLabel(String route) {
+/// Pulsante della promozione. Per un prodotto cerca la sede che lo vende (stessa ricerca della
+/// scheda, `productLookupProvider`): «Ordina ora» se lì si ordina dall'app, «Vedi il prodotto»
+/// se la sede è solo da consultare (o la ricerca è in corso o fallita: la scheda gestisce
+/// poi l'errore); prodotto non più in vendita -> solo il messaggio.
+class _PromoAction extends ConsumerWidget {
+  const _PromoAction({required this.route});
+
+  final String route;
+
+  static final _productRoute = RegExp(r'^/product/([0-9a-f-]{36})');
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    var label = _label(route);
+    final productId = _productRoute.firstMatch(route)?.group(1);
+    if (productId != null) {
+      final found = ref.watch(productLookupProvider((productId, null)));
+      if (found.hasValue) {
+        final p = found.requireValue;
+        if (p == null) {
+          return Text('Questo prodotto non è più disponibile',
+              key: const Key('promo-product-gone'), style: Theme.of(context).textTheme.titleMedium);
+        }
+        if (p.location.ordersSupported) label = 'Ordina ora';
+      }
+    }
+    return FilledButton(key: const Key('promo-action'), onPressed: () => context.push(route), child: Text(label));
+  }
+
+  static String _label(String route) {
     if (route.startsWith('/product/')) return 'Vedi il prodotto';
     if (route.startsWith('/news/')) return 'Leggi la novità';
     if (route.startsWith('/menu')) return 'Guarda il menu';
