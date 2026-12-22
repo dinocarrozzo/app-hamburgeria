@@ -65,7 +65,7 @@ class _SplashPageState extends ConsumerState<SplashPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const BrandWordmark(height: 160),
+            const BrandWordmark(height: 260),
             const SizedBox(height: 24),
             SizedBox(
               width: 28,

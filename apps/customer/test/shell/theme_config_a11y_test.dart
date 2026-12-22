@@ -50,11 +50,23 @@ void main() {
       theme: buildAppTheme(),
       home: const Scaffold(body: Center(child: BrandWordmark(height: 100))),
     ));
+    expect(appName, 'Mister D BigBurgers');
     expect(find.bySemanticsLabel(appName), findsOneWidget);
     final img = t.widget<Image>(find.byType(Image));
     expect(img.fit, BoxFit.contain);
     final size = t.getSize(find.byType(AspectRatio));
     expect(size.width / size.height, closeTo(logoAspectRatio, 0.01));
+  });
+
+  testWidgets('barra compatta: hamburger e nome, un solo elemento accessibile', (t) async {
+    await t.pumpWidget(MaterialApp(
+      theme: buildAppTheme(),
+      home: const Scaffold(body: Center(child: BrandBarTitle())),
+    ));
+    expect(find.bySemanticsLabel(appName), findsOneWidget);
+    final size = t.getSize(find.byType(AspectRatio));
+    expect(size.width / size.height, closeTo(logoBurgerAspectRatio, 0.01));
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('widget di sistema in italiano (app e pagina di configurazione)', (t) async {

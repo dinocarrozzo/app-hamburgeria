@@ -10,7 +10,7 @@
          (fino ad Android 11). dataExtractionRules: lo stesso da Android 12 in poi, anche per
          il trasferimento tra telefoni. usesCleartextTraffic=false: solo HTTPS. -->
     <application
-        android:label="Mister D"
+        android:label="Mister D BigBurgers"
         android:name=".CustomerApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"

@@ -1,5 +1,5 @@
 name: customer
-description: "App clienti Mister D"
+description: "App clienti Mister D BigBurgers"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -70,6 +70,7 @@ flutter:
 
   assets:
     - assets/brand/logo-misterd.png
+    - assets/brand/logo-burger.png
     - assets/legal/informativa_privacy.md
     - assets/legal/informativa_marketing.md
 

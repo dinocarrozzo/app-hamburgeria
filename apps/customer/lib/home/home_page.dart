@@ -45,8 +45,7 @@ class HomePage extends ConsumerWidget {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: 64,
-        title: const BrandWordmark(height: 56),
+        title: const BrandBarTitle(),
         actions: const [CartButton()],
       ),
       body: RefreshIndicator(

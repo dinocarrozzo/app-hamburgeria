@@ -6,11 +6,11 @@ import 'package:material_ui/material_ui.dart';
 /// scritte giallo, arancio e bianco. Cambiare qui i colori basta a ritingere l'app:
 /// nei widget si usa `Theme.of(context).colorScheme` o `AppColors`, mai colori fissi.
 abstract final class BrandColors {
-  /// Giallo-arancio del logo (primario: accenti, pulsanti principali).
-  static const yellow = Color(0xFFF5A428);
+  /// Giallo del logo ufficiale (campionato) (primario: accenti, pulsanti principali).
+  static const yellow = Color(0xFFF8C000);
 
   /// Arancio (secondario / CTA).
-  static const orange = Color(0xFFF27B21);
+  static const orange = Color(0xFFF87000);
 
   /// Nero dello sfondo (come il logo).
   static const black = Color(0xFF111111);

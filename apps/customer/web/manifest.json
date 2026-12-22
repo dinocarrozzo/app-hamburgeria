@@ -1,11 +1,11 @@
 {
-    "name": "Mister D",
+    "name": "Mister D BigBurgers",
     "short_name": "Mister D",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#111111",
     "theme_color": "#111111",
-    "description": "App clienti Mister D",
+    "description": "App clienti Mister D BigBurgers",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

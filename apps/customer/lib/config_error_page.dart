@@ -22,7 +22,7 @@ class ConfigErrorPage extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const BrandWordmark(),
+                  const BrandWordmark(height: 140),
                   const SizedBox(height: 24),
                   Text("L'app non è configurata",
                       style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
