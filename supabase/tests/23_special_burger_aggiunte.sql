@@ -74,7 +74,7 @@ create temp table before_fdt as select t23.snap_fdt() as s;
 
 -- «Singolo» (Special, ingredienti: cheddar, bacon, salsa BBQ)
 select is(t23.names('1'), 'Salse,Formaggio fuso,Formato,Condimenti a pagamento,Pane', 'Singolo: i 5 gruppi, nell''ordine delle domande');
-select is(t23.opts('1', 'Salse'), 'Burger=0.00', 'Singolo: salse dal riferimento senza Barbecue (già in ricetta: Salsa BBQ)');
+select is(t23.opts('1', 'Salse'), 'Burger=0.50', 'Singolo: salse a 0,50 € senza Barbecue (già in ricetta: Salsa BBQ)');
 select is(t23.opts('1', 'Formaggio fuso'), 'Scamorza=1.00', 'Singolo: formaggio fuso senza Cheddar (già in ricetta), prezzo del riferimento');
 select is(t23.opts('1', 'Condimenti a pagamento'), 'Funghi=0.50', 'Singolo: altri ingredienti senza Bacon (già in ricetta) e senza formaggi');
 select is(t23.opts('1', 'Pane'), 'Pane senza glutine=3.00', 'Singolo: pane senza glutine +3,00');
