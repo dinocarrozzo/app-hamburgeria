@@ -29,7 +29,7 @@ class ConfigErrorApp extends StatelessWidget {
         supportedLocales: const [appLocale],
         localizationsDelegates: appLocalizationsDelegates,
         theme: buildAppTheme(),
-        darkTheme: buildAppTheme(brightness: Brightness.dark),
+        themeMode: ThemeMode.dark,
         home: ConfigErrorPage(missing: missing),
       );
 }
@@ -47,7 +47,7 @@ class CustomerApp extends ConsumerWidget {
       supportedLocales: const [appLocale],
       localizationsDelegates: appLocalizationsDelegates,
       theme: buildAppTheme(),
-      darkTheme: buildAppTheme(brightness: Brightness.dark),
+      themeMode: ThemeMode.dark,
       routerConfig: router,
       builder: (context, child) => PushLifecycle(
         child: DeepLinkBinding(

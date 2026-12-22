@@ -7,30 +7,54 @@ import 'package:material_ui/material_ui.dart';
 import '../support/harness.dart';
 
 void main() {
-  group('tema: contrasto AA (4,5:1) delle coppie usate', () {
-    for (final b in Brightness.values) {
-      test(b.name, () {
-        final theme = buildAppTheme(brightness: b);
-        final s = theme.colorScheme;
-        final pairs = {
-          'primary': (s.primary, s.onPrimary),
-          'surface': (s.surface, s.onSurface),
-          'primaryContainer': (s.primaryContainer, s.onPrimaryContainer),
-          'secondaryContainer': (s.secondaryContainer, s.onSecondaryContainer),
-          'errorContainer': (s.errorContainer, s.onErrorContainer),
-          'appBar': (theme.appBarTheme.backgroundColor!, theme.appBarTheme.foregroundColor!),
-          'primary su surface': (s.surface, s.primary),
-        };
-        pairs.forEach((name, p) {
-          expect(contrastRatio(p.$1, p.$2), greaterThanOrEqualTo(4.5), reason: '$name ${b.name}');
-        });
+  group('tema scuro: contrasto AA (4,5:1) delle coppie usate', () {
+    test('coppie del ColorScheme e dei componenti', () {
+      final theme = buildAppTheme();
+      final s = theme.colorScheme;
+      expect(s.brightness, Brightness.dark);
+      final pairs = {
+        'primary': (s.primary, s.onPrimary),
+        'secondary (CTA)': (s.secondary, s.onSecondary),
+        'surface': (s.surface, s.onSurface),
+        'surface testo secondario': (s.surface, s.onSurfaceVariant),
+        'card': (s.surfaceContainerLow, s.onSurface),
+        'card testo secondario': (s.surfaceContainerLow, s.onSurfaceVariant),
+        'contenitore alto': (s.surfaceContainerHigh, s.onSurface),
+        'primaryContainer': (s.primaryContainer, s.onPrimaryContainer),
+        'secondaryContainer': (s.secondaryContainer, s.onSecondaryContainer),
+        'errorContainer': (s.errorContainer, s.onErrorContainer),
+        'errore su sfondo': (s.surface, s.error),
+        'errore su card': (s.surfaceContainerLow, s.error),
+        'error (pulsante)': (s.error, s.onError),
+        'appBar': (theme.appBarTheme.backgroundColor!, theme.appBarTheme.foregroundColor!),
+        'giallo su nero': (s.surface, s.primary),
+        'giallo su card': (s.surfaceContainerLow, s.primary),
+        'arancio su nero': (s.surface, s.secondary),
+        'arancio su card': (s.surfaceContainerLow, s.secondary),
+        'successo su nero': (s.surface, AppColors.success),
+        'snackbar': (theme.snackBarTheme.backgroundColor!, theme.snackBarTheme.contentTextStyle!.color!),
+      };
+      pairs.forEach((name, p) {
+        expect(contrastRatio(p.$1, p.$2), greaterThanOrEqualTo(4.5), reason: name);
       });
-    }
-
-    test('logo segnaposto su carbone leggibile', () {
-      expect(contrastRatio(BrandColors.charcoal, BrandColors.mustard), greaterThanOrEqualTo(4.5));
-      expect(contrastRatio(BrandColors.charcoal, Colors.white), greaterThanOrEqualTo(4.5));
     });
+
+    test('palette del logo: sfondo nero con giallo e bianco', () {
+      expect(contrastRatio(BrandColors.black, BrandColors.yellow), greaterThanOrEqualTo(4.5));
+      expect(contrastRatio(BrandColors.black, BrandColors.white), greaterThanOrEqualTo(4.5));
+    });
+  });
+
+  testWidgets('il logo è un\'immagine con etichetta accessibile, non deformata', (t) async {
+    await t.pumpWidget(MaterialApp(
+      theme: buildAppTheme(),
+      home: const Scaffold(body: Center(child: BrandWordmark(height: 100))),
+    ));
+    expect(find.bySemanticsLabel(appName), findsOneWidget);
+    final img = t.widget<Image>(find.byType(Image));
+    expect(img.fit, BoxFit.contain);
+    final size = t.getSize(find.byType(AspectRatio));
+    expect(size.width / size.height, closeTo(logoAspectRatio, 0.01));
   });
 
   testWidgets('widget di sistema in italiano (app e pagina di configurazione)', (t) async {

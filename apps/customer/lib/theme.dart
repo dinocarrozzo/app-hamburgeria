@@ -2,46 +2,114 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-/// Palette provvisoria «da burger» (da confermare con il logo): carbone e arancio caldo.
-/// Cambiare qui i colori basta a ritingere l'app.
+/// Palette del brand Mister D Smash Burgers (dal logo): sfondi nero e grigio scuro,
+/// scritte giallo, arancio e bianco. Cambiare qui i colori basta a ritingere l'app:
+/// nei widget si usa `Theme.of(context).colorScheme` o `AppColors`, mai colori fissi.
 abstract final class BrandColors {
-  /// Arancio caldo (seme della palette).
-  static const orange = Color(0xFFE8711A);
+  /// Giallo-arancio del logo (primario: accenti, pulsanti principali).
+  static const yellow = Color(0xFFF5A428);
 
-  /// Giallo caldo per gli accenti.
-  static const mustard = Color(0xFFFFB300);
+  /// Arancio (secondario / CTA).
+  static const orange = Color(0xFFF27B21);
 
-  /// Carbone: barre e superfici scure.
-  static const charcoal = Color(0xFF1E1B18);
+  /// Nero dello sfondo (come il logo).
+  static const black = Color(0xFF111111);
 
-  /// Arancio scuro per i pulsanti sul chiaro (testo bianco con contrasto AA).
-  static const orangeDeep = Color(0xFFA34700);
+  /// Grigio scuro delle superfici (card, barre).
+  static const grayDark = Color(0xFF1E1E1E);
+
+  /// Grigio scuro più chiaro (contenitori, campi, elementi sollevati).
+  static const gray = Color(0xFF2A2A2A);
+
+  /// Bianco del testo principale.
+  static const white = Color(0xFFFFFFFF);
+
+  /// Bianco attenuato per il testo secondario.
+  static const whiteDim = Color(0xFFC9C9C9);
+
+  /// Rosso chiaro leggibile su sfondo scuro (errori).
+  static const error = Color(0xFFFF8A80);
+  static const errorContainer = Color(0xFF5C1A14);
+  static const onErrorContainer = Color(0xFFFFDAD6);
+
+  /// Compatibilità con il codice precedente.
+  static const mustard = yellow;
+  static const charcoal = black;
 }
 
-ThemeData buildAppTheme({Brightness brightness = Brightness.light}) {
-  final dark = brightness == Brightness.dark;
-  final base = ColorScheme.fromSeed(seedColor: BrandColors.orange, brightness: brightness);
-  final scheme = dark
-      ? base.copyWith(
-          primary: BrandColors.mustard,
-          onPrimary: BrandColors.charcoal,
-          surface: const Color(0xFF16130F),
-          onSurface: const Color(0xFFF3EEE9),
-        )
-      : base.copyWith(
-          primary: BrandColors.orangeDeep,
-          onPrimary: Colors.white,
-          secondary: BrandColors.charcoal,
-          onSecondary: Colors.white,
-        );
+/// Colori semantici extra non presenti in `ColorScheme`.
+abstract final class AppColors {
+  /// Verde leggibile su sfondo scuro (esiti positivi).
+  static const success = Color(0xFF7BD88F);
+}
+
+/// Tema unico, scuro (il brand è scuro): non segue la modalità chiara del telefono.
+ThemeData buildAppTheme() {
+  const scheme = ColorScheme(
+    brightness: Brightness.dark,
+    primary: BrandColors.yellow,
+    onPrimary: BrandColors.black,
+    primaryContainer: Color(0xFF4A3410),
+    onPrimaryContainer: Color(0xFFFFE2B0),
+    secondary: BrandColors.orange,
+    onSecondary: BrandColors.black,
+    secondaryContainer: Color(0xFF5A2B0C),
+    onSecondaryContainer: Color(0xFFFFDCC6),
+    tertiary: BrandColors.white,
+    onTertiary: BrandColors.black,
+    error: BrandColors.error,
+    onError: BrandColors.black,
+    errorContainer: BrandColors.errorContainer,
+    onErrorContainer: BrandColors.onErrorContainer,
+    surface: BrandColors.black,
+    onSurface: BrandColors.white,
+    onSurfaceVariant: BrandColors.whiteDim,
+    surfaceContainerLowest: BrandColors.black,
+    surfaceContainerLow: BrandColors.grayDark,
+    surfaceContainer: BrandColors.grayDark,
+    surfaceContainerHigh: BrandColors.gray,
+    surfaceContainerHighest: Color(0xFF353535),
+    outline: Color(0xFF8E8E8E),
+    outlineVariant: Color(0xFF3D3D3D),
+    inverseSurface: BrandColors.white,
+    onInverseSurface: BrandColors.black,
+    inversePrimary: Color(0xFF8A5600),
+    shadow: Colors.black,
+    scrim: Colors.black,
+    surfaceTint: BrandColors.yellow,
+  );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    appBarTheme: AppBarTheme(
-      backgroundColor: dark ? scheme.surface : BrandColors.charcoal,
-      foregroundColor: dark ? scheme.onSurface : Colors.white,
+    scaffoldBackgroundColor: BrandColors.black,
+    canvasColor: BrandColors.black,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: BrandColors.black,
+      foregroundColor: BrandColors.white,
+      surfaceTintColor: Colors.transparent,
       centerTitle: false,
     ),
+    cardTheme: const CardThemeData(
+      color: BrandColors.grayDark,
+      surfaceTintColor: Colors.transparent,
+    ),
+    dialogTheme: const DialogThemeData(
+      backgroundColor: BrandColors.gray,
+      surfaceTintColor: Colors.transparent,
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: BrandColors.grayDark,
+      surfaceTintColor: Colors.transparent,
+    ),
+    navigationBarTheme: const NavigationBarThemeData(
+      backgroundColor: BrandColors.grayDark,
+      surfaceTintColor: Colors.transparent,
+    ),
+    snackBarTheme: const SnackBarThemeData(
+      backgroundColor: BrandColors.white,
+      contentTextStyle: TextStyle(color: BrandColors.black),
+    ),
+    dividerTheme: const DividerThemeData(color: Color(0xFF3D3D3D)),
     // Tipografia Material 3 predefinita (Roboto / San Francisco): leggibile e scalabile con
     // le impostazioni di sistema; nessun font scaricato.
     inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
