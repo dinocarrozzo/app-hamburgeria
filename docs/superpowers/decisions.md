@@ -1135,3 +1135,49 @@ Richiesta del titolare: rifare la home più semplice e vivace, ispirandosi a due
 - **Carrello fluttuante** con il numero di articoli (`cart-fab`, arancio): solo sulla Home e solo se la sede ordina (`ordersSupported`: Lequile). A **Lecce non ci sono ordini** (regola di D13 invariata: scheda prodotto senza «Aggiungi al carrello», nessun carrello fluttuante); il carrello resta raggiungibile da «Altro» e dalla barra del menu.
 - **Rimossi dalla home:** riquadro fedeltà (`LoyaltySummaryCard`, file eliminato; regola e premi stanno nella schermata «Fidelity card»), elenchi di novità e promozioni (sono nel carosello e in «Novità e promozioni»), pastiglie di scelta sede (la scelta è in Sedi). `LocationSwitcher` resta nella pagina del menu.
 - **Test:** nuovi `home_test`, `home_navigation_test`, `sede_choice_test`, `home_a11y_test`, `altro_shell_test`, `24_location_phone.sql`; la prova di accessibilità del tema ora copre anche `/sede`, `/sedi`, `/altro`. `test/tool/home_screenshots_test.dart` (solo con `SCREENSHOT_DIR=…`) produce le schermate di controllo con i font Roboto veri.
+
+## §45. Clienti: report, segmenti e campagne mirate (2026-12-22)
+
+Richiesta del titolare: «report e statistiche clienti al fine di poter segmentare la clientela e iniziare comunicazioni sempre più mirate». Migrazione `0030_customer_stats.sql`, test `26_customer_stats.sql`, sezione **«Clienti»** del pannello (`apps/admin/lib/customers/`). Non applicata a nessun database reale.
+
+### 45.1 Accesso (privacy by design)
+- **Solo admin.** Tutto passa da RPC `security definer` con `search_path = ''`, eseguibili solo da `authenticated`, che come prima cosa controllano il ruolo (`not_authenticated` / `forbidden`): `customer_dashboard`, `customer_list`, `customer_detail`, `customer_segments`, `preview_audience`. Le funzioni interne non sono eseguibili da nessun client. Lo staff e i rider non vedono la voce «Clienti» e il server li rifiuta; nessuna policy nuova sulle tabelle.
+- Email e telefono compaiono solo in elenco e scheda (admin). **Nessun export CSV** in questa fase: un file con i contatti esce dal controllo dell'app (miglioria possibile, dopo il parere del consulente privacy e con registro di chi esporta).
+- Niente è memorizzato: statistiche e segmenti si calcolano al momento. Un **account eliminato** sparisce quindi dal report, **anche dai periodi passati** (gli ordini anonimizzati non hanno più un cliente): i totali di un periodo possono calare nel tempo e non sostituiscono la contabilità.
+
+### 45.2 Come si conta
+- **Clienti** = profili con ruolo `customer` (staff, admin e rider esclusi). «Registrato il» = `auth.users.created_at`.
+- **Ordini** = tutti tranne `annullato` (in corso compresi). **Spesa e scontrino** = `orders.total`, consegna compresa.
+- **Giorni** = giorni di calendario di Roma. Periodo con estremi compresi; «Ultimi 30 giorni» comprende oggi.
+- **Ricorrenti** = almeno 2 ordini nel periodo; **tasso di ripetizione** = ricorrenti / clienti che hanno ordinato nel periodo (vuoto se nessuno ha ordinato).
+- **Punti riscattati** = premi riscattati nel periodo, esclusi quelli stornati per ordine annullato.
+- **Filtro sede** = clienti che hanno ordinato lì almeno una volta (il profilo non ha una sede): con una sede scelta chi non ha mai ordinato non compare.
+- **Consenso** = almeno un dispositivo del cliente con consenso attivo adesso, cioè la stessa regola dell'invio. Chi esce dall'app o disinstalla può risultare senza consenso.
+
+### 45.3 Segmenti predefiniti
+Un cliente può stare in più segmenti. Tutte le soglie stanno in **`customer_segment_config()`** (0030); il testo della regola mostrato nel pannello è composto dal server con quei valori. Per cambiarle si scrive una nuova migrazione con `create or replace` di quella sola funzione: pannello e campagne si adeguano.
+
+| Chiave | Nome | Regola |
+|---|---|---|
+| `nuovi` | Nuovi | registrati da ≤ 30 giorni |
+| `mai_ordinato` | Mai ordinato | nessun ordine (gli annullati non contano) |
+| `abituali` | Abituali | ≥ 3 ordini negli ultimi 90 giorni |
+| `dormienti` | A rischio / dormienti | ultimo ordine da 45 a 120 giorni fa, estremi compresi |
+| `persi` | Persi | ultimo ordine da più di 120 giorni |
+| `grandi_clienti` | Grandi clienti | 10% per spesa totale tra chi ha ordinato, arrotondato per eccesso (a parità di spesa: più ordini) |
+| `solo_ritiro` / `solo_consegna` | Solo ritiro / Solo consegna | tutti gli ordini dello stesso tipo |
+| `vicini_premio` | Vicini a un premio | saldo da 80% a meno del 100% dei punti del premio attivo meno caro |
+
+### 45.4 Campagne
+- Segmento nuovo **`{"type":"preset","key":"dormienti"}`**, con `location_id` facoltativo («…che hanno ordinato in quella sede»). I tipi `all` e `consented` restano identici e le campagne già salvate valgono come prima.
+- **Vincolo: una promozione arriva solo a chi ha il consenso marketing, qualunque sia il segmento.** Il controllo sta in `campaign_recipients`, dopo il segmento, e vale all'invio, non al salvataggio. Il segmento di una campagna programmata si calcola al momento dell'invio.
+- Gli **avvisi** restano come prima: anche a un segmento arrivano pure a chi non ha dato il consenso. **Un avviso resta una comunicazione di servizio**: usarlo per un'offerta mirata («torna, c'è lo sconto») aggirerebbe il consenso.
+- L'editor mostra «Destinatari: N (con consenso)» e lo aggiorna a ogni scelta (`preview_audience`). Per un avviso dice «(anche senza consenso alle promozioni)». La conferma di invio di prima resta.
+
+### 45.5 Nota legale (da far rivedere)
+Dividere i clienti in base ad acquisti e abitudini per mandare offerte mirate è **profilazione a fini di marketing**: richiede una base giuridica (di norma un consenso specifico) e va descritta nell'informativa. Il consenso raccolto oggi parla di «offerte e novità del locale» e **non cita la profilazione**. Finché il consulente privacy non ha confermato o aggiornato i testi, si consiglia di usare i segmenti solo per leggere i numeri, non per inviare promozioni mirate. I testi legali non sono stati riscritti: c'è solo un riquadro «da far rivedere» in `docs/legal/informativa-privacy.modello.html`. `export_my_data` non include i segmenti (non sono memorizzati): da valutare con il consulente.
+
+### 45.6 Rilascio e prestazioni
+- **Prima la migrazione 0030, poi il pannello nuovo**: il pannello nuovo su un database senza 0030 dà errore nella sezione Clienti e nel conteggio dei destinatari. Il pannello vecchio funziona con 0030, ma mostra le campagne con segmento predefinito come «Segmento personalizzato».
+- 0030 ridefinisce `campaign_segment_ok` e `campaign_recipients`: una migrazione successiva che le tocchi deve partire da questa versione.
+- Indici su `orders.created_at` e `loyalty_ledger.created_at`; elenco paginato dal server (50 per pagina, massimo 100). Misure locali con 10.000 clienti e 100.000 ordini: da 0,6 a 1,4 secondi per richiesta.
