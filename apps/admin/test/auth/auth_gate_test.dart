@@ -81,10 +81,10 @@ void main() {
     expect(find.text('Novità'), findsNothing);
   });
 
-  testWidgets('admin: shell con 8 destinazioni', (tester) async {
+  testWidgets('admin: shell con 9 destinazioni', (tester) async {
     await pumpGate(tester, repoFor('u-admin'));
     final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.destinations, hasLength(8));
+    expect(rail.destinations, hasLength(9));
     expect(find.text('Promozioni'), findsOneWidget);
     expect(find.text('Fedeltà'), findsOneWidget);
     expect(find.text('Novità'), findsOneWidget);

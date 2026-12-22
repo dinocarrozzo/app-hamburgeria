@@ -217,6 +217,86 @@ void main() {
       expect(repo.saved.single.segment.toJson(), {'type': 'consented', 'location_id': lecceId});
     });
 
+    group('segmenti predefiniti e conteggio dei destinatari', () {
+      testWidgets('ogni scelta rilegge il conteggio; la promozione dice «con consenso»', (tester) async {
+        final repo = FakeCampaignsRepository()
+          ..audienceFor = (k, s) => Audience(recipients: s.preset == null ? 25 : 3, alreadyReceived24h: 0);
+        await pumpPromotions(tester, repo: repo);
+        await openNew(tester);
+        expect(find.text('Destinatari: 25 (con consenso)'), findsOneWidget);
+        await choose(tester, 'campaign-segment', 'A rischio / dormienti');
+        expect(find.text('Destinatari: 3 (con consenso)'), findsOneWidget);
+        await choose(tester, 'campaign-location', 'Lecce');
+        await tapAndSettle(tester, find.text('Avviso informativo'));
+        expect(find.text('Destinatari: 3 (anche senza consenso alle promozioni)'), findsOneWidget);
+        final preset = {'type': 'preset', 'key': 'dormienti'};
+        expect([for (final (k, s) in repo.audienceCalls) [k, s]], [
+          [CampaignKind.promotion, {'type': 'all'}],
+          [CampaignKind.promotion, preset],
+          [CampaignKind.promotion, {...preset, 'location_id': lecceId}],
+          [CampaignKind.info, {...preset, 'location_id': lecceId}],
+        ]);
+        await fillValid(tester);
+        await tapAndSettle(tester, key('save-campaign'));
+        expect(repo.saved.single.segment.toJson(), {...preset, 'location_id': lecceId});
+      });
+
+      testWidgets('avviso al segmento «consenso»: resta «con consenso»', (tester) async {
+        await pumpPromotions(tester);
+        await openNew(tester);
+        await tapAndSettle(tester, find.text('Avviso informativo'));
+        await choose(tester, 'campaign-segment', 'Chi ha dato il consenso');
+        expect(find.text('Destinatari: 25 (con consenso)'), findsOneWidget);
+      });
+
+      testWidgets('«Mai ordinato»: la sede si toglie', (tester) async {
+        final repo = await pumpPromotions(tester);
+        await openNew(tester);
+        await fillValid(tester);
+        await choose(tester, 'campaign-location', 'Lecce');
+        await choose(tester, 'campaign-segment', 'Mai ordinato');
+        expect(key('campaign-location'), findsNothing);
+        await tapAndSettle(tester, key('save-campaign'));
+        expect(repo.saved.single.segment.toJson(), {'type': 'preset', 'key': 'mai_ordinato'});
+      });
+
+      testWidgets('una bozza salvata si riapre sul suo segmento', (tester) async {
+        final repo = FakeCampaignsRepository(items: [
+          campaign('c1', segment: const CampaignSegment(type: SegmentType.preset, preset: SegmentPreset.persi)),
+        ]);
+        await pumpPromotions(tester, repo: repo);
+        expect(find.text('Pubblico: Persi'), findsOneWidget);
+        await tapAndSettle(tester, key('edit-campaign-c1'));
+        expect(inKey('campaign-segment', find.text('Persi')), findsOneWidget);
+        expect(repo.audienceCalls.single.$2, {'type': 'preset', 'key': 'persi'});
+      });
+
+      testWidgets('conteggio non riuscito: avviso, ma la bozza si salva', (tester) async {
+        final repo = FakeCampaignsRepository()..audienceError = pgErr('segreto');
+        await pumpPromotions(tester, repo: repo);
+        await openNew(tester);
+        expect(find.textContaining('conteggio non disponibile'), findsOneWidget);
+        expect(find.textContaining('segreto'), findsNothing);
+        await fillValid(tester);
+        await tapAndSettle(tester, key('save-campaign'));
+        expect(repo.saved, hasLength(1));
+      });
+
+      testWidgets('un conteggio vecchio in ritardo non copre quello nuovo', (tester) async {
+        final slow = Completer<void>();
+        final repo = FakeCampaignsRepository()
+          ..audienceGates = [slow]
+          ..audienceFor = (k, s) => Audience(recipients: s.preset == null ? 25 : 3, alreadyReceived24h: 0);
+        await pumpPromotions(tester, repo: repo);
+        await openNew(tester);
+        expect(find.text('Destinatari: conteggio in corso…'), findsOneWidget);
+        await choose(tester, 'campaign-segment', 'Persi');
+        slow.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Destinatari: 3 (con consenso)'), findsOneWidget);
+      });
+    });
+
     group('collegamento diretto da elenco chiuso', () {
       for (final c in [
         (kind: 'Menu', item: null, uri: 'hamburgeria://menu'),

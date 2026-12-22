@@ -15,6 +15,7 @@ enum AdminSection {
   loyalty('Fedeltà', Icons.card_giftcard),
   news('Novità', Icons.campaign),
   promotions('Promozioni', Icons.local_offer),
+  customers('Clienti', Icons.people),
   riders('Rider', Icons.delivery_dining),
   zones('Zone', Icons.pin_drop),
   map('Mappa', Icons.map);
@@ -26,7 +27,7 @@ enum AdminSection {
 }
 
 /// Sezioni visibili per ruolo: l'admin vede tutto; lo staff ordini, menu, rider e mappa
-/// della propria sede (mai Fedeltà, Novità, Promozioni). Gli altri ruoli non arrivano qui
+/// della propria sede (mai Fedeltà, Novità, Promozioni, Clienti). Gli altri ruoli non arrivano qui
 /// (AuthGate), ma per sicurezza non vedono nulla oltre a Ordini.
 List<AdminSection> sectionsForRole(AppRole role) => switch (role) {
       AppRole.admin => AdminSection.values,

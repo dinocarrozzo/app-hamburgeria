@@ -115,6 +115,21 @@ class FakeCampaignsRepository implements CampaignsRepository {
     return previewResult;
   }
 
+  /// Conteggio dell'editor per (tipo, segmento); [audienceGate] lo tiene in sospeso.
+  Audience Function(CampaignKind, CampaignSegment) audienceFor =
+      (_, _) => const Audience(recipients: 25, alreadyReceived24h: 0);
+  final List<(CampaignKind, Map<String, dynamic>)> audienceCalls = [];
+  Object? audienceError;
+  List<Completer<void>> audienceGates = [];
+
+  @override
+  Future<Audience> previewAudience(CampaignKind kind, CampaignSegment segment) async {
+    audienceCalls.add((kind, segment.toJson()));
+    if (audienceGates.isNotEmpty) await audienceGates.removeAt(0).future;
+    if (audienceError != null) throw audienceError!;
+    return audienceFor(kind, segment);
+  }
+
   @override
   Future<SendOutcome> send(String id, {required bool force}) async {
     sendCalls.add((id, force));

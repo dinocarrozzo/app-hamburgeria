@@ -26,6 +26,22 @@ void main() {
       expect(s.label, 'Segmento personalizzato');
       expect(s.toJson(), {'type': 'vip', 'min_orders': 3});
     });
+
+    test('segmento predefinito: andata e ritorno, con e senza sede', () {
+      for (final json in [
+        {'type': 'preset', 'key': 'dormienti'},
+        {'type': 'preset', 'key': 'solo_ritiro', 'location_id': id},
+      ]) {
+        expect(CampaignSegment.fromJson(json).toJson(), json);
+      }
+      expect(CampaignSegment.fromJson({'type': 'preset', 'key': 'dormienti'}).label, 'A rischio / dormienti');
+    });
+
+    test('segmento predefinito con chiave sconosciuta: conservato, non modificabile', () {
+      final s = CampaignSegment.fromJson({'type': 'preset', 'key': 'futuro'});
+      expect((s.type, s.label), (null, 'Segmento personalizzato'));
+      expect(s.toJson(), {'type': 'preset', 'key': 'futuro'});
+    });
   });
 
   group('CampaignDraft.toRow', () {

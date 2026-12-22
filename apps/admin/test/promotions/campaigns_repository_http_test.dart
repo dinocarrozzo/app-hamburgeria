@@ -121,6 +121,19 @@ void main() {
     expect((a.recipients, a.alreadyReceived24h), (40, 3));
   });
 
+  test('previewAudience: RPC con tipo e segmento della bozza', () async {
+    final (repo, h) = repoWith({
+      '/rest/v1/rpc/preview_audience': const Reply({'recipients': 4, 'already_received_24h': 1})
+    });
+    final a = await repo.previewAudience(CampaignKind.promotion,
+        const CampaignSegment(type: SegmentType.preset, preset: SegmentPreset.viciniPremio));
+    expect(h.json('/rest/v1/rpc/preview_audience'), {
+      'p_kind': 'promotion',
+      'p_segment': {'type': 'preset', 'key': 'vicini_premio'},
+    });
+    expect((a.recipients, a.alreadyReceived24h), (4, 1));
+  });
+
   group('send', () {
     test('p_force passato così com\'è (false e true)', () async {
       for (final force in [false, true]) {
