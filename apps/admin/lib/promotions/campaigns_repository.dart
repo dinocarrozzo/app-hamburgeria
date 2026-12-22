@@ -16,13 +16,46 @@ class LinkOption {
   final String label;
 }
 
+/// Prodotto collegabile: gli stessi nomi si ripetono tra sedi e categorie, quindi l'etichetta è
+/// «Nome — Categoria (Sede, Sede)». Le sedi vengono da `location_products` (il menu di una sede).
+class ProductOption extends LinkOption {
+  ProductOption({
+    required String id,
+    required this.name,
+    required this.category,
+    this.locations = const [],
+  }) : super(id, _label(name, category, locations));
+
+  final String name;
+  final String category;
+  final List<LocationInfo> locations;
+
+  /// Sede in cui il cliente può ordinare il prodotto dall'app (come `productLookupProvider`
+  /// dell'app clienti: conta `orders_supported`; `orders_enabled` è l'interruttore del momento).
+  bool get orderableInApp => locations.any((l) => l.ordersSupported);
+
+  static String _label(String name, String category, List<LocationInfo> locations) {
+    final where = locations.isEmpty ? 'nessuna sede' : locations.map((l) => l.name).join(', ');
+    return category.isEmpty ? '$name ($where)' : '$name — $category ($where)';
+  }
+
+  /// Ordine dell'elenco: sede, categoria, nome (senza maiuscole/minuscole).
+  static int compare(ProductOption a, ProductOption b) {
+    String site(ProductOption p) => p.locations.map((l) => l.name.toLowerCase()).join(',');
+    final c = site(a).compareTo(site(b));
+    if (c != 0) return c;
+    final k = a.category.toLowerCase().compareTo(b.category.toLowerCase());
+    return k != 0 ? k : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  }
+}
+
 /// Elementi da cui scegliere il collegamento diretto (elenco chiuso).
 class LinkTargets {
   const LinkTargets({this.locations = const [], this.news = const [], this.products = const []});
 
   final List<LocationInfo> locations;
   final List<LinkOption> news;
-  final List<LinkOption> products;
+  final List<ProductOption> products;
 }
 
 /// Promozioni e avvisi (solo admin: RLS su `campaigns`, RPC che rifiutano gli altri ruoli).
@@ -67,11 +100,14 @@ String promoImagePath(DateTime now, String extension, Random random) {
 }
 
 class SupabaseCampaignsRepository implements CampaignsRepository {
-  SupabaseCampaignsRepository(this._client, {DateTime Function()? clock, Random? random})
+  SupabaseCampaignsRepository(this._client, {DateTime Function()? clock, Random? random, this.productPageSize = 1000})
       : _clock = clock ?? DateTime.now,
         _random = random ?? Random.secure();
 
   final SupabaseClient _client;
+
+  /// Righe per richiesta dei prodotti (il limite del server è 1000): si leggono tutte, a pagine.
+  final int productPageSize;
   final DateTime Function() _clock;
   final Random _random;
 
@@ -135,17 +171,50 @@ class SupabaseCampaignsRepository implements CampaignsRepository {
     return bucket.getPublicUrl(path);
   }
 
+  /// Tutti i prodotti, a pagine con ordine stabile (nome, id), fino a [_maxProductPages] pagine
+  /// (con 1000 per pagina: 20.000 prodotti, oltre l'elenco finirebbe senza avviso: errore).
+  Future<List<Map<String, dynamic>>> _allProducts() async {
+    final rows = <Map<String, dynamic>>[];
+    for (var page = 0; page < _maxProductPages; page++) {
+      final chunk = await _client
+          .from('products')
+          .select('id, name, categories(name), location_products(location_id)')
+          .order('name', ascending: true)
+          .order('id', ascending: true)
+          .range(page * productPageSize, (page + 1) * productPageSize - 1);
+      rows.addAll(chunk);
+      if (chunk.length < productPageSize) return rows;
+    }
+    throw StateError('troppi prodotti per l\'elenco');
+  }
+
+  static const _maxProductPages = 20;
+
   @override
   Future<LinkTargets> linkTargets() async {
     final results = await Future.wait<List<Map<String, dynamic>>>([
       _client.from('locations').select('id, name, orders_enabled, orders_supported').order('name', ascending: true),
       _client.from('news').select('id, title').order('published_at', ascending: false).limit(100),
-      _client.from('products').select('id, name').order('name', ascending: true).limit(500),
+      _allProducts(),
     ]);
+    final locations = [for (final r in results[0]) LocationInfo.fromJson(r)];
+    final byId = {for (final l in locations) l.id: l};
+    final products = [
+      for (final r in results[2])
+        ProductOption(
+          id: r['id'] as String,
+          name: r['name'] as String,
+          category: ((r['categories'] as Map?)?['name'] as String?) ?? '',
+          locations: [
+            for (final lp in (r['location_products'] as List? ?? const []))
+              ?byId[(lp as Map)['location_id']],
+          ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())),
+        ),
+    ]..sort(ProductOption.compare);
     return LinkTargets(
-      locations: [for (final r in results[0]) LocationInfo.fromJson(r)],
+      locations: locations,
       news: [for (final r in results[1]) LinkOption(r['id'] as String, r['title'] as String)],
-      products: [for (final r in results[2]) LinkOption(r['id'] as String, r['name'] as String)],
+      products: products,
     );
   }
 }

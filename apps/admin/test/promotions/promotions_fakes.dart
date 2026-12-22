@@ -24,6 +24,9 @@ const productId = '44444444-4444-4444-8444-444444444444';
 const lequile = LocationInfo(id: lequileId, name: 'Lequile', ordersEnabled: true, ordersSupported: true);
 const lecce = LocationInfo(id: lecceId, name: 'Lecce', ordersEnabled: true, ordersSupported: true);
 
+/// Sede che non prende ordini dall'app (come Lecce in produzione).
+const lecceSoloMenu = LocationInfo(id: lecceId, name: 'Lecce', ordersEnabled: false, ordersSupported: false);
+
 /// Ora fissa dei test (ora locale del dispositivo).
 final fixedNow = DateTime(2026, 12, 10, 12, 0);
 
@@ -85,10 +88,12 @@ class FakeCampaignsRepository implements CampaignsRepository {
   Object? uploadError;
   Completer<void>? uploadGate;
   int listCalls = 0;
-  LinkTargets targets = const LinkTargets(
+  LinkTargets targets = LinkTargets(
     locations: [lequile, lecce],
     news: [LinkOption(newsId, 'Aperti a Natale')],
-    products: [LinkOption(productId, 'Bacon Burger')],
+    products: [
+      ProductOption(id: productId, name: 'Bacon Burger', category: 'Burger', locations: [lequile]),
+    ],
   );
 
   @override

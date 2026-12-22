@@ -193,21 +193,67 @@ void main() {
     expect(p, matches(RegExp(r'^campaigns/20260102-030405-[0-9a-f]{12}\.webp$')));
   });
 
-  test('linkTargets: sedi, novità, prodotti', () async {
+  test('linkTargets: sedi, novità, prodotti con categoria e sedi, ordinati per sede/categoria/nome', () async {
     final (repo, h) = repoWith({
       '/rest/v1/locations': const Reply([
-        {'id': 'l1', 'name': 'Lequile', 'orders_enabled': true, 'orders_supported': true}
+        {'id': 'l1', 'name': 'Lequile', 'orders_enabled': true, 'orders_supported': true},
+        {'id': 'l2', 'name': 'Lecce', 'orders_enabled': false, 'orders_supported': false},
       ]),
       '/rest/v1/news': const Reply([
         {'id': 'n1', 'title': 'Novità'}
       ]),
       '/rest/v1/products': const Reply([
-        {'id': 'p1', 'name': 'Bacon Burger'}
+        {'id': 'p1', 'name': 'Bacon Burger', 'categories': {'name': 'Burger'}, 'location_products': [{'location_id': 'l1'}]},
+        {'id': 'p2', 'name': 'Big Egg', 'categories': {'name': 'Special'}, 'location_products': [{'location_id': 'l2'}]},
+        {'id': 'p3', 'name': 'Acqua', 'categories': {'name': 'Bevande'}, 'location_products': [{'location_id': 'l1'}, {'location_id': 'l2'}]},
+        {'id': 'p4', 'name': 'Orfano', 'categories': null, 'location_products': []},
       ]),
     });
     final t = await repo.linkTargets();
+    final q = h.at('/rest/v1/products').url.queryParameters;
+    expect(q['select'], 'id,name,categories(name),location_products(location_id)');
+    expect(q['order'], 'name.asc.nullslast,id.asc.nullslast');
     expect(h.at('/rest/v1/news').url.queryParameters['select'], 'id,title');
-    expect(h.at('/rest/v1/products').url.queryParameters['select'], 'id,name');
-    expect((t.locations.single.name, t.news.single.label, t.products.single.label), ('Lequile', 'Novità', 'Bacon Burger'));
+    expect((t.locations.first.name, t.news.single.label), ('Lequile', 'Novità'));
+    expect([for (final p in t.products) p.label], [
+      'Orfano (nessuna sede)',
+      'Big Egg — Special (Lecce)',
+      'Acqua — Bevande (Lecce, Lequile)',
+      'Bacon Burger — Burger (Lequile)',
+    ]);
+    expect(t.products.map((p) => p.orderableInApp), [false, false, true, true]);
   });
+
+  test('linkTargets: prodotti letti a pagine finché non finiscono (nessun taglio a 500)', () async {
+    final calls = <Map<String, String>>[];
+    final client = SupabaseClient('https://example.supabase.co', 'anon-key', httpClient: _PagedProducts(calls));
+    addTearDown(client.dispose);
+    final repo = SupabaseCampaignsRepository(client, productPageSize: 2);
+    final t = await repo.linkTargets();
+    expect(t.products, hasLength(5));
+    final pages = [for (final c in calls) c['offset'] ?? c['limit']];
+    expect(calls.where((c) => c['select']!.startsWith('id,name,categories')), hasLength(3), reason: '2 + 2 + 1');
+    expect(pages, isNotEmpty);
+  });
+}
+
+/// 5 prodotti serviti in pagine secondo `offset`/`limit`.
+class _PagedProducts extends http.BaseClient {
+  _PagedProducts(this.calls);
+  final List<Map<String, String>> calls;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final q = request.url.queryParameters;
+    Object body = <Object>[];
+    if (request.url.path == '/rest/v1/products') {
+      calls.add(q);
+      final all = [for (var i = 0; i < 5; i++) {'id': 'p$i', 'name': 'P$i', 'categories': {'name': 'C'}, 'location_products': <Object>[]}];
+      final from = int.tryParse(q['offset'] ?? '') ?? 0;
+      final limit = int.tryParse(q['limit'] ?? '') ?? 1000;
+      body = all.skip(from).take(limit).toList();
+    }
+    return http.StreamedResponse(Stream.value(utf8.encode(jsonEncode(body))), 200,
+        headers: {'content-type': 'application/json'}, request: request);
+  }
 }

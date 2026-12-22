@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:admin/core/external_actions.dart';
 import 'package:admin/promotions/campaign_models.dart';
+import 'package:admin/promotions/campaigns_repository.dart';
 import 'package:admin/promotions/promotions_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -309,7 +310,14 @@ void main() {
           await openNew(tester);
           await fillValid(tester);
           await choose(tester, 'link-kind', c.kind);
-          if (c.item != null) await choose(tester, 'link-target', c.item!);
+          if (c.kind == 'Un prodotto') {
+            await tester.enterText(key('link-target'), 'bacon');
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Bacon Burger — Burger (Lequile)').last);
+            await tester.pumpAndSettle();
+          } else if (c.item != null) {
+            await choose(tester, 'link-target', c.item!);
+          }
           await tapAndSettle(tester, key('save-campaign'));
           expect(repo.saved.single.deepLink, c.uri);
         });
@@ -332,6 +340,92 @@ void main() {
         await tester.pumpAndSettle();
         await tapAndSettle(tester, key('save-campaign'));
         expect(repo.saved.single.deepLink, 'hamburgeria://promo/55555555-5555-4555-8555-555555555555');
+      });
+    });
+
+    group('prodotto collegato: ricerca, etichette, avvisi', () {
+      const bigEgg = 'aaaaaaaa-4444-4444-8444-444444444441';
+      const acqua = 'aaaaaaaa-4444-4444-8444-444444444442';
+
+      FakeCampaignsRepository withProducts({List<Campaign> items = const []}) => FakeCampaignsRepository(items: items)
+        ..targets = LinkTargets(locations: [lequile, lecceSoloMenu], products: [
+          ProductOption(id: bigEgg, name: 'Big Egg', category: 'Special', locations: [lecceSoloMenu]),
+          ProductOption(id: acqua, name: 'Acqua', category: 'Bevande', locations: [lecceSoloMenu, lequile]),
+          ProductOption(id: productId, name: 'Bacon Burger', category: 'Burger', locations: [lequile]),
+        ]);
+
+      Future<void> pickProduct(WidgetTester tester, String query, String label) async {
+        await choose(tester, 'link-kind', 'Un prodotto');
+        await tester.enterText(key('link-target'), query);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('la ricerca filtra per nome, categoria o sede; senza risultati nessuna voce', (tester) async {
+        await pumpPromotions(tester, repo: withProducts());
+        await openNew(tester);
+        await choose(tester, 'link-kind', 'Un prodotto');
+        await tester.enterText(key('link-target'), 'lequile');
+        await tester.pumpAndSettle();
+        expect(find.text('Acqua — Bevande (Lecce, Lequile)'), findsOneWidget);
+        expect(find.text('Bacon Burger — Burger (Lequile)'), findsOneWidget);
+        expect(find.text('Big Egg — Special (Lecce)'), findsNothing);
+        await tester.enterText(key('link-target'), 'egg spec');
+        await tester.pumpAndSettle();
+        expect(find.text('Big Egg — Special (Lecce)'), findsOneWidget);
+        expect(find.text('Acqua — Bevande (Lecce, Lequile)'), findsNothing);
+        await tester.enterText(key('link-target'), 'zzz');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('—'), findsNothing);
+      });
+
+      testWidgets('prodotto di una sede senza ordini: avviso; con una sede che ordina: nessun avviso', (tester) async {
+        final repo = withProducts();
+        await pumpPromotions(tester, repo: repo);
+        await openNew(tester);
+        await fillValid(tester);
+        await pickProduct(tester, 'egg', 'Big Egg — Special (Lecce)');
+        expect(find.text('A Lecce non si può ordinare dall\'app: il cliente vedrà solo la scheda.'), findsOneWidget);
+        expect(enabled(tester, 'save-campaign'), isTrue, reason: 'è un avviso, non un blocco');
+        await tester.enterText(key('link-target'), 'acqua');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Acqua — Bevande (Lecce, Lequile)').last);
+        await tester.pumpAndSettle();
+        expect(key('product-warning'), findsNothing);
+        await tapAndSettle(tester, key('save-campaign'));
+        expect(repo.saved.single.deepLink, 'hamburgeria://product/$acqua');
+      });
+
+      testWidgets('modificare il testo dopo la scelta annulla la scelta: non si salva', (tester) async {
+        await pumpPromotions(tester, repo: withProducts());
+        await openNew(tester);
+        await fillValid(tester);
+        await pickProduct(tester, 'bacon', 'Bacon Burger — Burger (Lequile)');
+        expect(enabled(tester, 'save-campaign'), isTrue);
+        await tester.enterText(key('link-target'), 'Bacon');
+        await tester.pumpAndSettle();
+        expect(enabled(tester, 'save-campaign'), isFalse);
+      });
+
+      testWidgets('modifica di una bozza: il prodotto è già scelto con la sua etichetta', (tester) async {
+        final repo = withProducts(items: [campaign('c1', deepLink: 'hamburgeria://product/$bigEgg')]);
+        await pumpPromotions(tester, repo: repo);
+        await tapAndSettle(tester, key('edit-campaign-c1'));
+        expect(find.widgetWithText(TextField, 'Big Egg — Special (Lecce)'), findsOneWidget);
+        expect(key('product-warning'), findsOneWidget);
+        expect(enabled(tester, 'save-campaign'), isTrue);
+      });
+
+      testWidgets('riga della promozione: «Apre: Big Egg»; prodotto sconosciuto: «Apre: Un prodotto»', (tester) async {
+        await pumpPromotions(
+            tester,
+            repo: withProducts(items: [
+              campaign('c1', deepLink: 'hamburgeria://product/$bigEgg'),
+              campaign('c2', deepLink: 'hamburgeria://product/00000000-0000-4000-8000-000000000000'),
+            ]));
+        expect(inKey('campaign-c1', find.text('Apre: Big Egg')), findsOneWidget);
+        expect(inKey('campaign-c2', find.text('Apre: Un prodotto')), findsOneWidget);
       });
     });
 

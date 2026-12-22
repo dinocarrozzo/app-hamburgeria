@@ -245,6 +245,18 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
     );
   }
 
+  /// «Apre: Big Egg» per un prodotto (o la novità) noto; altrimenti il tipo di destinazione.
+  String _linkText(DeepLinkTarget link) {
+    final id = link.id;
+    if (id == null) return link.kind.label;
+    return switch (link.kind) {
+      DeepLinkKind.product => _targets.products.where((p) => p.id == id).map((p) => p.name).firstOrNull,
+      DeepLinkKind.news => _targets.news.where((n) => n.id == id).map((n) => n.label).firstOrNull,
+      _ => null,
+    } ??
+        link.kind.label;
+  }
+
   Widget _tile(Campaign c, DateTime now) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
@@ -257,7 +269,7 @@ class _PromotionsViewState extends ConsumerState<PromotionsView> {
             'sede sconosciuta';
     final details = <String>[
       'Pubblico: ${c.segment.label}${location == null ? '' : ' · clienti di $location'}',
-      if (link.kind != DeepLinkKind.none) 'Apre: ${link.kind.label}',
+      if (link.kind != DeepLinkKind.none) 'Apre: ${_linkText(link)}',
       if (c.imageUrl != null) 'Con immagine',
       if (c.scheduledAt != null && !c.status.isHistory) 'Invio programmato: ${formatNewsDate(c.scheduledAt!)}',
       if (c.sentAt != null) 'Inviata il ${formatNewsDate(c.sentAt!)}',

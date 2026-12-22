@@ -9,6 +9,7 @@ import '../news/news_models.dart' show formatNewsDate;
 import '../orders/order_format.dart' show clockProvider;
 import 'campaign_models.dart';
 import 'campaigns_repository.dart';
+import 'product_picker.dart';
 
 /// Finestra "Nuova promozione" / "Modifica bozza". Restituisce la bozza o null se annullata.
 /// Con [initial] senza id è una bozza nuova già compilata (es. la notifica di una novità, con
@@ -305,7 +306,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
           ...withUnknown([for (final l in widget.targets.locations) (l.id, l.name)]),
         ],
       DeepLinkKind.news => withUnknown([for (final n in widget.targets.news) (n.id, n.label)]),
-      DeepLinkKind.product => withUnknown([for (final p in widget.targets.products) (p.id, p.label)]),
+      DeepLinkKind.product => const [],
       DeepLinkKind.promo => withUnknown([
           for (final c in widget.promotions)
             if (c.kind == CampaignKind.promotion && c.id != widget.initial?.id) (c.id, c.title),
@@ -313,7 +314,40 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
     };
   }
 
+  /// Avviso sul prodotto scelto: dove il cliente non può ordinare dall'app vede solo la scheda.
+  String? get _productWarning {
+    if (_linkKind != DeepLinkKind.product || _linkId == null) return null;
+    final p = widget.targets.products.where((p) => p.id == _linkId).firstOrNull;
+    if (p == null) return 'Questo prodotto non è più in elenco: il cliente vedrà «non più disponibile».';
+    if (p.locations.isEmpty) {
+      return 'Questo prodotto non è nel menu di nessuna sede: il cliente vedrà «non più disponibile».';
+    }
+    if (!p.orderableInApp) {
+      final names = p.locations.map((l) => l.name).join(' e ');
+      return 'A $names non si può ordinare dall\'app: il cliente vedrà solo la scheda.';
+    }
+    final closed = p.locations.where((l) => l.ordersSupported && !l.ordersEnabled).toList();
+    if (closed.length == p.locations.length) {
+      return 'Gli ordini a ${closed.map((l) => l.name).join(' e ')} sono ora chiusi: il cliente potrà ordinare '
+          'quando riapriranno.';
+    }
+    return null;
+  }
+
   Widget _linkSection() {
+    final warning = _productWarning;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _linkChoice(),
+      if (warning != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(warning,
+              key: const ValueKey('product-warning'), style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ),
+    ]);
+  }
+
+  Widget _linkChoice() {
     return Wrap(
       spacing: 16,
       runSpacing: 8,
@@ -331,7 +365,13 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
             _linkId = null;
           }),
         ),
-        if (_linkKind != DeepLinkKind.none)
+        if (_linkKind == DeepLinkKind.product)
+          ProductPicker(
+            products: widget.targets.products,
+            selectedId: _linkId,
+            onChanged: (id) => setState(() => _linkId = id),
+          )
+        else if (_linkKind != DeepLinkKind.none)
           DropdownButton<String?>(
             key: const ValueKey('link-target'),
             value: _linkId,
