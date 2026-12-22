@@ -3,6 +3,12 @@ create extension if not exists pgtap;
 create extension if not exists pgrowlocks; -- solo per verificare il blocco FOR UPDATE della riga dell'ordine
 select plan(279);
 
+-- 0029: place_order accoda ora anche 'order_received' (coperto da 25_order_received_push.sql). Questo file
+-- verifica i soli flussi del workflow e conta le righe outbox: il trigger di test scarta quelle righe.
+create function pg_temp.drop_order_received() returns trigger language plpgsql as $f$ begin return null; end $f$;
+create trigger zz_test_drop_order_received before insert on public.notifications_outbox
+  for each row when (new.kind = 'order_received') execute function pg_temp.drop_order_received();
+
 -- ===========================================================================
 -- Fixture (superutente). Prefissi UUID: 0001 utenti, 0002 sedi, 0003 prodotti,
 -- 0007 categorie, 0009 chiavi di idempotenza (= numero dell'ordine di test).

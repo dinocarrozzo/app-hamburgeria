@@ -208,7 +208,7 @@ eq_out "(c) nessun dato personale nel payload (telefono, indirizzo, nota, email,
 sq "select (last_alert_at is not null)::text from public.orders where id='$O1'"; eq_out "(c) last_alert_at impostato dall'accodamento" true
 
 aq service_role "" "select count(*) || '|' || min(attempts) || '|' || max(attempts) from public.claim_outbox_batch(50);"
-eq_out "(c) claim_outbox_batch (service_role) restituisce 2 righe con attempts=1" "2|1|1"
+eq_out "(c) claim_outbox_batch (service_role) restituisce 3 righe (2 new_order + order_received del cliente, 0029) con attempts=1" "3|1|1"
 sq "select id::text from public.notifications_outbox where kind='new_order' order by user_id limit 1"; N1="$OUT"
 sq "select id::text from public.notifications_outbox where kind='new_order' order by user_id desc limit 1"; N2="$OUT"
 aq service_role "" "select public.finish_outbox('$N1', 99, true);"
@@ -230,8 +230,8 @@ aq authenticated "$STAFF_LEQ" "select public.accept_order('$O1');"
 err "(d) accettare un ordine asap senza orario è rifiutato" P0001 promised_time_required
 sq "select status::text from public.orders where id='$O1'"; eq_out "(d) l'ordine è ancora nuovo dopo il rifiuto" nuovo
 aq authenticated "$STAFF_LEQ" "select public.accept_order('$O1', now() + interval '40 minutes');"; ok_rc "(d) accettazione con orario futuro"
-sq "select string_agg(kind || ':' || app || ':' || user_id::text, ',') from public.notifications_outbox where user_id='$CUST' and payload->>'order_id'='$O1'"
-eq_out "(d) esattamente una riga order_accepted per il cliente (app customer)" "order_accepted:customer:$CUST"
+sq "select string_agg(kind || ':' || app || ':' || user_id::text, ',' order by created_at, id) from public.notifications_outbox where user_id='$CUST' and payload->>'order_id'='$O1'"
+eq_out "(d) per il cliente: order_received (alla creazione, 0029) poi esattamente una riga order_accepted (app customer)" "order_received:customer:$CUST,order_accepted:customer:$CUST"
 sq "select status::text || '|' || (promised_time > now() + interval '30 minutes' and promised_time < now() + interval '50 minutes')::text from public.orders where id='$O1'"
 eq_out "(d) stato accettato e orario promesso ~ +40 minuti" "accettato|true"
 aq authenticated "$STAFF_LEC" "select public.accept_order('$O1', now() + interval '40 minutes');"
