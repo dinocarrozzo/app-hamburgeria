@@ -3,8 +3,9 @@
 
 Uso:  python3 scripts/gen-customer-icon.py
 Sorgente: apps/customer/assets/brand/logo-misterd.png
-Icona: ritaglio dell'hamburger + «Mister D» (parte alta del riquadro del logo) centrato
-su fondo nero #111111 con margini. Idempotente: rieseguendolo si riscrivono gli stessi file.
+Logo: «Mister D BigBurgers» (PNG trasparente, già ritagliato al contorno). Icona: tutto il
+logo circolare centrato su fondo nero #111111 con margine di sicurezza (adaptive: zona 66%).
+Genera anche assets/brand/logo-burger.png (solo l'hamburger) per la barra compatta. Idempotente: rieseguendolo si riscrivono gli stessi file.
 """
 from pathlib import Path
 from PIL import Image
@@ -22,7 +23,7 @@ FILL_SAFE = 0.58
 
 
 def compose(size, fill, transparent=False):
-    src = Image.open(LOGO).convert("RGBA").crop(CROP)
+    src = Image.open(LOGO).convert("RGBA")
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0) if transparent else BG)
     w = int(size * fill)
     h = int(src.height * w / src.width)
@@ -44,7 +45,16 @@ def save(img, path, size, flatten=False):
     out.save(path)
 
 
+def make_burger():
+    """Solo l'hamburger giallo/arancio al centro del logo (barra compatta)."""
+    src = Image.open(LOGO).convert("RGBA")
+    w, h = src.size
+    box = (int(w * 0.285), int(h * 0.282), int(w * 0.735), int(h * 0.592))
+    src.crop(box).save(APP / "assets" / "brand" / "logo-burger.png", optimize=True)
+
+
 def main():
+    make_burger()
     master = compose(1024, FILL_FULL)
     save(master, APP / "assets" / "brand" / "icon-1024.png", 1024, flatten=True)
 
