@@ -5,6 +5,7 @@ import 'menu_models.dart';
 /// Limiti di `save_product` (decisions §2): oltre, il server risponde invalid_payload.
 const maxGroups = 20;
 const maxOptionsPerGroup = 50;
+const maxQuestionLength = 120;
 const maxIngredients = 100;
 const maxNameLength = 200;
 
@@ -51,8 +52,10 @@ class OptionForm {
 }
 
 class GroupForm {
-  GroupForm({this.id, String name = '', int minSelect = 0, int maxSelect = 1, List<OptionForm>? options})
+  GroupForm(
+      {this.id, String name = '', String question = '', int minSelect = 0, int maxSelect = 1, List<OptionForm>? options})
       : name = TextEditingController(text: name),
+        question = TextEditingController(text: question),
         min = TextEditingController(text: '$minSelect'),
         max = TextEditingController(text: '$maxSelect'),
         options = options ?? [];
@@ -60,6 +63,7 @@ class GroupForm {
   factory GroupForm.from(OptionGroup g) => GroupForm(
         id: g.id,
         name: g.name,
+        question: g.question ?? '',
         minSelect: g.minSelect,
         maxSelect: g.maxSelect,
         options: [for (final o in g.options) OptionForm.from(o)],
@@ -67,6 +71,7 @@ class GroupForm {
 
   final String? id;
   final TextEditingController name;
+  final TextEditingController question;
   final TextEditingController min;
   final TextEditingController max;
   final List<OptionForm> options;
@@ -82,10 +87,13 @@ class GroupForm {
     return null;
   }
 
+  String? get questionError => question.text.trim().length > maxQuestionLength ? 'Massimo $maxQuestionLength caratteri' : null;
+
   String? get maxError => _int(max.text) == null ? 'Numero intero ≥ 0' : null;
 
   bool get valid =>
       nameError(name.text) == null &&
+      questionError == null &&
       minError == null &&
       maxError == null &&
       options.every((o) => o.valid);
@@ -93,6 +101,7 @@ class GroupForm {
   GroupDraft toDraft() => GroupDraft(
         id: id,
         name: name.text.trim(),
+        question: question.text.trim().isEmpty ? null : question.text.trim(),
         minSelect: _int(min.text)!,
         maxSelect: _int(max.text)!,
         options: [for (final o in options) o.toDraft()],
@@ -100,6 +109,7 @@ class GroupForm {
 
   void dispose() {
     name.dispose();
+    question.dispose();
     min.dispose();
     max.dispose();
     for (final o in options) {
@@ -198,6 +208,18 @@ class GroupEditor extends StatelessWidget {
                   icon: const Icon(Icons.delete_outline),
                 ),
               ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: ValueKey('group-$i-question'),
+              controller: group.question,
+              enabled: enabled,
+              decoration: InputDecoration(
+                labelText: 'Domanda (facoltativa)',
+                helperText: 'Es. «Vuoi aggiungere salse?». Se vuota l\'app clienti usa il nome del gruppo.',
+                errorText: group.questionError,
+              ),
+              onChanged: (_) => onChanged(),
             ),
             const SizedBox(height: 8),
             for (var j = 0; j < group.options.length; j++)

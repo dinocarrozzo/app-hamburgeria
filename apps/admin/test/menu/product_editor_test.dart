@@ -102,6 +102,7 @@ void main() {
       'groups': [
         {
           'name': 'Extra',
+          'question': null,
           'min_select': 0,
           'max_select': 2,
           'options': [
@@ -246,6 +247,7 @@ void main() {
         {
           'id': 'g-1',
           'name': 'Extra',
+          'question': null,
           'min_select': 0,
           'max_select': 2,
           'options': [
@@ -253,7 +255,7 @@ void main() {
             {'name': 'cheddar', 'extra_price': 0.5, 'available': false},
           ],
         },
-        {'name': 'Salse', 'min_select': 0, 'max_select': 1, 'options': []},
+        {'name': 'Salse', 'question': null, 'min_select': 0, 'max_select': 1, 'options': []},
       ],
       'ingredients': [
         {'id': 'i-1', 'name': 'cipolla', 'removable': true},
@@ -321,5 +323,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Operazione non riuscita. Riprova.'), findsOneWidget);
     expect(find.textContaining('boom'), findsNothing);
+  });
+
+  group('campo «Domanda» del gruppo (0027)', () {
+    testWidgets('si compila e viene salvato ripulito; è facoltativo', (tester) async {
+      final h = EditorHarness();
+      await h.open(tester);
+      await fillValidNew(tester);
+      await tester.tap(field('add-group'));
+      await tester.pump();
+      await enter(tester, 'group-0-name', 'Salse');
+      expect(find.descendant(of: field('group-0-question'), matching: find.text('Domanda (facoltativa)')), findsOneWidget);
+      expect(saveEnabled(tester), isTrue, reason: 'la domanda è facoltativa');
+      await enter(tester, 'group-0-question', '  Vuoi aggiungere salse?  ');
+      await tester.tap(field('save-product'));
+      await tester.pumpAndSettle();
+      expect(h.repo.savedProducts.single.groups.single.toJson()['question'], 'Vuoi aggiungere salse?');
+    });
+
+    testWidgets('massimo 120 caratteri', (tester) async {
+      final h = EditorHarness();
+      await h.open(tester);
+      await fillValidNew(tester);
+      await tester.tap(field('add-group'));
+      await tester.pump();
+      await enter(tester, 'group-0-name', 'Salse');
+      await enter(tester, 'group-0-question', 'x' * 120);
+      expect(saveEnabled(tester), isTrue);
+      await enter(tester, 'group-0-question', 'x' * 121);
+      expect(saveEnabled(tester), isFalse);
+      expect(find.descendant(of: field('group-0-question'), matching: find.text('Massimo 120 caratteri')), findsOneWidget);
+    });
+
+    testWidgets('in modifica la domanda esistente è precompilata e svuotarla invia null', (tester) async {
+      final withQuestion = Product.fromJson({
+        'id': 'p-9',
+        'category_id': 'cat-1',
+        'name': 'Big Egg',
+        'base_price': 15,
+        'available': true,
+        'option_groups': [
+          {
+            'id': 'g-9',
+            'name': 'Salse',
+            'question': 'Vuoi aggiungere salse?',
+            'min_select': 0,
+            'max_select': 1,
+            'options': [
+              {'id': 'o-9', 'name': 'Burger', 'extra_price': 0, 'available': true},
+            ],
+          },
+        ],
+      });
+      final h = EditorHarness();
+      await h.open(tester, product: withQuestion);
+      expect(tester.widget<TextField>(field('group-0-question')).controller!.text, 'Vuoi aggiungere salse?');
+      await enter(tester, 'group-0-question', '');
+      await tester.tap(field('save-product'));
+      await tester.pumpAndSettle();
+      final json = h.repo.savedProducts.single.groups.single.toJson();
+      expect(json['id'], 'g-9');
+      expect(json.containsKey('question'), isTrue);
+      expect(json['question'], isNull);
+    });
   });
 }

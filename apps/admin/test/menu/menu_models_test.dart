@@ -155,6 +155,7 @@ void main() {
         'groups': [
           {
             'name': 'Extra',
+            'question': null,
             'min_select': 0,
             'max_select': 2,
             'options': [
@@ -181,7 +182,7 @@ void main() {
         basePriceCents: 900,
         available: false,
         groups: [
-          GroupDraft(id: 'g-1', name: 'Extra', minSelect: 1, maxSelect: 1, options: [
+          GroupDraft(id: 'g-1', name: 'Extra', question: '  Vuoi aggiungere extra?  ', minSelect: 1, maxSelect: 1, options: [
             OptionDraft(id: 'o-1', name: 'bacon', extraPriceCents: 199),
             OptionDraft(name: 'cheddar', extraPriceCents: 50),
           ]),
@@ -201,6 +202,7 @@ void main() {
           {
             'id': 'g-1',
             'name': 'Extra',
+            'question': 'Vuoi aggiungere extra?',
             'min_select': 1,
             'max_select': 1,
             'options': [
@@ -208,7 +210,7 @@ void main() {
               {'name': 'cheddar', 'extra_price': 0.5, 'available': true},
             ],
           },
-          {'name': 'Nuovo', 'min_select': 0, 'max_select': 1, 'options': []},
+          {'name': 'Nuovo', 'question': null, 'min_select': 0, 'max_select': 1, 'options': []},
         ],
         'ingredients': [
           {'id': 'i-1', 'name': 'cipolla', 'removable': true},
@@ -222,6 +224,22 @@ void main() {
         final s = jsonEncode(centsToJson(cents));
         expect(RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(s), isTrue, reason: s);
       }
+    });
+  });
+
+  group('domanda del gruppo (0027, decisions §42)', () {
+    test('OptionGroup.fromJson legge la domanda; assente o vuota = null', () {
+      Map<String, dynamic> g(Object? q) => {'id': 'g', 'name': 'Salse', 'question': q, 'min_select': 0, 'max_select': 1};
+      expect(OptionGroup.fromJson(g('Vuoi aggiungere salse?')).question, 'Vuoi aggiungere salse?');
+      expect(OptionGroup.fromJson(g(null)).question, isNull);
+      expect(OptionGroup.fromJson(g('   ')).question, isNull);
+      expect(OptionGroup.fromJson({'id': 'g', 'name': 'Salse', 'min_select': 0, 'max_select': 1}).question, isNull);
+    });
+
+    test('GroupDraft.toJson: domanda ripulita; vuota = null esplicito (così il pannello può cancellarla)', () {
+      expect(const GroupDraft(name: 'a', question: ' ciao? ', minSelect: 0, maxSelect: 1).toJson()['question'], 'ciao?');
+      expect(const GroupDraft(name: 'a', question: '   ', minSelect: 0, maxSelect: 1).toJson().containsKey('question'), isTrue);
+      expect(const GroupDraft(name: 'a', question: '   ', minSelect: 0, maxSelect: 1).toJson()['question'], isNull);
     });
   });
 }

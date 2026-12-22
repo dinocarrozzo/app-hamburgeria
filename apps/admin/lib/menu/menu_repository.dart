@@ -76,7 +76,7 @@ class SupabaseMenuRepository implements MenuRepository {
     final rows = await _client
         .from('products')
         .select('id, category_id, name, description, image_url, base_price, available, '
-            'option_groups(id, name, min_select, max_select, options(id, name, extra_price, available)), '
+            'option_groups(id, name, question, min_select, max_select, options(id, name, extra_price, available)), '
             'product_ingredients(id, name, removable)')
         .order('name', ascending: true);
     return [for (final r in rows) Product.fromJson(r)];

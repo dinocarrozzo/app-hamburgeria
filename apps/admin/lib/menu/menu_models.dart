@@ -76,6 +76,12 @@ class OptionItem {
       );
 }
 
+String? _cleanQuestion(Object? value) {
+  if (value is! String) return null;
+  final t = value.trim();
+  return t.isEmpty ? null : t;
+}
+
 class OptionGroup {
   const OptionGroup({
     required this.id,
@@ -83,10 +89,14 @@ class OptionGroup {
     required this.minSelect,
     required this.maxSelect,
     this.options = const [],
+    this.question,
   });
 
   final String id;
   final String name;
+
+  /// Domanda mostrata ai clienti («Vuoi aggiungere salse?», 0027); null = si usa il nome.
+  final String? question;
   final int minSelect;
   final int maxSelect;
   final List<OptionItem> options;
@@ -94,6 +104,7 @@ class OptionGroup {
   factory OptionGroup.fromJson(Map<String, dynamic> json) => OptionGroup(
         id: json['id'] as String,
         name: json['name'] as String,
+        question: _cleanQuestion(json['question']),
         minSelect: _parseInt(json['min_select']),
         maxSelect: _parseInt(json['max_select']),
         options: List.unmodifiable(
@@ -224,10 +235,14 @@ class GroupDraft {
     required this.minSelect,
     required this.maxSelect,
     this.options = const [],
+    this.question,
   });
 
   final String? id;
   final String name;
+
+  /// Domanda facoltativa; vuota = `null` (sempre inviata, così il pannello può anche cancellarla).
+  final String? question;
   final int minSelect;
   final int maxSelect;
   final List<OptionDraft> options;
@@ -235,6 +250,7 @@ class GroupDraft {
   Map<String, dynamic> toJson() => {
         if (id != null) 'id': id,
         'name': name.trim(),
+        'question': (question?.trim().isEmpty ?? true) ? null : question!.trim(),
         'min_select': minSelect,
         'max_select': maxSelect,
         'options': [for (final o in options) o.toJson()],
