@@ -111,6 +111,25 @@ const twoMin = MenuProduct(
   ],
 );
 
+/// Un gruppo obbligatorio vero (Gusto, senza default) accanto al Formato che parte da «Normale».
+const gustoId = 'aaaaaaaa-0000-4000-8000-000000000003';
+const gustoProduct = MenuProduct(
+  id: gustoId,
+  categoryId: 'special',
+  name: 'Con gusto',
+  priceCents: 1000,
+  groups: [
+    OptionGroup(id: 'g-gusto', name: 'Gusto', minSelect: 1, maxSelect: 1, options: [
+      MenuOption(id: 'gu1', name: 'Classico'),
+      MenuOption(id: 'gu2', name: 'Piccante'),
+    ]),
+    OptionGroup(id: 'g-fmt', name: 'Formato', question: 'Hai fame esagerata? (doppia carne)', minSelect: 1, maxSelect: 1, options: [
+      MenuOption(id: 'fm1', name: 'Single burger'),
+      MenuOption(id: 'fm2', name: 'Doppio burger', extraPriceCents: 400),
+    ]),
+  ],
+);
+
 FakeMenuRepository menuWith(List<MenuProduct> products) => FakeMenuRepository(
   menus: {
     lequileId: Menu(
@@ -171,11 +190,10 @@ void main() {
     tall(t);
     final app = await pumpCustomerApp(t, menu: menuWith([special]));
     await app.go('/product/$specialId?location=$lequileId');
-    // obbligatoria: aperta con il badge
-    expect(find.text('Normale'), findsOneWidget);
-    expect(find.descendant(of: header('g-formato'), matching: find.text('obbligatorio')), findsOneWidget);
+    // il Formato parte aperto, senza badge «obbligatorio» (Normale è già scelto)
+    expect(find.text('Normale'), findsWidgets);
+    expect(find.text('obbligatorio'), findsNothing);
     // facoltative: chiuse, niente badge, opzioni non visibili
-    expect(find.text('obbligatorio'), findsOneWidget);
     expect(find.text('Burger'), findsNothing);
     expect(find.text('Scamorza'), findsNothing);
     await t.tap(header('g-salse'));
@@ -192,7 +210,7 @@ void main() {
     final app = await pumpCustomerApp(t, menu: menuWith([special]));
     await app.go('/product/$specialId?location=$lequileId');
     expect(summaryText(t, 'g-salse'), 'Nessuna scelta');
-    expect(summaryText(t, 'g-formato'), 'Da scegliere');
+    expect(summaryText(t, 'g-formato'), 'Normale');
     expect(linePrice(t), 'Totale indicativo 15 €');
     // formaggio fuso: due scelte a +1,00 € ciascuna
     await t.tap(header('g-formaggio'));
@@ -221,46 +239,84 @@ void main() {
     expect(summaryText(t, 'g-salse'), 'Burger');
   });
 
-  testWidgets('«Hai fame esagerata?»: due grandi pulsanti Normale / Doppia carne +X €', (t) async {
+  testWidgets('«Hai fame esagerata?»: Normale già scelto, due grandi pulsanti, mai obbligatorio', (t) async {
     tall(t);
     final app = await pumpCustomerApp(t, menu: menuWith([special]));
     await app.go('/product/$specialId?location=$lequileId');
-    expect(find.text('Normale'), findsOneWidget);
+    expect(find.byKey(const Key('option-o-normale')), findsOneWidget);
     expect(find.text('Doppia carne +4 €'), findsOneWidget);
-    for (final text in ['Normale', 'Doppia carne +4 €']) {
-      expect(
-        t.getSize(find.ancestor(of: find.text(text), matching: find.byType(InkWell)).first).height,
-        greaterThanOrEqualTo(56),
-      );
+    for (final key in ['option-o-normale', 'option-o-doppia']) {
+      expect(t.getSize(find.byKey(Key(key))).height, greaterThanOrEqualTo(56));
     }
-    // obbligatorio: il pulsante «Aggiungi» è spento e dice cosa manca
-    expect(addButton(t).onPressed, isNull);
-    expect(find.text('Da scegliere: Hai fame esagerata? (doppia carne)'), findsOneWidget);
+    // niente obbligo: nessun badge, nessuna regola, nessun «Da scegliere», nessun bordo d'errore
+    expect(find.text('obbligatorio'), findsNothing);
+    expect(find.byKey(const Key('group-rule-g-formato')), findsNothing);
+    expect(find.textContaining('Da scegliere'), findsNothing);
+    expect(summaryText(t, 'g-formato'), 'Normale');
+    // «Aggiungi» è attivo subito, al prezzo base
+    expect(addButton(t).onPressed, isNotNull);
+    expect(linePrice(t), 'Totale indicativo 15 €');
+    // Normale è selezionato di default (letto dai lettori di schermo)
+    Tristate selected(String key) =>
+        t.getSemantics(find.byKey(Key(key))).getSemanticsData().flagsCollection.isSelected;
+    expect(selected('option-o-normale'), Tristate.isTrue);
+    expect(selected('option-o-doppia'), Tristate.isFalse);
     await t.tap(find.text('Doppia carne +4 €'));
     await t.pumpAndSettle();
-    expect(addButton(t).onPressed, isNotNull);
-    expect(find.textContaining('Da scegliere'), findsNothing);
     expect(linePrice(t), 'Totale indicativo 19 €');
     expect(summaryText(t, 'g-formato'), 'Doppia carne, +4 €');
-    // tornare a Normale (obbligatorio: non si può togliere, si sostituisce)
+    expect(selected('option-o-doppia'), Tristate.isTrue);
+    // si può tornare a Normale ma non deselezionare: un secondo tocco lascia la scelta
     await t.tap(find.byKey(const Key('option-o-normale')));
     await t.pumpAndSettle();
     expect(linePrice(t), 'Totale indicativo 15 €');
-    await t.tap(find.byKey(const Key('option-o-normale'))); // secondo tocco: resta scelto
+    await t.tap(find.byKey(const Key('option-o-normale')));
+    await t.pumpAndSettle();
+    expect(selected('option-o-normale'), Tristate.isTrue);
+    expect(addButton(t).onPressed, isNotNull);
+  });
+
+  testWidgets('aggiungi subito: il carrello riceve l\'opzione di default (min 1 soddisfatto)', (t) async {
+    tall(t);
+    final app = await pumpCustomerApp(t, menu: menuWith([special]));
+    await app.go('/product/$specialId?location=$lequileId');
+    await t.tap(find.text('Aggiungi al carrello'));
+    await t.pumpAndSettle();
+    final line = app.container.read(cartProvider).lines.single;
+    expect(line.eachCents, 1500);
+    expect(line.options.map((o) => o.id), ['o-normale']);
+  });
+
+  testWidgets('gli altri gruppi obbligatori (Gusto) restano obbligatori, senza default', (t) async {
+    tall(t);
+    final app = await pumpCustomerApp(t, menu: menuWith([gustoProduct]));
+    await app.go('/product/$gustoId?location=$lequileId');
+    expect(find.descendant(of: header('g-gusto'), matching: find.text('obbligatorio')), findsOneWidget);
+    expect(find.descendant(of: header('g-fmt'), matching: find.text('obbligatorio')), findsNothing);
+    expect(summaryText(t, 'g-gusto'), 'Da scegliere');
+    expect(summaryText(t, 'g-fmt'), 'Single burger');
+    expect(addButton(t).onPressed, isNull);
+    expect(find.text('Da scegliere: Gusto'), findsOneWidget);
+    await t.tap(find.text('Piccante'));
     await t.pumpAndSettle();
     expect(addButton(t).onPressed, isNotNull);
-    // stato scelto letto dai lettori di schermo
-    final sem = t.getSemantics(find.byKey(const Key('option-o-normale')));
-    expect(sem.getSemanticsData().flagsCollection.isSelected, Tristate.isTrue);
+    expect(find.textContaining('Da scegliere'), findsNothing);
   });
 
   testWidgets('con tre formati resta l\'elenco a scelta singola (nessun pulsante doppio)', (t) async {
     tall(t);
     final app = await pumpCustomerApp(t, menu: menuWith([twoMin]));
     await app.go('/product/${twoMin.id}?location=$lequileId');
-    expect(find.text('Single'), findsOneWidget);
     expect(find.text('Doppio'), findsOneWidget);
     expect(find.byType(RadioListTile<String>), findsNWidgets(3));
+    // la prima a prezzo 0 (Single) è già scelta e non si toglie
+    RadioListTile<String> radio(String id) => t.widget<RadioListTile<String>>(find.byKey(Key('option-$id')));
+    expect(find.text('Obbligatorio · scegli 1'), findsNothing);
+    expect(summaryText(t, 'g-tre'), 'Single');
+    await t.tap(find.text('Doppio'));
+    await t.pumpAndSettle();
+    expect(summaryText(t, 'g-tre'), 'Doppio, +3 €');
+    expect(radio('f2'), isNotNull);
   });
 
   testWidgets('min/max in italiano: messaggi chiari, caselle spente al massimo', (t) async {
@@ -269,7 +325,7 @@ void main() {
     await app.go('/product/${twoMin.id}?location=$lequileId');
     // «Gusti» richiede almeno 2 (max 3)
     expect(find.text('Obbligatorio · da 2 a 3'), findsOneWidget);
-    expect(find.text('Da scegliere: Gusti, Hai fame esagerata? (doppia carne)'), findsOneWidget);
+    expect(find.text('Da scegliere: Gusti'), findsOneWidget);
     await t.tap(find.text('Alfa'));
     await t.pumpAndSettle();
     expect(find.text('Scegline ancora 1 (minimo 2)'), findsOneWidget);
@@ -279,12 +335,11 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Hai raggiunto il massimo: 3 scelte'), findsOneWidget);
     expect(t.widget<CheckboxListTile>(find.byKey(const Key('option-d'))).onChanged, isNull);
-    // finché manca il formato non si può aggiungere
-    expect(addButton(t).onPressed, isNull);
-    expect(find.text('Da scegliere: Hai fame esagerata? (doppia carne)'), findsOneWidget);
+    // minimo raggiunto e Formato già su «Single»: si può aggiungere subito
+    expect(addButton(t).onPressed, isNotNull);
+    expect(linePrice(t), 'Totale indicativo 10 €');
     await t.tap(find.text('Doppio'));
     await t.pumpAndSettle();
-    expect(addButton(t).onPressed, isNotNull);
     expect(linePrice(t), 'Totale indicativo 13 €');
   });
 
@@ -324,8 +379,8 @@ void main() {
     // l'etichetta letta contiene domanda, «obbligatorio» e riepilogo
     final label = t.getSemantics(header('g-formato')).label;
     expect(label, contains('Hai fame esagerata? (doppia carne)'));
-    expect(label, contains('obbligatorio'));
-    expect(label, contains('Da scegliere'));
+    expect(label, isNot(contains('obbligatorio'))); // Normale è già scelto
+    expect(label, contains('Normale'));
     handle.dispose();
   });
 

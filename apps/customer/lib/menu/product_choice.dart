@@ -31,6 +31,13 @@ class GroupProblem {
 class ProductChoice {
   const ProductChoice({this.selected = const {}, this.removed = const {}, this.quantity = 1});
 
+  /// Scelte iniziali di un prodotto: per ogni gruppo con un'opzione di default (Formato →
+  /// «Normale»/«Single») quella opzione è già scelta.
+  factory ProductChoice.initial(MenuProduct product) => ProductChoice(selected: {
+        for (final g in product.groups)
+          if (g.defaultOption != null) g.id: {g.defaultOption!.id},
+      });
+
   static const minQuantity = 1;
   static const maxQuantity = 20;
 

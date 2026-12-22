@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/harness.dart';
 import '../support/menu_fixtures.dart';
-import 'question_accordion_test.dart' show special, specialId, menuWith;
+import 'question_accordion_test.dart' show special, specialId, menuWith, gustoProduct, gustoId;
 
 const _fontDir = '/opt/flutter/bin/cache/artifacts/material_fonts';
 
@@ -70,5 +70,16 @@ void main() {
     await t.tap(find.byKey(const Key('group-header-g-formaggio')));
     await t.pumpAndSettle();
     await shot(t, 'domande_3_riepilogo.png');
+  }, skip: dir == null);
+
+  testWidgets('screenshot: Gusto obbligatorio accanto al Formato di default', (t) async {
+    await t.runAsync(_loadFonts);
+    goldenFileComparator = _Writer(dir!);
+    t.view.physicalSize = const Size(822, 3000);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    final app = await pumpCustomerApp(t, menu: menuWith([gustoProduct]));
+    await app.go('/product/$gustoId?location=$lequileId');
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('domande_4_gusto_obbligatorio.png'));
   }, skip: dir == null);
 }

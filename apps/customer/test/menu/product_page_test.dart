@@ -26,19 +26,19 @@ void tall(WidgetTester t) {
 Finder spoken(String label) => find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == label);
 
 void main() {
-  testWidgets('gruppo obbligatorio: pulsante disattivato finché non si sceglie', (t) async {
+  testWidgets('Formato: «Single burger» già scelto, «Aggiungi» attivo subito; Doppio cambia il prezzo', (t) async {
     tall(t);
     final app = await pumpCustomerApp(t);
     await app.go('/product/$bigBaconId?location=$lequileId');
     expect(find.text('BigBacon Cheese'), findsWidgets);
     expect(find.text(allergyNotice), findsOneWidget);
-    expect(find.text('Obbligatorio · scegli 1'), findsOneWidget);
-    expect(find.text('Da scegliere: Formato'), findsOneWidget);
-    expect(addButton(t).onPressed, isNull);
+    expect(find.text('Obbligatorio · scegli 1'), findsNothing);
+    expect(find.text('obbligatorio'), findsNothing);
+    expect(find.textContaining('Da scegliere'), findsNothing);
+    expect(addButton(t).onPressed, isNotNull);
     expect(linePrice(t), 'Totale indicativo 9 €');
     await t.tap(find.text('Doppio burger +4 €'));
     await t.pumpAndSettle();
-    expect(find.text('Da scegliere: Formato'), findsNothing);
     expect(addButton(t).onPressed, isNotNull);
     expect(linePrice(t), 'Totale indicativo 13 €');
     // ingrediente rimovibile sì, non rimovibile no

@@ -112,6 +112,16 @@ class OptionGroup {
 
   bool get required => minSelect > 0;
 
+  /// «Formato» a scelta singola obbligatoria con un'opzione a prezzo 0 (Normale/Single): quella
+  /// opzione è scelta di default e non si può togliere, quindi per il cliente non è un obbligo.
+  MenuOption? get defaultOption {
+    if (!(single && required) || name.trim().toLowerCase() != 'formato') return null;
+    for (final o in options) {
+      if (o.extraPriceCents == 0) return o;
+    }
+    return null;
+  }
+
   /// Titolo mostrato al cliente: la domanda se c'è, altrimenti il nome.
   String get title => question ?? name;
 

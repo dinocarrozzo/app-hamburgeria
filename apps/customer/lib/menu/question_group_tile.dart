@@ -107,6 +107,8 @@ class _QuestionGroupTileState extends State<QuestionGroupTile> {
     if (widget.readOnly) return _readOnly(theme, g);
     final selected = widget.choice.selectedIn(g.id).where((id) => g.options.any((o) => o.id == id)).length;
     final unmet = g.required && selected < g.minSelect;
+    // Formato con «Normale» di default: sembra una scelta come le altre, non un obbligo.
+    final badge = g.required && g.defaultOption == null;
     final summary = groupSummary(g, widget.choice);
     final scheme = theme.colorScheme;
     return Material(
@@ -124,7 +126,7 @@ class _QuestionGroupTileState extends State<QuestionGroupTile> {
             container: true,
             button: true,
             expanded: _open,
-            label: '${g.title}${g.required ? ', obbligatorio' : ''}, $summary',
+            label: '${g.title}${badge ? ', obbligatorio' : ''}, $summary',
             hint: _open ? 'Tocca per chiudere' : 'Tocca per aprire',
             excludeSemantics: true,
             onTap: () => setState(() => _open = !_open),
@@ -146,7 +148,7 @@ class _QuestionGroupTileState extends State<QuestionGroupTile> {
                               spacing: 8,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                if (g.required)
+                                if (badge)
                                   DecoratedBox(
                                     decoration: BoxDecoration(
                                       color: unmet ? scheme.errorContainer : scheme.primaryContainer,
@@ -187,14 +189,16 @@ class _QuestionGroupTileState extends State<QuestionGroupTile> {
 
   Widget _body(ThemeData theme, OptionGroup g, int selected, bool unmet) {
     final hint = groupLimitHint(g, selected);
-    final rule = Text(
-      groupRuleText(g),
-      key: Key('group-rule-${g.id}'),
-      style: theme.textTheme.bodySmall?.copyWith(
-        color: unmet ? theme.colorScheme.error : null,
-        fontWeight: g.required ? FontWeight.w600 : null,
-      ),
-    );
+    final rule = g.defaultOption != null
+        ? null
+        : Text(
+            groupRuleText(g),
+            key: Key('group-rule-${g.id}'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: unmet ? theme.colorScheme.error : null,
+              fontWeight: g.required ? FontWeight.w600 : null,
+            ),
+          );
     final Widget options;
     if (g.options.isEmpty) {
       options = const Padding(padding: EdgeInsets.only(top: 6), child: Text('Al momento non disponibile'));
@@ -239,7 +243,7 @@ class _QuestionGroupTileState extends State<QuestionGroupTile> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          rule,
+          ?rule,
           if (hint != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),

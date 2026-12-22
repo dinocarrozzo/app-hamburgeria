@@ -145,4 +145,50 @@ void main() {
       expect(c.selectedOptions(burger).map((o) => o.id), ['doppio', 'integrale']);
     });
   });
+
+  group('opzione di default del Formato (decisions §42.5)', () {
+    OptionGroup g(String name, {int min = 1, int max = 1, List<MenuOption>? options}) => OptionGroup(
+          id: name,
+          name: name,
+          minSelect: min,
+          maxSelect: max,
+          options: options ??
+              const [
+                MenuOption(id: 'a', name: 'Single'),
+                MenuOption(id: 'b', name: 'Doppio', extraPriceCents: 300),
+              ],
+        );
+
+    test('Formato singolo obbligatorio: default = prima opzione a prezzo 0', () {
+      expect(g('Formato').defaultOption?.id, 'a');
+      expect(g('formato ').defaultOption?.id, 'a');
+    });
+
+    test('nessun default per altri gruppi o altre regole', () {
+      expect(g('Gusto').defaultOption, isNull);
+      expect(g('Formula').defaultOption, isNull);
+      expect(g('Formato', min: 0).defaultOption, isNull);
+      expect(g('Formato', min: 0, max: 2).defaultOption, isNull);
+      expect(
+        g('Formato', options: const [MenuOption(id: 'x', name: 'Solo', extraPriceCents: 100)]).defaultOption,
+        isNull,
+      );
+    });
+
+    test('ProductChoice.initial seleziona i default e il prodotto è subito valido', () {
+      final p = MenuProduct(
+        id: 'p', categoryId: 'c', name: 'P', priceCents: 1000,
+        groups: [g('Formato'), g('Gusto')],
+      );
+      final c = ProductChoice.initial(p);
+      expect(c.isSelected('Formato', 'a'), isTrue);
+      expect(c.selectedIn('Gusto'), isEmpty);
+      expect(c.validate(p).map((x) => x.groupId), ['Gusto']); // solo il Gusto manca
+      final onlyFormato = MenuProduct(id: 'q', categoryId: 'c', name: 'Q', priceCents: 1000, groups: [g('Formato')]);
+      expect(ProductChoice.initial(onlyFormato).isValid(onlyFormato), isTrue);
+      // non si deseleziona (resta min 1)
+      final again = ProductChoice.initial(onlyFormato).toggle(onlyFormato.groups.single, 'a');
+      expect(again.isSelected('Formato', 'a'), isTrue);
+    });
+  });
 }

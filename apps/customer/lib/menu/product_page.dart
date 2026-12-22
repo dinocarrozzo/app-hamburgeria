@@ -63,7 +63,7 @@ class _ProductView extends ConsumerStatefulWidget {
 }
 
 class _ProductViewState extends ConsumerState<_ProductView> {
-  ProductChoice _choice = const ProductChoice();
+  late ProductChoice _choice = ProductChoice.initial(widget.found.product);
   bool _adding = false;
 
   MenuProduct get _product => widget.found.product;
