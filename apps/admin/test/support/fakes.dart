@@ -49,6 +49,40 @@ class FakeAuthRepository implements AuthRepository {
     if (signInError != null) throw signInError!;
   }
 
+  final List<String> resetRequests = [];
+  final List<({String email, String code})> verifies = [];
+  final List<String> passwordUpdates = [];
+  Object? resetError;
+  Object? verifyError;
+  Object? updateError;
+  Completer<void>? resetGate;
+  Completer<void>? verifyGate;
+  Completer<void>? updateGate;
+  /// Dopo una verifica riuscita il codice crea la sessione (come GoTrue), se valorizzato.
+  String? userIdAfterVerify;
+
+  @override
+  Future<void> sendPasswordResetCode(String email) async {
+    resetRequests.add(email);
+    await resetGate?.future;
+    if (resetError != null) throw resetError!;
+  }
+
+  @override
+  Future<void> verifyRecoveryCode({required String email, required String code}) async {
+    verifies.add((email: email, code: code));
+    await verifyGate?.future;
+    if (verifyError != null) throw verifyError!;
+    if (userIdAfterVerify != null) emitRaw(userIdAfterVerify);
+  }
+
+  @override
+  Future<void> updatePassword(String newPassword) async {
+    passwordUpdates.add(newPassword);
+    await updateGate?.future;
+    if (updateError != null) throw updateError!;
+  }
+
   @override
   Future<void> signOut() async {
     log.entries.add('signOut');

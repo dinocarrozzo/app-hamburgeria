@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'auth_failure.dart';
+import 'validators.dart';
+
 enum AppRole {
   customer,
   staff,
@@ -54,6 +57,17 @@ abstract class AuthRepository {
   Stream<String?> authUserIdChanges();
   String? get currentUserId;
   Future<void> signIn({required String email, required String password});
+
+  /// Recupero password, passo 1: invia il codice di 6 cifre per email. Lancia [AuthFailure].
+  Future<void> sendPasswordResetCode(String email);
+
+  /// Passo 2: verifica il codice. Se è giusto GoTrue crea la sessione e il codice è
+  /// consumato: il passo 3 non deve più chiederlo. Lancia [AuthFailure].
+  Future<void> verifyRecoveryCode({required String email, required String code});
+
+  /// Passo 3 (ritentabile senza codice) e «Cambia password»: salva la nuova password
+  /// dell'utente collegato. Lancia [AuthFailure].
+  Future<void> updatePassword(String newPassword);
   Future<void> signOut();
   Future<Profile> loadProfile(String userId);
 }
@@ -81,6 +95,28 @@ class SupabaseAuthRepository implements AuthRepository {
   Future<void> signIn({required String email, required String password}) async {
     await _client.auth.signInWithPassword(email: email, password: password);
   }
+
+  Future<T> _guard<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } catch (e) {
+      throw mapAuthError(e);
+    }
+  }
+
+  @override
+  Future<void> sendPasswordResetCode(String email) =>
+      _guard(() => _client.auth.resetPasswordForEmail(cleanText(email)));
+
+  @override
+  Future<void> verifyRecoveryCode({required String email, required String code}) => _guard(
+        () => _client.auth
+            .verifyOTP(type: OtpType.recovery, email: cleanText(email), token: code.trim()),
+      );
+
+  @override
+  Future<void> updatePassword(String newPassword) =>
+      _guard(() => _client.auth.updateUser(UserAttributes(password: newPassword)));
 
   @override
   Future<void> signOut() => _client.auth.signOut();

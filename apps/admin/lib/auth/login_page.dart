@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'password_recovery_page.dart';
 import 'role_provider.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
@@ -125,6 +126,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           const Text('Accedi'),
                         ],
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                              builder: (_) => const PasswordRecoveryPage())),
+                      child: const Text('Password dimenticata?'),
                     ),
                   ],
                 ),
