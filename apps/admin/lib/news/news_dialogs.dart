@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/image_field.dart';
 import '../orders/order_format.dart' show clockProvider;
 import '../orders/order_models.dart' show LocationInfo;
+import '../promotions/campaigns_repository.dart' show campaignsRepositoryProvider;
 import 'news_models.dart';
 
 /// Selettori di data e ora (sostituibili nei test).
@@ -21,7 +23,12 @@ final newsPickersProvider = Provider<NewsPickers>((ref) => const NewsPickers());
 
 enum _Publish { now, schedule, keep }
 
-/// Finestra "Nuova novità" / "Modifica novità". Restituisce la novità o null se annullata.
+/// Novità da salvare; [notify]: dopo il salvataggio si prepara anche la notifica ai clienti.
+typedef NewsDialogResult = ({NewsItem item, bool notify});
+
+/// Finestra "Nuova novità" / "Modifica novità". Restituisce null se annullata.
+/// La foto si carica subito nel bucket `promo-images` (lo stesso delle promozioni, solo admin);
+/// l'indirizzo di una foto già presente resta quello finché non la si cambia.
 ///
 /// Pubblicazione: "Pubblica subito" (ora = orologio iniettabile) o "Programma" (data e ora,
 /// non nel passato). Modificando una novità GIÀ pubblicata la data resta quella e il
@@ -32,9 +39,9 @@ class NewsDialog extends ConsumerStatefulWidget {
   final NewsItem? existing;
   final List<LocationInfo> locations;
 
-  static Future<NewsItem?> show(BuildContext context,
+  static Future<NewsDialogResult?> show(BuildContext context,
           {NewsItem? existing, required List<LocationInfo> locations}) =>
-      showDialog<NewsItem>(
+      showDialog<NewsDialogResult>(
           context: context, builder: (_) => NewsDialog(existing: existing, locations: locations));
 
   @override
@@ -44,7 +51,9 @@ class NewsDialog extends ConsumerStatefulWidget {
 class _NewsDialogState extends ConsumerState<NewsDialog> {
   late final TextEditingController _title;
   late final TextEditingController _body;
-  late final TextEditingController _image;
+  late String? _imageUrl;
+  bool _uploading = false;
+  bool _notify = false;
   late String? _locationId;
   late _Publish _publish;
   DateTime? _date;
@@ -57,7 +66,7 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
     final e = widget.existing;
     _title = TextEditingController(text: e?.title ?? '');
     _body = TextEditingController(text: e?.body ?? '');
-    _image = TextEditingController(text: e?.imageUrl ?? '');
+    _imageUrl = e?.imageUrl;
     _locationId = e?.locationId;
     if (e == null) {
       _publish = _Publish.now;
@@ -75,7 +84,6 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
   void dispose() {
     _title.dispose();
     _body.dispose();
-    _image.dispose();
     super.dispose();
   }
 
@@ -97,7 +105,7 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
   bool _isValid(DateTime now) =>
       newsTitleError(_title.text) == null &&
       newsBodyError(_body.text) == null &&
-      newsImageError(_image.text) == null &&
+      !_uploading &&
       _scheduleError(now) == null;
 
   Future<void> _pickDate() async {
@@ -131,7 +139,6 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
       return;
     }
     _done = true;
-    final image = _image.text.trim();
     final publishedAt = switch (_publish) {
       // Nuova novità: nessuna data inviata, la mette il database (now()). In modifica (es. una
       // programmata da anticipare) serve l'istante esplicito.
@@ -139,14 +146,15 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
       _Publish.schedule => _scheduled!,
       _Publish.keep => widget.existing!.publishedAt,
     };
-    Navigator.of(context).pop(NewsItem(
+    final item = NewsItem(
       id: widget.existing?.id,
       title: _title.text.trim(),
       body: _body.text.trim(),
-      imageUrl: image.isEmpty ? null : image,
+      imageUrl: _imageUrl,
       locationId: _locationId,
       publishedAt: publishedAt,
-    ));
+    );
+    Navigator.of(context).pop((item: item, notify: _notify && _publish == _Publish.now));
   }
 
   List<DropdownMenuItem<String?>> get _locationItems {
@@ -199,15 +207,11 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('news-image'),
-                controller: _image,
-                keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                  labelText: 'Indirizzo immagine (facoltativo)',
-                  errorText: newsImageError(_image.text),
-                ),
-                onChanged: (_) => setState(() {}),
+              ImageField(
+                url: _imageUrl,
+                upload: ref.read(campaignsRepositoryProvider).uploadImage,
+                onChanged: (url) => setState(() => _imageUrl = url),
+                onBusyChanged: (busy) => setState(() => _uploading = busy),
               ),
               const SizedBox(height: 12),
               InputDecorator(
@@ -238,7 +242,19 @@ class _NewsDialogState extends ConsumerState<NewsDialog> {
                   selected: {_publish},
                   onSelectionChanged: (s) => setState(() => _publish = s.first),
                 ),
+                if (_publish == _Publish.now)
+                  CheckboxListTile(
+                    key: const ValueKey('news-notify'),
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _notify,
+                    onChanged: (v) => setState(() => _notify = v ?? false),
+                    title: const Text('Invia anche notifica ai clienti'),
+                    subtitle: const Text('Dopo il salvataggio scegli a chi inviarla e confermi.'),
+                  ),
                 if (_publish == _Publish.schedule) ...[
+                  const SizedBox(height: 8),
+                  const Text('La notifica si può inviare dall\'elenco, dopo la pubblicazione.'),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 12,

@@ -31,6 +31,15 @@ class NewsItem {
         publishedAt: DateTime.parse(json['published_at'] as String),
       );
 
+  NewsItem withId(String id) => NewsItem(
+        id: id,
+        title: title,
+        body: body,
+        imageUrl: imageUrl,
+        locationId: locationId,
+        publishedAt: publishedAt,
+      );
+
   /// Riga da scrivere (senza id). `published_at`, se presente, è SEMPRE un istante UTC ("…Z"),
   /// qualunque sia il fuso del dispositivo; se [publishedAt] è null la chiave manca.
   Map<String, dynamic> toRow() => {
@@ -57,16 +66,6 @@ String? newsBodyError(String input) {
   if (n == 0) return 'Obbligatorio';
   if (n > 5000) return 'Massimo 5000 caratteri';
   return null;
-}
-
-/// Facoltativo: vuoto va bene; altrimenti deve iniziare con http:// o https:// e non
-/// contenere spazi.
-String? newsImageError(String input) {
-  final t = input.trim();
-  if (t.isEmpty) return null;
-  return RegExp(r'^https?://[^\s]+$', caseSensitive: false).hasMatch(t)
-      ? null
-      : 'Indirizzo http(s) non valido';
 }
 
 /// Etichetta della sede: "Tutte le sedi", il nome, o "Sede sconosciuta" se l'id non è

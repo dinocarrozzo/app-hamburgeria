@@ -7,8 +7,10 @@ import '../auth/role_provider.dart';
 import '../menu/menu_dialogs.dart' show confirmMenuAction;
 import '../orders/order_format.dart' show clockProvider;
 import '../orders/order_models.dart' show LocationInfo;
+import '../promotions/campaigns_repository.dart';
 import 'news_dialogs.dart';
 import 'news_models.dart';
+import 'news_push_flow.dart';
 import 'news_repository.dart';
 
 /// Le novità lette dal server hanno sempre una data.
@@ -91,13 +93,16 @@ class _NewsViewState extends ConsumerState<NewsView> {
   }
 
   /// Una scrittura alla volta; poi si ricarica l'elenco (sempre, anche dopo un errore).
-  Future<void> _run(Future<void> Function() action) async {
-    if (_busy) return;
+  /// `true` se è riuscita.
+  Future<bool> _run(Future<void> Function() action) async {
+    if (_busy) return false;
     setState(() => _busy = true);
     try {
       await action();
+      return true;
     } catch (e) {
       if (mounted) _snack(describeNewsError(e));
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
       await _reloadList();
@@ -105,10 +110,23 @@ class _NewsViewState extends ConsumerState<NewsView> {
   }
 
   Future<void> _edit([NewsItem? existing]) async {
-    final item = await NewsDialog.show(context, existing: existing, locations: _locations);
-    if (item == null || !mounted) return;
-    await _run(() => _repo.save(item));
+    final result = await NewsDialog.show(context, existing: existing, locations: _locations);
+    if (result == null || !mounted) return;
+    late final String id;
+    final saved = await _run(() async => id = await _repo.save(result.item));
+    if (saved && result.notify && mounted) await _notify(result.item.withId(id));
   }
+
+  /// Prepara la notifica di una novità pubblicata: nulla parte senza la conferma finale.
+  Future<void> _notify(NewsItem item) => _run(() => runNewsPushFlow(
+        context,
+        repo: ref.read(campaignsRepositoryProvider),
+        news: item,
+        clock: ref.read(clockProvider),
+        notify: (m) {
+          if (mounted) _snack(m);
+        },
+      ));
 
   Future<void> _delete(NewsItem item) async {
     final ok = await confirmMenuAction(context,
@@ -189,6 +207,17 @@ class _NewsViewState extends ConsumerState<NewsView> {
                         ),
                     ],
                   ),
+                  // solo se pubblicata: il collegamento della notifica deve aprirsi
+                  if (!n.isScheduled(now)) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: ValueKey('notify-news-${n.id}'),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                      onPressed: _busy ? null : () => _notify(n),
+                      icon: const Icon(Icons.send),
+                      label: const Text('Invia come notifica'),
+                    ),
+                  ],
                 ],
               ),
             ),

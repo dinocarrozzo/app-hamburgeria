@@ -63,9 +63,11 @@ void main() {
 
   group('save', () {
     test('insert "Pubblica subito": POST senza published_at e senza id', () async {
-      final (repo, h) = repoReturning(<Object>[]);
-      await repo.save(const NewsItem(title: ' Ciao ', body: 'Testo', imageUrl: '', locationId: null));
+      final (repo, h) = repoReturning({'id': 'n9'});
+      final id = await repo.save(const NewsItem(title: ' Ciao ', body: 'Testo', imageUrl: '', locationId: null));
+      expect(id, 'n9', reason: 'serve per il collegamento della notifica');
       final req = only(h);
+      expect(req.url.queryParameters['select'], 'id');
       expect(req.method, 'POST');
       expect(req.url.path, '/rest/v1/news');
       expect(jsonDecode(req.body), {'title': 'Ciao', 'body': 'Testo', 'image_url': null, 'location_id': null});
@@ -74,7 +76,7 @@ void main() {
     });
 
     test('insert programmata: published_at in UTC ISO', () async {
-      final (repo, h) = repoReturning(<Object>[]);
+      final (repo, h) = repoReturning({'id': 'n9'});
       await repo.save(NewsItem(title: 't', body: 'b', locationId: 'l1', publishedAt: DateTime.parse('2026-12-24T20:30:00+01:00')));
       expect(jsonDecode(only(h).body), {
         'title': 't', 'body': 'b', 'image_url': null, 'location_id': 'l1', 'published_at': '2026-12-24T19:30:00.000Z',

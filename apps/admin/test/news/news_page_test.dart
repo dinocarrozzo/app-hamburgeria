@@ -94,20 +94,15 @@ void main() {
   });
 
   group('nuova novità: validazione', () {
-    final cases = <({String title, String body, String image, bool ok, String why})>[
-      (title: 'T', body: 'B', image: '', ok: true, why: 'minimo valido'),
-      (title: 'a' * 200, body: 'b' * 5000, image: 'https://x.it/a.png', ok: true, why: 'limiti esatti e https'),
-      (title: 'T', body: 'B', image: 'http://x.it/a.png', ok: true, why: 'immagine http'),
-      (title: '', body: 'B', image: '', ok: false, why: 'titolo vuoto'),
-      (title: '  \t', body: 'B', image: '', ok: false, why: 'titolo di soli spazi'),
-      (title: 'a' * 201, body: 'B', image: '', ok: false, why: 'titolo di 201 caratteri'),
-      (title: 'T', body: '', ok: false, image: '', why: 'testo vuoto'),
-      (title: 'T', body: '   ', ok: false, image: '', why: 'testo di soli spazi'),
-      (title: 'T', body: 'b' * 5001, image: '', ok: false, why: 'testo di 5001 caratteri'),
-      (title: 'T', body: 'B', image: 'ftp://x.it/a.png', ok: false, why: 'immagine ftp'),
-      (title: 'T', body: 'B', image: 'www.x.it/a.png', ok: false, why: 'immagine senza schema'),
-      (title: 'T', body: 'B', image: 'javascript:alert(1)', ok: false, why: 'immagine javascript'),
-      (title: 'T', body: 'B', image: 'https://x it', ok: false, why: 'immagine con spazi'),
+    final cases = <({String title, String body, bool ok, String why})>[
+      (title: 'T', body: 'B', ok: true, why: 'minimo valido'),
+      (title: 'a' * 200, body: 'b' * 5000, ok: true, why: 'limiti esatti'),
+      (title: '', body: 'B', ok: false, why: 'titolo vuoto'),
+      (title: '  \t', body: 'B', ok: false, why: 'titolo di soli spazi'),
+      (title: 'a' * 201, body: 'B', ok: false, why: 'titolo di 201 caratteri'),
+      (title: 'T', body: '', ok: false, why: 'testo vuoto'),
+      (title: 'T', body: '   ', ok: false, why: 'testo di soli spazi'),
+      (title: 'T', body: 'b' * 5001, ok: false, why: 'testo di 5001 caratteri'),
     ];
     for (final c in cases) {
       testWidgets(c.why, (tester) async {
@@ -115,14 +110,13 @@ void main() {
         await openNew(tester);
         await enterKey(tester, 'news-title', c.title);
         await enterKey(tester, 'news-body', c.body);
-        await enterKey(tester, 'news-image', c.image);
         expect(saveEnabled(tester), c.ok);
         await tester.tap(key('save-news'), warnIfMissed: false);
         await tester.pumpAndSettle();
         if (c.ok) {
           expect(repo.saved, hasLength(1));
           expect(repo.saved.single.title, c.title.trim());
-          expect(repo.saved.single.imageUrl, c.image.isEmpty ? null : c.image);
+          expect(repo.saved.single.imageUrl, isNull);
         } else {
           expect(repo.saved, isEmpty);
           expect(key('news-title'), findsOneWidget, reason: 'la finestra resta aperta');
@@ -135,10 +129,8 @@ void main() {
       await openNew(tester);
       await enterKey(tester, 'news-title', 'a' * 201);
       await enterKey(tester, 'news-body', 'b' * 5001);
-      await enterKey(tester, 'news-image', 'ftp://x');
       expect(find.text('Massimo 200 caratteri'), findsOneWidget);
       expect(find.text('Massimo 5000 caratteri'), findsOneWidget);
-      expect(find.text('Indirizzo http(s) non valido'), findsOneWidget);
     });
   });
 

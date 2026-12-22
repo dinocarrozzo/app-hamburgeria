@@ -10,8 +10,8 @@ abstract class NewsRepository {
   /// Tutte le novità, la più recente per prima.
   Future<List<NewsItem>> list();
 
-  /// Update se la novità ha un id, insert altrimenti.
-  Future<void> save(NewsItem item);
+  /// Update se la novità ha un id, insert altrimenti; restituisce l'id.
+  Future<String> save(NewsItem item);
   Future<void> delete(String id);
   Future<List<LocationInfo>> locations();
 }
@@ -48,13 +48,14 @@ class SupabaseNewsRepository implements NewsRepository {
   }
 
   @override
-  Future<void> save(NewsItem item) async {
+  Future<String> save(NewsItem item) async {
     final id = item.id;
     if (id == null) {
-      await _client.from('news').insert(item.toRow());
-    } else {
-      await expectRow(_client.from('news').update(item.toRow()).eq('id', id).select('id'));
+      final row = await _client.from('news').insert(item.toRow()).select('id').single();
+      return row['id'] as String;
     }
+    await expectRow(_client.from('news').update(item.toRow()).eq('id', id).select('id'));
+    return id;
   }
 
   @override

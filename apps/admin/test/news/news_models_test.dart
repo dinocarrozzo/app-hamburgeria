@@ -82,22 +82,6 @@ void main() {
     expect(at(now.subtract(const Duration(minutes: 1))).isScheduled(now), isFalse);
   });
 
-  test('validatori', () {
-    expect(newsTitleError(''), 'Obbligatorio');
-    expect(newsTitleError('   '), 'Obbligatorio');
-    expect(newsTitleError('a' * 200), isNull);
-    expect(newsTitleError('a' * 201), 'Massimo 200 caratteri');
-    expect(newsBodyError('\n'), 'Obbligatorio');
-    expect(newsBodyError('a' * 5000), isNull);
-    expect(newsBodyError('a' * 5001), 'Massimo 5000 caratteri');
-    for (final ok in ['', '  ', 'http://x.it', 'https://x.it/a.png?q=1', 'HTTPS://X.IT']) {
-      expect(newsImageError(ok), isNull, reason: ok);
-    }
-    for (final bad in ['ftp://x.it', 'www.x.it', 'javascript:alert(1)', 'https://', 'http://a b', 'x.it/a.png', 'httpx://a.it']) {
-      expect(newsImageError(bad), 'Indirizzo http(s) non valido', reason: bad);
-    }
-  });
-
   test('etichetta della sede', () {
     expect(newsLocationLabel(null, {'a': 'Lecce'}), 'Tutte le sedi');
     expect(newsLocationLabel('a', {'a': 'Lecce'}), 'Lecce');

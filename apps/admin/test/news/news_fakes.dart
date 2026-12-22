@@ -1,17 +1,20 @@
 import 'dart:async';
 
 import 'package:admin/auth/role_provider.dart';
+import 'package:admin/core/external_actions.dart';
 import 'package:admin/news/news_dialogs.dart';
 import 'package:admin/news/news_models.dart';
 import 'package:admin/news/news_page.dart';
 import 'package:admin/news/news_repository.dart';
 import 'package:admin/orders/order_format.dart' show clockProvider;
 import 'package:admin/orders/order_models.dart';
+import 'package:admin/promotions/campaigns_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../promotions/promotions_fakes.dart' show FakeCampaignsRepository, FakeImagePicker;
 import '../support/fakes.dart';
 
 PostgrestException pgErr(String message, {String code = 'P0001'}) =>
@@ -19,6 +22,8 @@ PostgrestException pgErr(String message, {String code = 'P0001'}) =>
 
 const lequile = LocationInfo(id: 'loc-1', name: 'Lequile', ordersEnabled: true, ordersSupported: true);
 const lecce = LocationInfo(id: 'loc-2', name: 'Lecce', ordersEnabled: true, ordersSupported: true);
+
+const newNewsId = '55555555-5555-4555-8555-555555555555';
 
 /// Ora fissa dei test (ora locale del dispositivo).
 final fixedNow = DateTime(2026, 12, 9, 12, 0);
@@ -60,14 +65,15 @@ class FakeNewsRepository implements NewsRepository {
   }
 
   @override
-  Future<void> save(NewsItem item) async {
+  Future<String> save(NewsItem item) async {
     calls.add('save:${item.id}');
     saved.add(item);
     await saveGate?.future;
     if (saveError != null) throw saveError!;
     items = item.id == null
-        ? [...items, NewsItem(id: 'n-new', title: item.title, body: item.body, imageUrl: item.imageUrl, locationId: item.locationId, publishedAt: item.publishedAt)]
+        ? [...items, NewsItem(id: newNewsId, title: item.title, body: item.body, imageUrl: item.imageUrl, locationId: item.locationId, publishedAt: item.publishedAt)]
         : [for (final x in items) x.id == item.id ? item : x];
+    return item.id ?? newNewsId;
   }
 
   @override
@@ -106,6 +112,8 @@ Future<FakeNewsRepository> pumpNews(WidgetTester tester,
     {Profile profile = adminProfile,
     FakeNewsRepository? repo,
     FakePickers? pickers,
+    FakeCampaignsRepository? campaigns,
+    FakeImagePicker? images,
     DateTime Function()? clock}) async {
   final r = repo ?? FakeNewsRepository();
   tester.view.physicalSize = const Size(1280, 3000);
@@ -114,6 +122,8 @@ Future<FakeNewsRepository> pumpNews(WidgetTester tester,
   await tester.pumpWidget(ProviderScope(
     overrides: [
       newsRepositoryProvider.overrideWithValue(r),
+      campaignsRepositoryProvider.overrideWithValue(campaigns ?? FakeCampaignsRepository()),
+      imagePickerSourceProvider.overrideWithValue(images ?? FakeImagePicker()),
       currentProfileProvider.overrideWithValue(AsyncValue.data(profile)),
       clockProvider.overrideWithValue(clock ?? () => fixedNow),
       if (pickers != null) newsPickersProvider.overrideWithValue(pickers),
