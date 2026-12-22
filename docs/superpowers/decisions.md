@@ -1047,3 +1047,18 @@ Sul modello del rider (`apps/rider/lib/auth`) e dell'app clienti, adattato al pa
 - **Telefono:** l'app rider si usa su **telefoni aziendali**.
 - **Distribuzione:** per ora **download con link diretto dell'APK**, non gli store. Se in futuro il sistema sarà ottimizzato per essere venduto a terzi come prodotto completo, si valuterà la pubblicazione sugli store (Google Play, App Store): vedi «Distribuzione dell'APK e Google Play» in README 9g.
 - **Esito delle prove:** app rider provata su un telefono vero, tutto bene; app staff provata su tablet (Zone, accesso).
+
+## §40. Invio degli ordini accettati a iPratico (requisito del titolare, 2026-12-22)
+
+**Requisito.** Dopo che lo staff **accetta** un ordine, il sistema lo invia **automaticamente** al gestionale di cassa iPratico (già usato dal locale, che supporta questa funzione per altri servizi esterni) **tramite chiave API**.
+
+**Associazione del menu (decisione del titolare).** In fase di configurazione i prodotti e le varianti dell'app si **associano a mano** a quelli di iPratico, per evitare errori: niente associazione automatica per nome.
+
+**Scelte di progetto (provvisorie, da confermare con la documentazione iPratico):**
+- L'invio parte **lato server** (coda con tentativi e stato, come `notifications_outbox`), non dal tablet: l'ordine accettato non si perde se il tablet si spegne o va offline.
+- La chiave API sta solo nei segreti del server (Vault / secrets delle Edge Function), mai nel repository né nelle app; una chiave per sede.
+- Tabelle di associazione per sede (prodotto, opzione/variante, ingredienti rimossi, extra → codice iPratico), con una pagina nel pannello admin per associare a mano e un controllo «prodotti non associati» che **blocca l'attivazione dell'invio** finché ce ne sono.
+- Se un ordine contiene qualcosa di non associato o l'invio fallisce: l'ordine resta accettato, lo staff vede un avviso «Non inviato alla cassa» con pulsante «Riprova», e si può comunque stampare/inserire a mano.
+- Invio idempotente (stessa chiave d'ordine → nessun doppione in cassa).
+
+**Bloccato da:** la documentazione dell'API iPratico per ordini esterni (formato dell'ordine, autenticazione, elenco prodotti/varianti da associare, risposte e codici d'errore). Non è pubblica: va richiesta a iPratico. Nessun codice scritto prima di averla.
