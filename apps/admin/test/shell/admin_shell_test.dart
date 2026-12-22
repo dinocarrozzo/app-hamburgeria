@@ -68,6 +68,7 @@ void main() {
     expect(sectionsForRole(AppRole.rider), [AdminSection.orders]);
     expect(sectionsForRole(AppRole.customer), [AdminSection.orders]);
     expect(sectionsForRole(AppRole.staff), isNot(contains(AdminSection.promotions)));
+    expect(sectionsForRole(AppRole.staff), isNot(contains(AdminSection.customers)));
     expect(sectionsForRole(AppRole.admin), AdminSection.values);
   });
 
@@ -139,7 +140,7 @@ void main() {
     });
     expect(
         [for (final d in tester.widget<NavigationRail>(find.byType(NavigationRail)).destinations) (d.label as Text).data],
-        ['Ordini', 'Menu', 'Fedeltà', 'Novità', 'Promozioni', 'Rider', 'Zone', 'Mappa']);
+        ['Ordini', 'Menu', 'Fedeltà', 'Novità', 'Promozioni', 'Clienti', 'Rider', 'Zone', 'Mappa']);
     await tester.tap(find.text('Promozioni'));
     await tester.pump();
     expect(find.text('PAGINA PROMO'), findsOneWidget);
@@ -155,7 +156,7 @@ void main() {
         scrollable: find.descendant(of: find.byKey(const ValueKey('shell-rail')), matching: find.byType(Scrollable)));
     await tester.tap(find.text('Mappa'));
     await tester.pump();
-    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 7);
+    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex, 8);
   });
 
   testWidgets('Zone di consegna: solo admin (le policy di 0021 scrivono solo l\'admin)', (tester) async {

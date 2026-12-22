@@ -9,6 +9,8 @@ import 'auth/auth_gate.dart';
 import 'auth/role_provider.dart';
 import 'config_error_page.dart';
 import 'core/supabase_client.dart';
+import 'customers/customers_page.dart';
+import 'customers/customers_repository.dart';
 import 'device/device_controls.dart';
 import 'loyalty/loyalty_page.dart';
 import 'map/deliveries_map_page.dart';
@@ -43,6 +45,7 @@ final Map<AdminSection, WidgetBuilder> adminPages = {
   AdminSection.news: (_) => const NewsPage(),
   AdminSection.zones: (_) => const ZonePage(),
   AdminSection.promotions: (_) => const PromotionsPage(),
+  AdminSection.customers: (_) => const CustomersPage(),
   AdminSection.riders: (_) => const RidersPage(),
   AdminSection.map: (_) => const DeliveriesMapPage(),
 };
@@ -108,6 +111,7 @@ Future<void> main() async {
       newsRepositoryProvider.overrideWithValue(SupabaseNewsRepository(client)),
       zoneRepositoryProvider.overrideWithValue(SupabaseZoneRepository(client)),
       campaignsRepositoryProvider.overrideWithValue(SupabaseCampaignsRepository(client)),
+      customersRepositoryProvider.overrideWithValue(SupabaseCustomersRepository(client)),
       ridersRepositoryProvider.overrideWithValue(SupabaseRidersRepository(client)),
       ...platformOverrides(push, isAndroid: isAndroid),
       // alertPlayerProvider: predefinito AudioplayersAlertPlayer (assets/alert.wav).
