@@ -18,7 +18,7 @@ if [ "$#" -gt 0 ]; then files=("$@"); else files=("$ROOT"/supabase/tests/*.sql);
 total=0; passed=0
 for f in "${files[@]}"; do
   total=$((total+1))
-  out=$( { cat "$f"; printf '\nrollback;\n'; } | PGOPTIONS='-c client_min_messages=warning' pgsql -A -t -d "$DB" -v ON_ERROR_STOP=0 -f - 2>&1 | grep -v 'there is no transaction in progress' )
+  out=$( { cat "$f"; printf '\nrollback;\n'; } | PGOPTIONS='-c client_min_messages=warning' pgsql -A -t -d "$DB" -v ON_ERROR_STOP=0 -v ROOT="$ROOT" -f - 2>&1 | grep -v 'there is no transaction in progress' )
   oks=$(printf '%s\n' "$out" | grep -c '^ok ' || true)
   if [ "$oks" -eq 0 ] \
      || printf '%s\n' "$out" | grep -Eq 'not ok|# Looks like|ERROR:|psql:.*(ERROR|FATAL)'; then
