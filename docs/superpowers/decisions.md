@@ -1147,3 +1147,18 @@ Prima il cliente riceveva push solo da «accettato», cambio orario e cambi di s
 - **App clienti:** `customerOrderPushKinds` (`push_open.dart`) include `order_received`, così il tocco sulla notifica apre l'ordine e rilegge lo stato come per gli altri tipi.
 - **Test:** `25_order_received_push.sql` (18 asserzioni: firma/grant, una riga con utente, ritento stessa chiave = ancora una, altro ordine = nuova riga, ordine senza utente = nessuna, `new_order` e `order_accepted` invariati); Deno (nuovi test sul tipo, sul tag condiviso con «accettato», su kind × app); `04_workflow.sql` e `10_rider_deliveries.sql` contano le righe outbox del cliente: hanno un trigger di test (`pg_temp`, nella transazione) che scarta le righe `order_received`, così continuano a verificare i soli flussi di workflow; `e2e-sql.sh` aggiornato nei due punti che si aspettavano la sola riga accettato (sezione (c): 3 righe da prendere; (d): `order_received` poi `order_accepted`).
 - **Da installare:** la migrazione 0029 va applicata al database reale e `send-push` va ridistribuita (senza il nuovo tipo le righe `order_received` verrebbero chiuse come «unknown kind»): ordine consigliato, prima la funzione, poi la migrazione.
+
+## §46. Assistente vocale per ordinare (programmato, non iniziato) — 2026-12-22
+
+**Richiesta del titolare:** un tasto nell'app clienti che avvia un agente che risponde a voce, in italiano, a domande sul menu e inserisce i panini nel carrello, per rendere l'ordine più semplice e naturale anche a chi ha poca dimestichezza con le app.
+
+**Scelte concordate:**
+- **Voce sul telefono:** riconoscimento vocale e sintesi vocale del dispositivo (nessun costo a chiamata, l'audio non lascia il telefono; al servizio esterno va solo il testo). Valutare più avanti un servizio vocale in tempo reale a pagamento.
+- **«Cervello»:** modello linguistico leggero a pagamento (API) chiamato da una Edge Function; **non** un modello open source sull'hosting Tophost (hosting condiviso: impossibile; un VPS costerebbe più dell'uso previsto e sbaglierebbe di più). Il punto di accesso unico permette di cambiare modello in futuro.
+- **Strumenti dell'assistente:** cerca nel menu (dati veri: ingredienti, prezzi, opzioni) e *propone* azioni sul carrello; non invia mai ordini da solo, il prezzo lo calcola il sistema, conferma a voce e a schermo prima di passare alla conferma finale.
+- **Limiti:** solo Lequile ordina (Lecce solo domande sul menu); nessuna garanzia sulle allergie (rimando al personale); limite di messaggi per cliente e tetto di spesa mensile; la voce non è l'unico modo di ordinare.
+- **Privacy:** aggiungere all'informativa che il testo della conversazione è elaborato da un servizio esterno.
+
+**Prerequisiti:** chiave API Anthropic a consumo (inserita dal titolare nei segreti del server, mai in chat), tetto mensile (proposta 20–30 €), ingredienti del menu scritti in modo coerente (es. «Angus»).
+
+**Fasi:** 1) voce per le domande sul menu; 2) inserimento nel carrello con conferma; 3) valutare voce in tempo reale. **Ordine di lavoro: dopo** le notifiche ai clienti, la sezione Clienti e il collegamento a iPratico.
