@@ -1040,3 +1040,10 @@ Sul modello del rider (`apps/rider/lib/auth`) e dell'app clienti, adattato al pa
 
 **Non fatto / non provato:** nessuna prova contro un Supabase vero né su tablet (nessuna rete verso Supabase in questo lavoro); la consegna reale dell'email e il template vanno verificati in STAGING.
 
+
+## §39. Decisioni del titolare sui rider (2026-12-22)
+
+- **Inquadramento (dipendenti o autonomi):** non serve saperlo per l'app; non è una decisione da prendere ora (resta rilevante solo per i testi legali, da far rivedere a un professionista).
+- **Telefono:** l'app rider si usa su **telefoni aziendali**.
+- **Distribuzione:** per ora **download con link diretto dell'APK**, non gli store. Se in futuro il sistema sarà ottimizzato per essere venduto a terzi come prodotto completo, si valuterà la pubblicazione sugli store (Google Play, App Store): vedi «Distribuzione dell'APK e Google Play» in README 9g.
+- **Esito delle prove:** app rider provata su un telefono vero, tutto bene; app staff provata su tablet (Zone, accesso).
