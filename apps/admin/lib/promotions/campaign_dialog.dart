@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,6 +37,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
   late final TextEditingController _body;
   late CampaignKind _kind;
   late SegmentType? _segmentType;
+  late SegmentPreset? _segmentPreset;
   late String? _segmentLocation;
   late CampaignSegment? _rawSegment;
   late DeepLinkKind _linkKind;
@@ -47,6 +50,11 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
   TimeOfDay? _time;
   bool _done = false;
 
+  /// Conteggio dei destinatari per la scelta attuale: null = in corso o non disponibile.
+  Audience? _audience;
+  bool _audienceFailed = false;
+  int _audienceSeq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +64,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
     _kind = e?.kind ?? CampaignKind.promotion;
     final seg = e?.segment ?? CampaignSegment.all;
     _segmentType = seg.type;
+    _segmentPreset = seg.preset;
     _segmentLocation = seg.locationId;
     _rawSegment = seg.type == null ? seg : null;
     final link = DeepLinkTarget.parse(e?.deepLink);
@@ -68,6 +77,42 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
       _date = DateTime(at.year, at.month, at.day);
       _time = TimeOfDay(hour: at.hour, minute: at.minute);
     }
+    unawaited(_countAudience());
+  }
+
+  CampaignSegment get _segment =>
+      _rawSegment ??
+      CampaignSegment(type: _segmentType ?? SegmentType.all, preset: _segmentPreset, locationId: _segmentLocation);
+
+  /// Rilegge il conteggio; le risposte di scelte precedenti si scartano. Un errore non impedisce
+  /// di salvare: il numero si rivede comunque alla conferma dell'invio.
+  Future<void> _countAudience() async {
+    final seq = ++_audienceSeq;
+    _audience = null;
+    _audienceFailed = false;
+    Audience? result;
+    try {
+      result = await ref.read(campaignsRepositoryProvider).previewAudience(_kind, _segment);
+    } catch (_) {}
+    if (!mounted || seq != _audienceSeq) return;
+    setState(() {
+      _audience = result;
+      _audienceFailed = result == null;
+    });
+  }
+
+  /// Cambia una scelta che incide sui destinatari e rilegge il conteggio.
+  void _changeAudience(VoidCallback change) {
+    setState(change);
+    unawaited(_countAudience());
+  }
+
+  String get _audienceText {
+    if (_audienceFailed) return 'Destinatari: conteggio non disponibile (lo rivedrai prima dell\'invio)';
+    final a = _audience;
+    if (a == null) return 'Destinatari: conteggio in corso…';
+    final onlyConsented = _kind == CampaignKind.promotion || _segment.type == SegmentType.consented;
+    return 'Destinatari: ${a.recipients} (${onlyConsented ? 'con consenso' : 'anche senza consenso alle promozioni'})';
   }
 
   @override
@@ -150,7 +195,6 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
   void _save() {
     if (!_valid || _done) return;
     _done = true;
-    final segment = _rawSegment ?? CampaignSegment(type: _segmentType ?? SegmentType.all, locationId: _segmentLocation);
     Navigator.of(context).pop(CampaignDraft(
       id: widget.existing?.id,
       kind: _kind,
@@ -158,7 +202,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
       body: _body.text,
       imageUrl: _imageUrl,
       deepLink: _link.toUri(),
-      segment: segment,
+      segment: _segment,
       scheduledAt: _scheduledAt,
     ));
   }
@@ -181,7 +225,7 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
                   for (final k in CampaignKind.values) ButtonSegment(value: k, label: Text(k.label)),
                 ],
                 selected: {_kind},
-                onSelectionChanged: (s) => setState(() => _kind = s.single),
+                onSelectionChanged: (s) => _changeAudience(() => _kind = s.single),
               ),
               if (_kind == CampaignKind.info)
                 Card(
@@ -346,34 +390,57 @@ class _CampaignDialogState extends ConsumerState<CampaignDialog> {
     );
   }
 
-  Widget _segmentSection() {
+  Widget _segmentSection() => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _segmentChoice(),
+          const SizedBox(height: 4),
+          Text(_audienceText,
+              key: const ValueKey('campaign-audience'), style: Theme.of(context).textTheme.titleSmall),
+        ],
+      );
+
+  Widget _segmentChoice() {
     if (_rawSegment != null) {
       return const Text('Destinatari: segmento personalizzato (non modificabile da qui)');
     }
+    // chi non ha mai ordinato non può avere una sede
+    final withLocation = _segmentPreset != SegmentPreset.maiOrdinato;
     return Wrap(
       spacing: 16,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        const Text('Destinatari:'),
-        DropdownButton<SegmentType>(
+        const Text('A chi:'),
+        DropdownButton<(SegmentType, SegmentPreset?)>(
           key: const ValueKey('campaign-segment'),
-          value: _segmentType ?? SegmentType.all,
-          items: [for (final s in SegmentType.values) DropdownMenuItem(value: s, child: Text(s.label))],
-          onChanged: (s) => setState(() => _segmentType = s),
-        ),
-        DropdownButton<String?>(
-          key: const ValueKey('campaign-location'),
-          value: _segmentLocation,
+          value: (_segmentType ?? SegmentType.all, _segmentPreset),
           items: [
-            const DropdownMenuItem<String?>(value: null, child: Text('Tutte le sedi')),
-            for (final l in widget.targets.locations) DropdownMenuItem<String?>(value: l.id, child: Text(l.name)),
-            if (_segmentLocation != null && !widget.targets.locations.any((l) => l.id == _segmentLocation))
-              DropdownMenuItem<String?>(value: _segmentLocation, child: const Text('Sede sconosciuta')),
+            for (final t in SegmentType.values)
+              if (t != SegmentType.preset) DropdownMenuItem(value: (t, null), child: Text(t.label)),
+            for (final p in SegmentPreset.values)
+              DropdownMenuItem(value: (SegmentType.preset, p), child: Text(p.label)),
           ],
-          onChanged: (v) => setState(() => _segmentLocation = v),
+          onChanged: (s) => _changeAudience(() {
+            if (s == null) return;
+            _segmentType = s.$1;
+            _segmentPreset = s.$2;
+            if (_segmentPreset == SegmentPreset.maiOrdinato) _segmentLocation = null;
+          }),
         ),
-        if (_segmentLocation != null) const Text('(clienti che hanno ordinato in questa sede)'),
+        if (withLocation)
+          DropdownButton<String?>(
+            key: const ValueKey('campaign-location'),
+            value: _segmentLocation,
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('Tutte le sedi')),
+              for (final l in widget.targets.locations) DropdownMenuItem<String?>(value: l.id, child: Text(l.name)),
+              if (_segmentLocation != null && !widget.targets.locations.any((l) => l.id == _segmentLocation))
+                DropdownMenuItem<String?>(value: _segmentLocation, child: const Text('Sede sconosciuta')),
+            ],
+            onChanged: (v) => _changeAudience(() => _segmentLocation = v),
+          ),
+        if (withLocation && _segmentLocation != null) const Text('(clienti che hanno ordinato in questa sede)'),
       ],
     );
   }

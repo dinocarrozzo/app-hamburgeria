@@ -35,6 +35,9 @@ abstract class CampaignsRepository {
   Future<void> delete(String id);
   Future<Audience> preview(String id);
 
+  /// Destinatari di una bozza non ancora salvata (`preview_audience`, 0030).
+  Future<Audience> previewAudience(CampaignKind kind, CampaignSegment segment);
+
   /// `send_campaign(id, force)`. `frequency_limit_exceeded` diventa [LimitExceeded] (non
   /// un'eccezione); ogni altro errore si propaga.
   Future<SendOutcome> send(String id, {required bool force});
@@ -99,6 +102,12 @@ class SupabaseCampaignsRepository implements CampaignsRepository {
   Future<Audience> preview(String id) async {
     final r = await _client.rpc('preview_campaign', params: {'p_campaign_id': id});
     return Audience.tryParse(r) ?? (throw StateError('anteprima non leggibile'));
+  }
+
+  @override
+  Future<Audience> previewAudience(CampaignKind kind, CampaignSegment segment) async {
+    final r = await _client.rpc('preview_audience', params: {'p_kind': kind.db, 'p_segment': segment.toJson()});
+    return Audience.tryParse(r) ?? (throw StateError('conteggio non leggibile'));
   }
 
   @override

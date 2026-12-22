@@ -37,19 +37,47 @@ enum CampaignStatus {
 
 enum SegmentType {
   all('all', 'Tutti'),
-  consented('consented', 'Chi ha dato il consenso');
+  consented('consented', 'Chi ha dato il consenso'),
+
+  /// Segmento predefinito calcolato dal server ([SegmentPreset], migrazione 0030).
+  preset('preset', 'Segmento predefinito');
 
   const SegmentType(this.db, this.label);
   final String db;
   final String label;
 }
 
-/// Destinatari: `{type, location_id?}` (formato estendibile lato server). Un tipo che il
-/// pannello non conosce resta leggibile ([raw]) e non è modificabile.
+/// Segmenti predefiniti dei clienti (chiavi di `customer_segment_catalog`, 0030). Le regole e i
+/// numeri stanno solo nel database; qui ci sono i nomi.
+enum SegmentPreset {
+  nuovi('nuovi', 'Nuovi'),
+  maiOrdinato('mai_ordinato', 'Mai ordinato'),
+  abituali('abituali', 'Abituali'),
+  dormienti('dormienti', 'A rischio / dormienti'),
+  persi('persi', 'Persi'),
+  grandiClienti('grandi_clienti', 'Grandi clienti'),
+  soloRitiro('solo_ritiro', 'Solo ritiro'),
+  soloConsegna('solo_consegna', 'Solo consegna'),
+  viciniPremio('vicini_premio', 'Vicini a un premio');
+
+  const SegmentPreset(this.db, this.label);
+  final String db;
+  final String label;
+
+  static SegmentPreset? tryParse(Object? v) => values.where((p) => p.db == v).firstOrNull;
+}
+
+/// Destinatari: `{type, key?, location_id?}` (formato estendibile lato server; `key` solo con
+/// `preset`). Un tipo o una chiave che il pannello non conosce restano leggibili ([raw]) e non
+/// sono modificabili.
 class CampaignSegment {
-  const CampaignSegment({required this.type, this.locationId, this.raw});
+  const CampaignSegment({required this.type, this.preset, this.locationId, this.raw})
+      : assert((type == SegmentType.preset) == (preset != null));
 
   final SegmentType? type;
+
+  /// Solo con [SegmentType.preset].
+  final SegmentPreset? preset;
 
   /// Clienti che hanno ordinato in questa sede (null = tutte).
   final String? locationId;
@@ -59,17 +87,21 @@ class CampaignSegment {
 
   factory CampaignSegment.fromJson(Object? json) {
     final m = json is Map ? Map<String, dynamic>.from(json) : <String, dynamic>{};
-    final t = SegmentType.values.where((s) => s.db == m['type']).firstOrNull;
-    return CampaignSegment(type: t, locationId: m['location_id'] as String?, raw: t == null ? m : null);
+    final preset = m['type'] == SegmentType.preset.db ? SegmentPreset.tryParse(m['key']) : null;
+    var t = SegmentType.values.where((s) => s.db == m['type']).firstOrNull;
+    if (t == SegmentType.preset && preset == null) t = null;
+    return CampaignSegment(
+        type: t, preset: preset, locationId: m['location_id'] as String?, raw: t == null ? m : null);
   }
 
   Map<String, dynamic> toJson() => raw ??
       {
         'type': type!.db,
+        if (preset != null) 'key': preset!.db,
         if (locationId != null) 'location_id': locationId,
       };
 
-  String get label => type?.label ?? 'Segmento personalizzato';
+  String get label => preset?.label ?? type?.label ?? 'Segmento personalizzato';
 }
 
 const _uuid = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
