@@ -37,7 +37,7 @@ class SupabaseMenuRepository implements MenuRepository {
         .select('price_override, available, '
             'products(id, name, description, image_url, base_price, available, '
             'categories(id, name, sort_order), '
-            'option_groups(id, name, min_select, max_select, options(id, name, extra_price, available)), '
+            'option_groups(id, name, question, sort_order, min_select, max_select, options(id, name, extra_price, available)), '
             'product_ingredients(id, name, removable))')
         .eq('location_id', locationId);
     return Menu.fromLocationProductRows(locationId, rows);

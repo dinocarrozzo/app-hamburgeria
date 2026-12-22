@@ -33,12 +33,12 @@ void main() {
     expect(find.text('BigBacon Cheese'), findsWidgets);
     expect(find.text(allergyNotice), findsOneWidget);
     expect(find.text('Obbligatorio · scegli 1'), findsOneWidget);
-    expect(find.text('Scegli: Formato'), findsOneWidget);
+    expect(find.text('Da scegliere: Formato'), findsOneWidget);
     expect(addButton(t).onPressed, isNull);
     expect(linePrice(t), 'Totale indicativo 9 €');
-    await t.tap(find.text('Doppio burger'));
+    await t.tap(find.text('Doppio burger +4 €'));
     await t.pumpAndSettle();
-    expect(find.text('Scegli: Formato'), findsNothing);
+    expect(find.text('Da scegliere: Formato'), findsNothing);
     expect(addButton(t).onPressed, isNotNull);
     expect(linePrice(t), 'Totale indicativo 13 €');
     // ingrediente rimovibile sì, non rimovibile no
@@ -71,6 +71,11 @@ void main() {
     tall(t);
     final app = await pumpCustomerApp(t);
     await app.go('/product/$paninoId?location=$lequileId');
+    // le domande facoltative partono chiuse: si aprono con un tocco
+    expect(find.text('Funghi'), findsNothing);
+    await t.tap(find.text('Condimenti a pagamento'));
+    await t.tap(find.text('Pane'));
+    await t.pumpAndSettle();
     expect(find.text('Facoltativo · fino a 2'), findsOneWidget);
     expect(find.text('Facoltativo · al massimo 1'), findsOneWidget);
     expect(addButton(t).onPressed, isNotNull); // nessun gruppo obbligatorio

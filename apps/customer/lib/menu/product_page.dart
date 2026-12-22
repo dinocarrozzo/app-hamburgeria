@@ -6,7 +6,6 @@ import '../cart/add_to_cart.dart';
 import '../cart/cart_controller.dart';
 import '../cart/cart_count.dart';
 import '../core/load_errors.dart';
-import '../core/money.dart';
 import '../core/current_time.dart';
 import '../widgets/price_text.dart';
 import '../widgets/remote_image.dart';
@@ -16,6 +15,9 @@ import 'location_status.dart';
 import 'menu_models.dart';
 import 'product_choice.dart';
 import 'product_lookup.dart';
+import 'question_group_tile.dart';
+
+export 'question_group_tile.dart' show groupRuleText;
 
 const allergyNotice = 'Per allergie e intolleranze avvisa il personale';
 
@@ -139,7 +141,7 @@ class _ProductViewState extends ConsumerState<_ProductView> {
     final blocked = p.groups.any((g) => g.required && g.options.isEmpty);
     final missing = [
       for (final g in p.groups)
-        if (problems.any((x) => x.groupId == g.id)) g.name,
+        if (problems.any((x) => x.groupId == g.id)) g.title,
     ];
     final removable = p.removableIngredients;
     return Scaffold(
@@ -170,10 +172,10 @@ class _ProductViewState extends ConsumerState<_ProductView> {
           ],
           for (final g in p.groups) ...[
             const SizedBox(height: 16),
-            _GroupSection(
+            QuestionGroupTile(
+              key: ValueKey('group-${g.id}'),
               group: g,
               choice: _choice,
-              problem: problems.where((x) => x.groupId == g.id).firstOrNull,
               readOnly: status.ordering == OrderingState.readOnly,
               onToggle: (id) => setState(() => _choice = _choice.toggle(g, id)),
             ),
@@ -223,132 +225,6 @@ String ingredientPhrase(String name) {
   final second = n[1];
   if (second.toUpperCase() == second && second.toLowerCase() != second) return n;
   return n[0].toLowerCase() + n.substring(1);
-}
-
-/// Testo della regola del gruppo: «Obbligatorio · scegli 1», «Facoltativo · fino a 3»,
-/// «Facoltativo · quanti vuoi», «Obbligatorio · da 2 a 3».
-String groupRuleText(OptionGroup g) {
-  final kind = g.required ? 'Obbligatorio' : 'Facoltativo';
-  final unlimited = g.maxSelect >= g.options.length && g.maxSelect > 1;
-  final String rule;
-  if (g.minSelect == g.maxSelect) {
-    rule = 'scegli ${g.minSelect}';
-  } else if (unlimited && g.minSelect == 0) {
-    rule = 'quanti vuoi';
-  } else if (g.minSelect == 0) {
-    rule = g.maxSelect == 1 ? 'al massimo 1' : 'fino a ${g.maxSelect}';
-  } else if (unlimited) {
-    rule = 'almeno ${g.minSelect}';
-  } else {
-    rule = 'da ${g.minSelect} a ${g.maxSelect}';
-  }
-  return '$kind · $rule';
-}
-
-class _GroupSection extends StatelessWidget {
-  const _GroupSection({
-    required this.group,
-    required this.choice,
-    required this.problem,
-    required this.readOnly,
-    required this.onToggle,
-  });
-
-  final OptionGroup group;
-  final ProductChoice choice;
-  final GroupProblem? problem;
-  final bool readOnly;
-  final ValueChanged<String> onToggle;
-
-  Widget _optionTitle(MenuOption o) => Row(
-    children: [
-      Expanded(child: Text(o.name)),
-      if (o.extraPriceCents > 0)
-        Text(formatExtra(o.extraPriceCents), semanticsLabel: 'più ${euroSpeech(o.extraPriceCents)}'),
-    ],
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final g = group;
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(g.name, style: theme.textTheme.titleMedium),
-        if (!readOnly)
-          Text(
-            groupRuleText(g),
-            key: Key('group-rule-${g.id}'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: problem != null && g.required ? theme.colorScheme.error : null,
-              fontWeight: g.required ? FontWeight.w600 : null,
-            ),
-          ),
-      ],
-    );
-    if (readOnly) {
-      // Solo consultazione: si vedono le aggiunte e i prezzi, senza controlli di scelta.
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          header,
-          for (final o in g.options) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: _optionTitle(o)),
-        ],
-      );
-    }
-    if (g.options.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          header,
-          const Padding(padding: EdgeInsets.only(top: 6), child: Text('Al momento non disponibile')),
-        ],
-      );
-    }
-    if (g.single && g.required) {
-      final value = choice.selectedIn(g.id).firstOrNull;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          header,
-          RadioGroup<String>(
-            groupValue: value,
-            onChanged: (v) {
-              if (v != null) onToggle(v);
-            },
-            child: Column(
-              children: [
-                for (final o in g.options)
-                  RadioListTile<String>(
-                    key: Key('option-${o.id}'),
-                    contentPadding: EdgeInsets.zero,
-                    value: o.id,
-                    title: _optionTitle(o),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-    final atMax = !g.single && choice.selectedIn(g.id).length >= g.maxSelect;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        header,
-        for (final o in g.options)
-          CheckboxListTile(
-            key: Key('option-${o.id}'),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            value: choice.isSelected(g.id, o.id),
-            title: _optionTitle(o),
-            onChanged: atMax && !choice.isSelected(g.id, o.id) ? null : (_) => onToggle(o.id),
-          ),
-      ],
-    );
-  }
 }
 
 class _AddBar extends StatelessWidget {
@@ -428,7 +304,7 @@ class _AddBar extends StatelessWidget {
               else if (missing.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: Text('Scegli: ${missing.join(', ')}', key: const Key('missing-groups')),
+                  child: Text('Da scegliere: ${missing.join(', ')}', key: const Key('missing-groups')),
                 ),
               Text('Il totale definitivo te lo conferma il locale all’invio.', style: theme.textTheme.bodySmall),
               const SizedBox(height: 8),

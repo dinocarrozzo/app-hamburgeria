@@ -78,6 +78,13 @@ class MenuOption {
 }
 
 /// Gruppo di aggiunte: si scelgono da [minSelect] a [maxSelect] opzioni.
+/// Domanda ripulita: testo vuoto o di soli spazi = nessuna domanda.
+String? cleanQuestion(Object? value) {
+  if (value is! String) return null;
+  final t = value.trim();
+  return t.isEmpty ? null : t;
+}
+
 class OptionGroup {
   const OptionGroup({
     required this.id,
@@ -85,10 +92,18 @@ class OptionGroup {
     required this.minSelect,
     required this.maxSelect,
     required this.options,
+    this.question,
+    this.sortOrder = 0,
   });
 
   final String id;
   final String name;
+
+  /// Domanda da fare al cliente («Vuoi aggiungere salse?», 0027); null = si usa [name].
+  final String? question;
+
+  /// Posizione del gruppo nella scheda prodotto (0027); a parità vale l'ordine di prima.
+  final int sortOrder;
   final int minSelect;
   final int maxSelect;
 
@@ -97,12 +112,17 @@ class OptionGroup {
 
   bool get required => minSelect > 0;
 
+  /// Titolo mostrato al cliente: la domanda se c'è, altrimenti il nome.
+  String get title => question ?? name;
+
   /// Una sola scelta (le altre si deselezionano).
   bool get single => maxSelect == 1;
 
   factory OptionGroup.fromJson(Map<String, dynamic> json) => OptionGroup(
         id: json['id'] as String,
         name: json['name'] as String,
+        question: cleanQuestion(json['question']),
+        sortOrder: (json['sort_order'] as num?)?.toInt() ?? 0,
         minSelect: (json['min_select'] as num?)?.toInt() ?? 0,
         maxSelect: (json['max_select'] as num?)?.toInt() ?? 1,
         options: [
@@ -114,6 +134,8 @@ class OptionGroup {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        'question': question,
+        'sort_order': sortOrder,
         'min_select': minSelect,
         'max_select': maxSelect,
         'options': [for (final o in options) o.toJson()],
@@ -284,6 +306,8 @@ class Menu {
         final group = OptionGroup(
           id: g['id'] as String,
           name: g['name'] as String,
+          question: cleanQuestion(g['question']),
+          sortOrder: (g['sort_order'] as num?)?.toInt() ?? 0,
           minSelect: (g['min_select'] as num?)?.toInt() ?? 0,
           maxSelect: (g['max_select'] as num?)?.toInt() ?? 1,
           options: options,
@@ -292,6 +316,7 @@ class Menu {
         groups.add(group);
       }
       groups.sort((a, b) {
+        if (a.sortOrder != b.sortOrder) return a.sortOrder.compareTo(b.sortOrder);
         if (a.required != b.required) return a.required ? -1 : 1;
         return _byName(a.name, a.id, b.name, b.id);
       });

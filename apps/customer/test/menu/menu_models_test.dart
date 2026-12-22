@@ -180,4 +180,122 @@ void main() {
     expect(l.deliveryHours, isNull);
     expect(Location.fromJson(l.toJson()).toJson(), l.toJson());
   });
+
+  group('domande e ordine dei gruppi (0027, decisions §42)', () {
+    Map<String, dynamic> g(
+      String id,
+      String name, {
+      String? question,
+      Object? sortOrder,
+      int min = 0,
+      int max = 1,
+      bool noKeys = false,
+    }) => {
+      'id': id,
+      'name': name,
+      'min_select': min,
+      'max_select': max,
+      if (!noKeys) 'question': question,
+      if (!noKeys) 'sort_order': sortOrder,
+      'options': [
+        {'id': '$id-o', 'name': 'Opzione', 'extra_price': 1, 'available': true},
+      ],
+    };
+
+    test('question e sort_order letti; senza domanda il titolo è il nome', () {
+      final m = Menu.fromLocationProductRows('L', [
+        row(
+          id: 'p',
+          name: 'P',
+          groups: [
+            g('a', 'Salse', question: 'Vuoi aggiungere salse?', sortOrder: 10),
+            g('b', 'Pane'),
+          ],
+        ),
+      ]);
+      final groups = m.product('p')!.groups;
+      expect(
+        groups.firstWhere((x) => x.id == 'a').question,
+        'Vuoi aggiungere salse?',
+      );
+      expect(
+        groups.firstWhere((x) => x.id == 'a').title,
+        'Vuoi aggiungere salse?',
+      );
+      expect(groups.firstWhere((x) => x.id == 'b').question, isNull);
+      expect(groups.firstWhere((x) => x.id == 'b').title, 'Pane');
+      expect(groups.firstWhere((x) => x.id == 'b').sortOrder, 0);
+    });
+
+    test(
+      'retrocompatibile: righe senza le colonne nuove (client vecchio / cache)',
+      () {
+        final m = Menu.fromLocationProductRows('L', [
+          row(id: 'p', name: 'P', groups: [g('a', 'Salse', noKeys: true)]),
+        ]);
+        expect(m.product('p')!.groups.single.title, 'Salse');
+        expect(
+          OptionGroup.fromJson({
+            'id': 'x',
+            'name': 'N',
+            'min_select': 0,
+            'max_select': 1,
+            'options': [],
+          }).question,
+          isNull,
+        );
+      },
+    );
+
+    test('domanda vuota o di soli spazi = nessuna domanda', () {
+      final m = Menu.fromLocationProductRows('L', [
+        row(
+          id: 'p',
+          name: 'P',
+          groups: [g('a', 'Salse', question: '   ')],
+        ),
+      ]);
+      expect(m.product('p')!.groups.single.title, 'Salse');
+    });
+
+    test('ordine: sort_order, poi obbligatori, poi nome', () {
+      final m = Menu.fromLocationProductRows('L', [
+        row(
+          id: 'p',
+          name: 'P',
+          groups: [
+            g('pane', 'Pane', sortOrder: 60),
+            g('formato', 'Formato', sortOrder: 30, min: 1),
+            g('salse', 'Salse', sortOrder: 10),
+            g('x', 'Zeta', sortOrder: 0),
+            g('y', 'Alfa', sortOrder: 0),
+            g('req', 'Beta', sortOrder: 0, min: 1),
+          ],
+        ),
+      ]);
+      expect(m.product('p')!.groups.map((x) => x.id), [
+        'req',
+        'y',
+        'x',
+        'salse',
+        'formato',
+        'pane',
+      ]);
+    });
+
+    test('toJson/fromJson (cache) conserva domanda e ordine', () {
+      const group = OptionGroup(
+        id: 'a',
+        name: 'Salse',
+        question: 'Vuoi aggiungere salse?',
+        sortOrder: 10,
+        minSelect: 0,
+        maxSelect: 3,
+        options: [],
+      );
+      final back = OptionGroup.fromJson(group.toJson());
+      expect(back.question, 'Vuoi aggiungere salse?');
+      expect(back.sortOrder, 10);
+    });
+  });
 }
