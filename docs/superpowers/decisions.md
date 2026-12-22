@@ -1209,3 +1209,27 @@ Dividere i clienti in base ad acquisti e abitudini per mandare offerte mirate è
 
 **Fasi:** 1) voce per le domande sul menu; 2) inserimento nel carrello con conferma; 3) valutare voce in tempo reale. **Ordine di lavoro: dopo** le notifiche ai clienti, la sezione Clienti e il collegamento a iPratico.
 
+
+## §47. Foto dalla galleria e notifiche per le novità (richiesta del titolare, 2026-12-22)
+
+Prova del titolare sul tablet: in novità e promozioni toccando la riga della foto non si allega nulla; inoltre novità e promozioni devono potersi inviare come notifica. Solo pannello/app staff (`apps/admin`): **nessuna migrazione**, nessuna modifica a `send-push`.
+
+### 47.1 Perché non si allegava
+- **Novità (certo):** la riga era un campo di testo «Indirizzo immagine»; un selettore non esisteva.
+- **Promozioni (probabile, non riprodotto su un tablet):** il selettore usava `FileType.custom`, che in `android_file_picker` 2.4.0 apre `ACTION_OPEN_DOCUMENT` (l'app «File» di sistema). Dove manca o è disattivata il plugin risponde `explorer_not_found`, e l'eccezione non era gestita: nessun messaggio.
+
+### 47.2 Campo foto unico (`lib/core/image_field.dart`)
+- Android: `FileType.image` → `ACTION_GET_CONTENT` `image/*` (galleria o selettore foto di sistema). Nessun permesso e nessuna modifica al manifest: si legge solo la foto scelta, copiata dal plugin nella cache dell'app. `withData` non esiste più in questa versione: i byte si leggono con `readAsBytes`. Web e computer: filtro per estensioni come prima.
+- Ogni errore del selettore compare sotto il campo («Impossibile aprire la galleria…»). Un secondo tocco a galleria aperta è ignorato.
+- Formato e dimensione come prima (JPG/PNG/WEBP, 2 MB). Se il nome non ha estensione (alcune gallerie) il formato si ricava dai primi byte.
+- **Niente `compressionQuality`** del plugin: su Android ricodifica senza l'orientamento EXIF e le foto verticali risulterebbero ruotate. Limite che resta: le foto della fotocamera superano spesso 2 MB e vengono rifiutate con un messaggio. Miglioria proposta: ridurle nell'app prima del caricamento.
+- **Bucket:** le novità usano `promo-images`. Le policy (0015) ammettono la scrittura solo all'admin, cioè chi oggi gestisce le novità (RLS 0006), e la lettura è pubblica: non serve un bucket nuovo. `news.image_url` resta testo libero: gli indirizzi esterni già salvati valgono finché non si cambia o toglie la foto.
+
+### 47.3 Novità come notifica
+- Una notifica di novità è una **campagna** normale: stesso editor (tipo, segmenti §45, conteggio, orario), stesse RPC, stesso limite giornaliero, stessa conferma con «Destinatari: N». Collegamento `hamburgeria://news/<id>`, già gestito dall'app clienti.
+- **Tipo predefinito: promozione**, quindi solo chi ha dato il consenso: il pannello non può sapere se una novità è commerciale e la scelta prudente è questa. L'admin può passare ad «Avviso informativo» (stessa avvertenza di prima). Nessun divieto nuovo.
+- Destinatari predefiniti «Tutti», anche se la novità è di una sola sede: il segmento per sede conta solo chi ha **ordinato** lì, quindi per Lecce (senza ordini in app) sarebbe vuoto.
+- Titolo e testo si accorciano a 80 e 500 caratteri con «…» e restano modificabili. Una foto con indirizzo esterno non va nella notifica (il database la rifiuterebbe). Se il server rifiuta la foto (`images_not_configured`, `invalid_image_url`) si può continuare senza.
+- «Invia come notifica» compare solo sulle novità già pubblicate: il collegamento a una programmata non si aprirebbe. Per lo stesso motivo la casella nel dialogo c'è solo con «Pubblica subito». La novità si salva prima; annullare la notifica non la tocca.
+- **Promozioni:** l'invio c'era già; il pulsante sulla bozza ora si chiama «Invia notifica» e il messaggio dopo il salvataggio lo indica.
+- **Effetto noto:** le campagne inviate sono pubbliche per 30 giorni nell'app clienti, quindi una novità inviata come notifica compare **due volte** nel carosello (come novità e come promozione o avviso). Correzione possibile in `buildSlides` dell'app clienti: saltare le campagne il cui collegamento è una novità già in elenco. Da decidere.
