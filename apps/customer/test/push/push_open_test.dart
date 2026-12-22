@@ -15,7 +15,7 @@ const productId = 'bbbbbbbb-0000-4000-8000-000000000001';
 void main() {
   group('routeForPush (tipi di push_templates.ts)', () {
     test('tipi d\'ordine e rider vicino -> dettaglio ordine', () {
-      for (final kind in ['order_accepted', 'order_time_changed', 'order_status', 'rider_near']) {
+      for (final kind in ['order_received', 'order_accepted', 'order_time_changed', 'order_status', 'rider_near']) {
         expect(routeForPush({'kind': kind, 'order_id': order1Id}), '/orders/$order1Id', reason: kind);
       }
     });

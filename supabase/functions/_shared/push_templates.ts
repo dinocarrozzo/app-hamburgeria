@@ -40,6 +40,7 @@ export interface PushConfig {
 const KIND_APP: Record<string, string> = {
   new_order: 'staff',
   order_unseen: 'staff',
+  order_received: 'customer',
   order_accepted: 'customer',
   order_time_changed: 'customer',
   order_status: 'customer',
@@ -207,7 +208,7 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
     );
   }
 
-  if (row.kind === 'order_accepted' || row.kind === 'order_time_changed' || row.kind === 'order_status') {
+  if (row.kind === 'order_received' || row.kind === 'order_accepted' || row.kind === 'order_time_changed' || row.kind === 'order_status') {
     if (row.app !== 'customer') return null;
     // Nota: le notifiche order_status del cliente condividono il tag order_<id>: un ritento in ritardo
     // potrebbe sostituirne una più recente (accettato; l'app controlla comunque lo stato all'apertura).
@@ -215,6 +216,10 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
     const data = { kind: row.kind, order_id: orderId, status };
     const opts = { channel: 'orders', ttl: CUSTOMER_TTL, orderId };
     const when = formatWhen(p.promised_time, now());
+    if (row.kind === 'order_received') {
+      // Conferma di ricezione (0029): stesso tag order_<id> di «accettato», che la sostituisce.
+      return build(token, 'Ordine ricevuto', 'Abbiamo ricevuto il tuo ordine: ti avvisiamo appena viene accettato', data, opts);
+    }
     if (row.kind === 'order_accepted') {
       return build(token, 'Ordine accettato', when ? (when.day ? `Sarà pronto il ${when.day} alle ${when.hm}` : `Sarà pronto alle ${when.hm}`) : 'Il tuo ordine è stato accettato', data, opts);
     }

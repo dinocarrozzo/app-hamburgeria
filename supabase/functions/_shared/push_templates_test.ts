@@ -104,6 +104,28 @@ Deno.test('rinvii: tag per ordine (stesso ordine = stesso tag, ordini diversi = 
   }
 });
 
+Deno.test('order_received: titolo, testo, canale orders, stesso tag di order_accepted, TTL come gli altri', () => {
+  const m = buildMessage(cust('order_received'), 'TOK', NOW)!;
+  assertEquals(m.notification, { title: 'Ordine ricevuto', body: 'Abbiamo ricevuto il tuo ordine: ti avvisiamo appena viene accettato' });
+  assertEquals(m.data, { kind: 'order_received', order_id: OID, status: 'nuovo' });
+  assertEquals(m.android, {
+    priority: 'HIGH', ttl: '3600s', collapse_key: `order_${OID}`,
+    notification: { channel_id: 'orders', tag: `order_${OID}` },
+  });
+  const acc = buildMessage(cust('order_accepted'), 'TOK', NOW)!;
+  assertEquals(m.android.collapse_key, acc.android.collapse_key);
+  assertEquals(m.android.notification.tag, acc.android.notification.tag);
+  assertEquals(m.android.ttl, acc.android.ttl);
+});
+Deno.test('order_received: solo app customer; senza order_id niente; rejectReason coerente', () => {
+  for (const app of ['staff', 'rider']) {
+    assertEquals(buildMessage({ ...cust('order_received'), app }, 'T', NOW), null, `order_received/${app}`);
+    assertEquals(rejectReason({ kind: 'order_received', app, payload: { order_id: OID } }), `app ${app} not allowed for order_received`);
+  }
+  assertEquals(buildMessage(cust('order_received', { order_id: undefined }), 'T', NOW), null);
+  assertEquals(rejectReason({ kind: 'order_received', app: 'customer', payload: { order_id: OID } }), null);
+  assertEquals(rejectReason({ kind: 'order_received', app: 'customer', payload: {} }), 'invalid payload');
+});
 Deno.test('order_accepted', () => {
   const m = buildMessage(cust('order_accepted', { promised_time: '2026-10-25T17:30:00Z' }), 'TOK', NOW)!;
   assertEquals(m.notification, { title: 'Ordine accettato', body: 'Sarà pronto alle 18:30' });
@@ -156,7 +178,7 @@ Deno.test('kind × app: i tipi staff non vanno mai a clienti/rider e viceversa',
     assertEquals(buildMessage({ ...newOrder(), app }, 'T', NOW), null, `new_order/${app}`);
     assertEquals(buildMessage({ kind: 'order_unseen', app, payload: { order_id: OID, minutes_waiting: 5 } }, 'T', NOW), null, `order_unseen/${app}`);
   }
-  for (const kind of ['order_accepted', 'order_time_changed', 'order_status']) {
+  for (const kind of ['order_received', 'order_accepted', 'order_time_changed', 'order_status']) {
     for (const app of ['staff', 'rider']) {
       assertEquals(buildMessage({ ...cust(kind, { status: 'pronto', promised_time: '2026-10-25T17:30:00Z' }), app }, 'T', NOW), null, `${kind}/${app}`);
     }
@@ -335,7 +357,7 @@ Deno.test('rejectReason: tipi noti con app e payload giusti -> null', () => {
   const ok = [
     { kind: 'new_order', app: 'staff', payload: { order_id: OID } },
     { kind: 'order_unseen', app: 'staff', payload: { order_id: OID } },
-    ...['order_accepted', 'order_time_changed', 'order_status', 'rider_near'].map((kind) => ({ kind, app: 'customer', payload: { order_id: OID } })),
+    ...['order_received', 'order_accepted', 'order_time_changed', 'order_status', 'rider_near'].map((kind) => ({ kind, app: 'customer', payload: { order_id: OID } })),
     { kind: 'delivery_available', app: 'rider', payload: { order_id: OID } },
     { kind: 'delivery_cancelled', app: 'rider', payload: { order_id: OID } },
     { kind: 'delivery_released', app: 'rider', payload: { order_id: OID } },

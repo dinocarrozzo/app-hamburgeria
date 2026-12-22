@@ -12,7 +12,7 @@ import '../orders/orders_list.dart';
 import 'messaging_facade.dart';
 
 /// Tipi del cliente che riguardano un ordine (supabase/functions/_shared/push_templates.ts).
-const customerOrderPushKinds = {'order_accepted', 'order_time_changed', 'order_status', 'rider_near'};
+const customerOrderPushKinds = {'order_received', 'order_accepted', 'order_time_changed', 'order_status', 'rider_near'};
 
 /// Tipi delle campagne (promozioni e avvisi del locale).
 const campaignPushKinds = {'campaign_promotion', 'campaign_info'};
