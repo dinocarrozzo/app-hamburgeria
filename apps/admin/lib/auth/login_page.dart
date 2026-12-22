@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -37,12 +39,22 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             password: _password.text,
           );
       if (mounted) setState(() => _busy = false);
-    } catch (_) {
-      // Mai il testo del server: messaggio fisso.
+    } catch (e) {
+      // Mai il testo del server: messaggi fissi. Un errore di rete non è una
+      // password sbagliata: si distingue per non far cercare il problema
+      // nel posto sbagliato.
+      final tipo = e.runtimeType.toString();
+      final rete = e is TimeoutException ||
+          tipo.contains('SocketException') ||
+          tipo.contains('ClientException') ||
+          tipo.contains('HandshakeException') ||
+          tipo.contains('TlsException');
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = 'Credenziali non valide';
+          _error = rete
+              ? 'Impossibile collegarsi al server. Controlla la connessione e l\'ora del tablet.'
+              : 'Credenziali non valide';
         });
       }
     }
