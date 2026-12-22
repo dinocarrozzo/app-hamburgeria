@@ -87,7 +87,8 @@ void main() {
     test('immagine: jpg/png/webp fino a 2 MB', () {
       expect(promoImageError('Foto.JPG', 1000), isNull);
       expect(promoImageError('a.webp', maxImageBytes), isNull);
-      expect(promoImageError('a.png', maxImageBytes + 1), 'Immagine troppo grande (massimo 2 MB)');
+      expect(promoImageError('a.png', maxImageBytes + 1), isNull); // si rimpicciolisce (§48)
+      expect(promoImageError('a.png', maxPickedImageBytes + 1), pickedImageTooBigError);
       expect(promoImageError('a.gif', 10), 'Formato non ammesso: usa JPG, PNG o WEBP');
       expect(promoImageError('senza-estensione', 10), 'Formato non ammesso: usa JPG, PNG o WEBP');
       expect(promoImageError('a.png', 0), 'Immagine vuota');

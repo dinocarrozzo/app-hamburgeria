@@ -1,9 +1,10 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:admin/core/external_actions.dart';
 import 'package:admin/core/image_field.dart';
-import 'package:admin/promotions/campaign_models.dart' show maxImageBytes;
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -142,9 +143,9 @@ void main() {
     images.result = PickedImage(bytes: Uint8List(10), name: 'a.heic');
     await tap(tester, 'upload-image');
     expect(find.text('Formato non ammesso: usa JPG, PNG o WEBP'), findsOneWidget);
-    images.result = PickedImage.lazy(name: 'a.jpg', length: maxImageBytes + 1, read: () async => fail('letto'));
+    images.result = PickedImage.lazy(name: 'a.jpg', length: 41 * 1024 * 1024, read: () async => fail('letto'));
     await tap(tester, 'upload-image');
-    expect(find.text('Immagine troppo grande (massimo 2 MB)'), findsOneWidget);
+    expect(find.text('Foto troppo grande per essere elaborata (massimo 40 MB)'), findsOneWidget);
     expect(uploads, isEmpty);
   });
 
@@ -171,5 +172,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('url=null busy=false'), findsOneWidget);
     expect(find.text('Operazione non riuscita. Riprova.'), findsOneWidget);
+  });
+
+  testWidgets('foto grande: «Sto preparando la foto…», poi caricata rimpicciolita in jpg', (tester) async {
+    final big = img.Image(width: 3000, height: 2000);
+    final rnd = Random(3);
+    for (final p in big) {
+      p
+        ..r = rnd.nextInt(256)
+        ..g = rnd.nextInt(256)
+        ..b = rnd.nextInt(256);
+    }
+    final bytes = Uint8List.fromList(img.encodePng(big));
+    expect(bytes.length, greaterThan(2 * 1024 * 1024));
+    images.result = PickedImage(bytes: bytes, name: 'IMG_0001.png');
+    await pump(tester);
+    await tester.tap(key('upload-image'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Sto preparando la foto…'), findsOneWidget);
+    // l'isolate gira fuori dal tempo finto dei test: si attende davvero
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 5)));
+    await tester.pumpAndSettle();
+    expect(uploads, hasLength(1));
+    expect(uploads.single.$2, 'jpg');
+    expect(uploads.single.$1.length, lessThanOrEqualTo(1536 * 1024));
+    expect(key('image-error'), findsNothing);
+  });
+
+  testWidgets('file corrotto e grande: messaggio chiaro, nessun caricamento', (tester) async {
+    images.result = PickedImage(bytes: Uint8List(3 * 1024 * 1024), name: 'rotta.jpg');
+    await pump(tester);
+    await tester.tap(key('upload-image'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Non riesco a leggere la foto'), findsOneWidget);
+    expect(uploads, isEmpty);
+    expect(find.text('Sto preparando la foto…'), findsNothing);
   });
 }

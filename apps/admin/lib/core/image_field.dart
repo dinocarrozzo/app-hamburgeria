@@ -4,8 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../promotions/campaign_models.dart'
-    show describeCampaignError, imageExtension, imageFormatError, imageSizeError, promoImageError, sniffImageExtension;
+    show describeCampaignError, imageExtension, imageFormatError, imageSizeError, pickedImageError, promoImageError, sniffImageExtension;
 import 'external_actions.dart';
+import 'image_shrink.dart';
 
 /// Campo foto facoltativo di promozioni e novità: riga grande «Scegli foto» (tutta toccabile),
 /// poi anteprima con «Cambia foto» e «Rimuovi». La foto scelta si carica subito con [upload];
@@ -33,6 +34,7 @@ class ImageField extends ConsumerStatefulWidget {
 class _ImageFieldState extends ConsumerState<ImageField> {
   bool _picking = false;
   bool _uploading = false;
+  bool _preparing = false;
   String? _error;
 
   Future<void> _pick() async {
@@ -54,7 +56,7 @@ class _ImageFieldState extends ConsumerState<ImageField> {
     // formato e dimensione noti PRIMA di leggere il file (un file enorme non entra in memoria)
     final named = picked.name.contains('.');
     final size = picked.length ?? 1;
-    final early = named ? promoImageError(picked.name, size) : imageSizeError(size);
+    final early = named ? promoImageError(picked.name, size) : pickedImageError(size);
     if (early != null) {
       setState(() => _error = early);
       return;
@@ -68,18 +70,37 @@ class _ImageFieldState extends ConsumerState<ImageField> {
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
       final extension = named ? imageExtension(picked.name) : sniffImageExtension(bytes);
-      final error = imageSizeError(bytes.length) ?? (extension == null ? imageFormatError : null);
+      final error = pickedImageError(bytes.length) ?? (extension == null ? imageFormatError : null);
       if (error != null) {
         setState(() => _error = error);
         return;
       }
-      final url = await widget.upload(bytes, extension!);
+      // foto della fotocamera: si rimpicciolisce (in un isolate) prima del caricamento
+      setState(() => _preparing = true);
+      final ShrunkImage ready;
+      try {
+        ready = await shrinkImage(bytes, extension!);
+      } on ImageShrinkException catch (e) {
+        if (mounted) setState(() => _error = e.message);
+        return;
+      }
+      if (!mounted) return;
+      final finalError = imageSizeError(ready.bytes.length);
+      if (finalError != null) {
+        setState(() => _error = finalError);
+        return;
+      }
+      setState(() => _preparing = false);
+      final url = await widget.upload(ready.bytes, ready.extension);
       if (mounted) widget.onChanged(url);
     } catch (e) {
       if (mounted) setState(() => _error = describeCampaignError(e));
     } finally {
       if (mounted) {
-        setState(() => _uploading = false);
+        setState(() {
+          _uploading = false;
+          _preparing = false;
+        });
         widget.onBusyChanged(false);
       }
     }
@@ -98,18 +119,18 @@ class _ImageFieldState extends ConsumerState<ImageField> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Foto (facoltativa, JPG/PNG/WEBP fino a 2 MB)', style: theme.textTheme.titleSmall),
+        Text('Foto (facoltativa, JPG/PNG/WEBP; le foto grandi si rimpiccioliscono da sole)', style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         _frame(
           key: ValueKey(url == null ? 'upload-image' : 'image-preview'),
           label: url == null ? null : 'Foto scelta: tocca per cambiarla',
           child: _uploading
-              ? const Row(
+              ? Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-                    SizedBox(width: 12),
-                    Text('Caricamento…'),
+                    const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+                    const SizedBox(width: 12),
+                    Text(_preparing ? 'Sto preparando la foto…' : 'Caricamento…'),
                   ],
                 )
               : url == null

@@ -305,9 +305,20 @@ String? imageExtension(String fileName) {
   return imageContentTypes.containsKey(ext) ? ext : null;
 }
 
+/// Foto scelta: formato e peso massimo che si accetta di elaborare (§48: poi si rimpicciolisce).
+const maxPickedImageBytes = 40 * 1024 * 1024;
+const pickedImageTooBigError = 'Foto troppo grande per essere elaborata (massimo 40 MB)';
+
 String? promoImageError(String fileName, int sizeBytes) {
   if (imageExtension(fileName) == null) return imageFormatError;
-  return imageSizeError(sizeBytes);
+  return pickedImageError(sizeBytes);
+}
+
+/// Controllo prima della lettura: la foto viene poi ridotta, il limite di 2 MB vale dopo.
+String? pickedImageError(int sizeBytes) {
+  if (sizeBytes > maxPickedImageBytes) return pickedImageTooBigError;
+  if (sizeBytes == 0) return 'Immagine vuota';
+  return null;
 }
 
 const imageFormatError = 'Formato non ammesso: usa JPG, PNG o WEBP';

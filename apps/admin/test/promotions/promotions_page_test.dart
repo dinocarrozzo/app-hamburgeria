@@ -418,8 +418,11 @@ void main() {
       await tapAndSettle(tester, key('upload-image'));
       expect(find.text('Formato non ammesso: usa JPG, PNG o WEBP'), findsOneWidget);
       images.result = PickedImage(bytes: Uint8List(maxImageBytes + 1), name: 'a.jpg');
-      await tapAndSettle(tester, key('upload-image'));
-      expect(find.text('Immagine troppo grande (massimo 2 MB)'), findsOneWidget);
+      await tester.tap(key('upload-image'));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 2))); // isolate reale
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Non riesco a leggere la foto'), findsOneWidget);
       expect(repo.uploads, isEmpty);
     });
 
@@ -436,7 +439,7 @@ void main() {
       final repo = await pumpPromotions(tester, images: images);
       await openNew(tester);
       await tapAndSettle(tester, key('upload-image'));
-      expect(find.text('Immagine troppo grande (massimo 2 MB)'), findsOneWidget);
+      expect(find.text('Foto troppo grande per essere elaborata (massimo 40 MB)'), findsOneWidget);
       expect(reads, 0);
       expect(repo.uploads, isEmpty);
       // formato non ammesso: nemmeno letto
@@ -453,8 +456,11 @@ void main() {
           PickedImage.lazy(name: 'a.jpg', length: null, read: () async => Uint8List(maxImageBytes + 1)));
       final repo = await pumpPromotions(tester, images: images);
       await openNew(tester);
-      await tapAndSettle(tester, key('upload-image'));
-      expect(find.text('Immagine troppo grande (massimo 2 MB)'), findsOneWidget);
+      await tester.tap(key('upload-image'));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 2))); // isolate reale
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Non riesco a leggere la foto'), findsOneWidget);
       expect(repo.uploads, isEmpty);
     });
 
