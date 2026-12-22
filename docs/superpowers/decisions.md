@@ -1062,3 +1062,5 @@ Sul modello del rider (`apps/rider/lib/auth`) e dell'app clienti, adattato al pa
 - Invio idempotente (stessa chiave d'ordine → nessun doppione in cassa).
 
 **Bloccato da:** la documentazione dell'API iPratico per ordini esterni (formato dell'ordine, autenticazione, elenco prodotti/varianti da associare, risposte e codici d'errore). Non è pubblica: va richiesta a iPratico. Nessun codice scritto prima di averla.
+
+**Aggiunta del titolare (2026-12-22):** si parte con la chiave API della sede di **Lequile**. Il flusso resta **prima l'app di gestione, poi il gestionale**: l'ordine arriva all'app staff, dove si può **modificare prima di accettare e confermare**; solo dopo l'accettazione va a iPratico (dove si può solo accettare o rifiutare, senza modifiche). Quindi l'invio parte sempre dall'ordine già accettato e modificato dallo staff, mai dall'ordine grezzo del cliente.
