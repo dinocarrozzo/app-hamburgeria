@@ -77,7 +77,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     return AuthScaffold(
       title: 'Accedi',
       children: [
-        const BrandWordmark(size: 26),
+        const BrandWordmark(height: 96),
         const SizedBox(height: 8),
         Text(
           widget.next == null

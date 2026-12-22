@@ -9,7 +9,6 @@ import '../auth/session.dart';
 import '../brand.dart';
 import '../core/deep_link_binding.dart';
 import '../menu/menu_providers.dart';
-import '../theme.dart';
 
 /// Splash con il logo provvisorio mentre si legge la sessione. Poi va a, in ordine:
 /// il collegamento che ha aperto l'app, [next] (schermata riservata richiesta durante
@@ -60,20 +59,20 @@ class _SplashPageState extends ConsumerState<SplashPage> {
   Widget build(BuildContext context) {
     final locations = ref.watch(locationsProvider);
     _leaveIfReady(ref.watch(sessionStatusProvider), !locations.isLoading);
-    return const Scaffold(
-      backgroundColor: BrandColors.charcoal,
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            BrandWordmark(size: 32, onDark: true),
-            SizedBox(height: 24),
+            const BrandWordmark(height: 160),
+            const SizedBox(height: 24),
             SizedBox(
               width: 28,
               height: 28,
               child: CircularProgressIndicator(
                 strokeWidth: 3,
-                color: BrandColors.mustard,
+                color: scheme.primary,
                 semanticsLabel: 'Caricamento',
               ),
             ),

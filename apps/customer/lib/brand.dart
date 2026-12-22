@@ -1,41 +1,34 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+/// Nome dell'app nel launcher e nei titoli. Neutro «Mister D»: il logo dice «Smash Burgers»
+/// (decisioni §41, da confermare col titolare). Da qui si cambia in un punto solo.
+const appName = 'Mister D';
 
-/// Nome dell'app (store, launcher, titoli). Da qui si cambia in un punto solo.
-const appName = 'Mister D BigBurgers';
+/// Percorso del logo (nero #111111 con angoli arrotondati trasparenti).
+const logoAsset = 'assets/brand/logo-misterd.png';
 
-/// Logo SEGNAPOSTO testuale: il logo definitivo non c'è ancora. Per sostituirlo basta
-/// cambiare il corpo di questo widget (es. con un `Image.asset`), lasciando la `Semantics`.
+/// Proporzioni del logo (1338x567).
+const logoAspectRatio = 1338 / 567;
+
+/// Logo di Mister D Smash Burgers. `height` è l'altezza; la larghezza segue le proporzioni
+/// (`BoxFit.contain`, nessuna deformazione) e si riduce se lo spazio è stretto.
 class BrandWordmark extends StatelessWidget {
-  const BrandWordmark({super.key, this.size = 28, this.onDark = false});
+  const BrandWordmark({super.key, this.height = 40});
 
-  final double size;
-
-  /// true se sta su uno sfondo scuro (barra carbone, splash).
-  final bool onDark;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
-    final main = onDark ? Colors.white : Theme.of(context).colorScheme.onSurface;
-    final accent = onDark ? BrandColors.mustard : Theme.of(context).colorScheme.primary;
     return Semantics(
       label: appName,
       header: true,
       excludeSemantics: true,
-      child: Text.rich(
-        TextSpan(children: [
-          TextSpan(
-            text: 'MISTER D ',
-            style: TextStyle(color: main, fontWeight: FontWeight.w900, letterSpacing: 1),
-          ),
-          TextSpan(
-            text: 'BigBurgers',
-            style: TextStyle(color: accent, fontWeight: FontWeight.w700),
-          ),
-        ]),
-        style: TextStyle(fontSize: size),
-        textAlign: TextAlign.center,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: height),
+        child: AspectRatio(
+          aspectRatio: logoAspectRatio,
+          child: Image.asset(logoAsset, fit: BoxFit.contain, filterQuality: FilterQuality.medium),
+        ),
       ),
     );
   }
