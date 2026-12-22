@@ -41,12 +41,12 @@ class LocationCard extends ConsumerWidget {
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                _StatusChip(
+                StatusChip(
                   key: const Key('open-status'),
                   icon: status.open ? Icons.storefront : Icons.schedule,
                   text: status.openLine,
                 ),
-                if (badge != null) _StatusChip(key: const Key('ordering-badge'), icon: Icons.info_outline, text: badge),
+                if (badge != null) StatusChip(key: const Key('ordering-badge'), icon: Icons.info_outline, text: badge),
               ],
             ),
             if (status.orderingNotice != null)
@@ -70,8 +70,9 @@ class LocationCard extends ConsumerWidget {
   }
 }
 
-class _StatusChip extends StatelessWidget {
-  const _StatusChip({super.key, required this.icon, required this.text});
+/// Pastiglia di stato (aperto/chiuso, ordini): il significato sta nel testo, non nel colore.
+class StatusChip extends StatelessWidget {
+  const StatusChip({super.key, required this.icon, required this.text});
 
   final IconData icon;
   final String text;

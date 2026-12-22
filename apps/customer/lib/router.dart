@@ -11,10 +11,14 @@ import 'auth/verify_code_page.dart';
 import 'cart/cart_page.dart';
 import 'checkout/checkout_page.dart';
 import 'home/home_page.dart';
+import 'home/sede_page.dart';
+import 'home/sedi_page.dart';
 import 'home/splash_page.dart';
 import 'legal/privacy_page.dart';
 import 'loyalty/loyalty_page.dart';
 import 'menu/menu_page.dart';
+import 'menu/menu_providers.dart';
+import 'menu/menu_sections.dart';
 import 'menu/product_page.dart';
 import 'news/news_pages.dart';
 import 'orders/order_detail_page.dart';
@@ -24,6 +28,7 @@ import 'profile/profile_edit_page.dart';
 import 'profile/profile_page.dart';
 import 'push/notification_permission.dart';
 import 'consent/consent_sheet.dart';
+import 'shell/altro_page.dart';
 import 'shell/app_shell.dart';
 import 'shell/coming_soon_page.dart';
 
@@ -36,12 +41,15 @@ class _SessionListenable extends ChangeNotifier {
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = _SessionListenable();
   ref.listen<SessionStatus>(sessionStatusProvider, (_, _) => refresh.changed());
+  // La home esiste solo con una sede scelta: la scelta rilancia il redirect.
+  ref.listen<String?>(selectedLocationIdProvider, (_, _) => refresh.changed());
   final router = GoRouter(
     initialLocation: '/splash',
     refreshListenable: refresh,
     // Ogni navigazione legge lo stato attuale: niente valori vecchi catturati qui.
     redirect: (context, state) =>
-        accountRedirect(uri: state.uri, status: ref.read(sessionStatusProvider)),
+        accountRedirect(uri: state.uri, status: ref.read(sessionStatusProvider)) ??
+        locationChoiceRedirect(uri: state.uri, chosenLocationId: ref.read(selectedLocationIdProvider)),
     errorBuilder: (context, state) => NotFoundPage(onHome: () => GoRouter.of(context).go('/')),
     routes: appRoutes,
   );
@@ -51,6 +59,12 @@ final routerProvider = Provider<GoRouter>((ref) {
   });
   return router;
 });
+
+/// Prima schermata (decisions §43): la home senza una sede scelta porta alla scelta della
+/// sede; chi ha già scelto non la rivede. Le altre schermate (collegamenti, notifiche) non
+/// aspettano la scelta.
+String? locationChoiceRedirect({required Uri uri, required String? chosenLocationId}) =>
+    uri.path == '/' && chosenLocationId == null ? '/sede' : null;
 
 String? _next(GoRouterState s) => s.uri.queryParameters['next'];
 
@@ -85,14 +99,22 @@ final appRoutes = <RouteBase>[
   GoRoute(path: '/cart', builder: (_, _) => const CartPage()),
   GoRoute(path: '/checkout', builder: (_, _) => const CheckoutPage()),
   GoRoute(path: '/loyalty', builder: (_, _) => const LoyaltyPage()),
+  GoRoute(path: '/sede', builder: (_, _) => const SedePage()),
   StatefulShellRoute.indexedStack(
     builder: (_, _, shell) => AppShell(navigationShell: shell),
     branches: [
+      // Ordine delle sezioni = indici di AppShell: Home, Sedi, Altro (le tre schede), poi
+      // menu, ordini e profilo (si aprono da Home e da «Altro»).
       StatefulShellBranch(routes: [GoRoute(path: '/', builder: (_, _) => const HomePage())]),
+      StatefulShellBranch(routes: [GoRoute(path: '/sedi', builder: (_, _) => const SediPage())]),
+      StatefulShellBranch(routes: [GoRoute(path: '/altro', builder: (_, _) => const AltroPage())]),
       StatefulShellBranch(routes: [
         GoRoute(
           path: '/menu',
-          builder: (_, s) => MenuPage(locationId: s.uri.queryParameters['location']),
+          builder: (_, s) => MenuPage(
+            locationId: s.uri.queryParameters['location'],
+            section: MenuSection.parse(s.uri.queryParameters['section']),
+          ),
         ),
       ]),
       StatefulShellBranch(routes: [

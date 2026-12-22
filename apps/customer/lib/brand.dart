@@ -9,6 +9,10 @@ const logoAsset = 'assets/brand/logo-misterd.png';
 /// Solo l'hamburger del logo, per la barra compatta.
 const logoBurgerAsset = 'assets/brand/logo-burger.png';
 
+/// Logo «Smash Burgers» della sede di Lecce (decisions §43): PNG con fondo nero a angoli arrotondati.
+const logoSmashAsset = 'assets/brand/logo-smash.png';
+const logoSmashAspectRatio = 1338 / 567;
+
 /// Proporzioni del logo (1077x1122) e dell'hamburger ritagliato.
 const logoAspectRatio = 1077 / 1122;
 const logoBurgerAspectRatio = 485 / 365;

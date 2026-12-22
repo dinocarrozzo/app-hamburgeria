@@ -19,11 +19,14 @@ Future<void> signInFromLoginPage(TestApp app) async {
 
 void main() {
   testWidgets('splash -> home da ospite, con banner di registrazione e barra in basso', (t) async {
+    t.view.physicalSize = const Size(800, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
     final app = await pumpCustomerApp(t);
     expect(app.location, '/');
     expect(find.byType(HomePage), findsOneWidget);
     expect(find.byKey(const Key('register-banner')), findsOneWidget);
-    for (final label in ['Home', 'Menu', 'Ordini', 'Profilo']) {
+    for (final label in ['Home', 'Sedi', 'Altro']) {
       expect(find.text(label), findsWidgets);
     }
   });
@@ -36,7 +39,9 @@ void main() {
 
   testWidgets('ospite che tocca Ordini -> accesso, e dopo l\'accesso torna agli ordini', (t) async {
     final app = await pumpCustomerApp(t);
-    await t.tap(find.text('Ordini'));
+    await t.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Altro')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('altro-orders')));
     await t.pumpAndSettle();
     expect(find.byType(LoginPage), findsOneWidget);
     expect(app.location, '/login?next=%2Forders');
@@ -128,7 +133,7 @@ void main() {
   testWidgets('pulsante del carrello: apre il carrello', (t) async {
     final app = await pumpCustomerApp(t);
     expect(find.byTooltip('Carrello vuoto'), findsOneWidget);
-    await t.tap(find.byKey(const Key('cart-button')));
+    await t.tap(find.byKey(const Key('cart-fab')));
     await t.pumpAndSettle();
     expect(app.location, '/cart');
   });
