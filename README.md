@@ -925,6 +925,17 @@ Li verificano `apps/rider/test/android_channel_consistency_test.dart` e `supabas
 - **Pagina delle licenze** nell'app rider (come per le altre app, punto aperto mn-5 della Fase 2).
 - **Comportamento offline voluto** (decisions §35): senza rete l'app non salva nulla sul telefono; con la rete assente all'avvio non si può leggere il profilo e quindi l'uscita non è bloccata dalla guardia «consegna in corso» (il rider non resta mai intrappolato; la posizione non era comunque partita).
 
+## 9h. Email vere con la casella Tophost (SMTP personalizzato)
+
+**Perché:** senza un SMTP proprio Supabase manda poche email e solo a certi indirizzi: i codici di conferma di clienti, rider e il recupero password dello staff non arrivano. Scelta del titolare (2026-12-22): usare la casella del dominio su Tophost, con un **alias dedicato** per le email dell'app (es. `ordini@misterdlecce.it`). Ripiego se i limiti di Tophost sono stretti: Brevo, piano gratuito da 300 email al giorno, con verifica del dominio (record SPF/DKIM nel DNS).
+
+1. **Tophost:** crea l'alias (es. `ordini@misterdlecce.it`) che inoltra alla casella `info@misterdlecce.it`. Chiedi al supporto quante email **in uscita all'ora** permette la casella e se si può inviare **con un alias come mittente** (altrimenti crea una vera casella `ordini@`). Server in uscita secondo la guida Tophost: `mail.tophost.it`, SSL, porta **587** (se non va, prova 465).
+2. **Supabase** → *Authentication → Emails → SMTP Settings* → attiva *Enable custom SMTP*: *Sender email* = l'alias; *Sender name* = «Mister D BigBurgers»; *Host* = `mail.tophost.it`; *Port* = 587; *Username* = l'indirizzo completo della casella che si autentica; *Password* = la password di quella casella (**la inserisci solo tu, nel pannello di Supabase: mai in chat né nel repository**).
+3. **Modelli email** (*Authentication → Emails → Templates*): in *Confirm signup*, *Magic link* e *Reset password* il corpo deve contenere **`{{ .Token }}`** (il codice di 6 cifre), non solo il link.
+4. **Limite di Supabase** (*Authentication → Rate Limits*): alza «Rate limit for sending emails» a un valore sotto il limite orario di Tophost.
+5. **Prova:** dall'app clienti registra un indirizzo tuo (anche Gmail) e controlla che il codice arrivi **e non finisca nello spam**; poi prova «Password dimenticata?» dell'app staff e il primo accesso del rider.
+6. **Se finisce nello spam:** chiedi a Tophost di controllare SPF e DKIM del dominio.
+
 ## 10. Note operative
 
 - **Tablet:** fuso orario `Europe/Rome`; si usa l'app Android (sezione 9b). In alternativa resta il
