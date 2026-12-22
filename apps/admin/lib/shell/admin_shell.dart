@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../auth/change_password_page.dart';
 import '../auth/role_provider.dart';
 import '../auth/sign_out.dart';
 import '../push/notification_permission.dart';
@@ -105,6 +106,9 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     }
   }
 
+  void _changePassword() => Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => const ChangePasswordPage()));
+
   String get _roleLabel =>
       widget.profile.role == AppRole.admin ? 'Amministratore' : 'Staff';
 
@@ -124,11 +128,19 @@ class _AdminShellState extends ConsumerState<AdminShell> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Row(
                 children: [
-                  Text('Hamburgeria — Pannello',
-                      style: Theme.of(context).textTheme.titleMedium),
+                  Flexible(
+                    child: Text('Hamburgeria — Pannello',
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium),
+                  ),
                   const Spacer(),
                   Text(_roleLabel),
                   const SizedBox(width: 8),
+                  TextButton.icon(
+                    onPressed: _loggingOut ? null : _changePassword,
+                    icon: const Icon(Icons.lock_reset),
+                    label: const Text('Cambia password'),
+                  ),
                   TextButton.icon(
                     onPressed: _loggingOut ? null : _logout,
                     icon: const Icon(Icons.logout),

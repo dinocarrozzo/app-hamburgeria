@@ -286,7 +286,7 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(printed, ['Uscita non riuscita (_Exception)']);
-    final button = tester.widget<TextButton>(find.byType(TextButton));
+    final button = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Esci'));
     expect(button.onPressed, isNotNull);
   });
 
