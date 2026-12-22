@@ -28,14 +28,17 @@ void main() {
     testWidgets('«Ordina a Lequile» -> Home -> scelgo Lecce -> la scheda Menu mostra Lecce', (t) async {
       tall(t);
       final app = await pumpCustomerApp(t);
+      await tapTab(t, 'Sedi');
       await t.tap(find.text('Ordina a Lequile'));
       await t.pumpAndSettle();
       expect(find.text('Menu · Lequile'), findsOneWidget);
       expect(app.location, '/menu');
-      await tapTab(t, 'Home');
-      await t.tap(find.byKey(const Key('location-$lecceId')));
+      await tapTab(t, 'Sedi');
+      await t.tap(find.byKey(const Key('sede-$lecceId')));
       await t.pumpAndSettle();
-      await tapTab(t, 'Menu');
+      expect(app.location, '/');
+      await t.tap(find.byKey(const Key('home-tile-menu')));
+      await t.pumpAndSettle();
       expect(find.text('Menu · Lecce'), findsOneWidget);
       expect(find.text('Classic'), findsOneWidget);
     });
@@ -48,7 +51,7 @@ void main() {
       expect(app.container.read(selectedLocationIdProvider), lecceId);
       expect(app.store.values[lastLocationKey], lecceId);
       await tapTab(t, 'Home');
-      expect(find.text('Via Roma 1, Lecce'), findsOneWidget);
+      expect(find.text('LECCE'), findsOneWidget);
     });
     testWidgets('sede sconosciuta nell\'indirizzo: resta la sede scelta (Lecce), indirizzo invariato', (t) async {
       tall(t);

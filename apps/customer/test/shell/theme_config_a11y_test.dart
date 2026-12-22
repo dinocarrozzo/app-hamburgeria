@@ -87,7 +87,7 @@ void main() {
   });
 
   group('accessibilità', () {
-    for (final path in ['/', '/login', '/signup', '/profile']) {
+    for (final path in ['/', '/sede', '/sedi', '/altro', '/login', '/signup', '/profile']) {
       testWidgets('$path: aree toccabili e contrasto', (t) async {
         final handle = t.ensureSemantics();
         final app = await pumpCustomerApp(t);

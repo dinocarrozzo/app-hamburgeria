@@ -20,11 +20,15 @@ class Location {
     this.ordersSupported = true,
     this.deliveryFeeCents = 0,
     this.minLeadMinutes = 30,
+    this.phone,
   });
 
   final String id;
   final String name;
   final String? address;
+
+  /// Telefono della sede (0028), per «Prenota un tavolo»; null = non indicato.
+  final String? phone;
   final Map<String, dynamic> openingHours;
 
   /// Orario di arrivo delle consegne (0021); null = vale l'orario di apertura.
@@ -46,6 +50,7 @@ class Location {
         ordersSupported: json['orders_supported'] as bool? ?? true,
         deliveryFeeCents: parseOptionalCents(json['delivery_fee']) ?? 0,
         minLeadMinutes: (json['min_lead_minutes'] as num?)?.toInt() ?? 30,
+        phone: _phone(json['phone']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -58,7 +63,15 @@ class Location {
         'orders_supported': ordersSupported,
         'delivery_fee': deliveryFeeCents / 100,
         'min_lead_minutes': minLeadMinutes,
+        'phone': phone,
       };
+}
+
+/// Telefono senza spazi ai bordi; vuoto o non testo = null.
+String? _phone(Object? v) {
+  if (v is! String) return null;
+  final t = v.trim();
+  return t.isEmpty ? null : t;
 }
 
 class MenuOption {

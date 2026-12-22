@@ -261,7 +261,8 @@ class FakeLoyaltyRepository implements LoyaltyRepository {
   Future<List<LoyaltyMovement>> movements(String userId, {int limit = 50}) async => movementList;
 }
 
-Location copyLocation(Location l, {bool? ordersEnabled, bool? ordersSupported, Map<String, dynamic>? openingHours}) =>
+Location copyLocation(Location l,
+        {bool? ordersEnabled, bool? ordersSupported, Map<String, dynamic>? openingHours, String? phone}) =>
     Location(
       id: l.id,
       name: l.name,
@@ -272,6 +273,7 @@ Location copyLocation(Location l, {bool? ordersEnabled, bool? ordersSupported, M
       ordersSupported: ordersSupported ?? l.ordersSupported,
       deliveryFeeCents: l.deliveryFeeCents,
       minLeadMinutes: l.minLeadMinutes,
+      phone: phone ?? l.phone,
     );
 
 // ignore: non_constant_identifier_names

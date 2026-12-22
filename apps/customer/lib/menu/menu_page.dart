@@ -12,6 +12,7 @@ import '../widgets/states.dart';
 import 'location_status.dart';
 import 'menu_models.dart';
 import 'menu_providers.dart';
+import 'menu_sections.dart';
 
 /// Menu per sede (`/menu?location=<id>`, piano C2): categorie a schede, prodotti con foto,
 /// prezzo e descrizione; avviso fisso per la sede di sola consultazione (nessun pulsante
@@ -23,9 +24,13 @@ import 'menu_providers.dart';
 /// ricorda il proprio indirizzo, non riporta una sede vecchia). Sede sconosciuta
 /// nell'indirizzo -> si resta sulla sede scelta.
 class MenuPage extends ConsumerWidget {
-  const MenuPage({super.key, this.locationId});
+  const MenuPage({super.key, this.locationId, this.section});
 
   final String? locationId;
+
+  /// Solo le categorie di questa parte del menu (tessere «Special» e «Dolci» della home);
+  /// null = tutto il menu.
+  final MenuSection? section;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -37,13 +42,16 @@ class MenuPage extends ConsumerWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         await ref.read(selectedLocationIdProvider.notifier).select(requested);
         if (context.mounted && GoRouterState.of(context).uri.queryParameters['location'] == requested) {
-          context.go('/menu');
+          context.go(section == null ? '/menu' : '/menu?section=${section!.param}');
         }
       });
     }
     final location = locations.whenData((c) => pickLocation(c.data, known ? requested : selected)).value;
     return Scaffold(
-      appBar: AppBar(title: Text(location == null ? 'Menu' : 'Menu · ${location.name}'), actions: const [CartButton()]),
+      appBar: AppBar(
+        title: Text(location == null ? (section?.title ?? 'Menu') : '${section?.title ?? 'Menu'} · ${location.name}'),
+        actions: const [CartButton()],
+      ),
       body: locations.when(
         skipLoadingOnRefresh: true,
         loading: () => const LoadingView(label: 'Caricamento del menu'),
@@ -53,6 +61,7 @@ class MenuPage extends ConsumerWidget {
             : _LocationMenu(
                 key: ValueKey(location.id),
                 location: location,
+                section: section,
                 switcher: LocationSwitcher(locations: cached.data, currentId: location.id),
               ),
       ),
@@ -61,9 +70,10 @@ class MenuPage extends ConsumerWidget {
 }
 
 class _LocationMenu extends ConsumerWidget {
-  const _LocationMenu({super.key, required this.location, required this.switcher});
+  const _LocationMenu({super.key, required this.location, required this.switcher, this.section});
 
   final Location location;
+  final MenuSection? section;
   final Widget switcher;
 
   @override
@@ -105,10 +115,39 @@ class _LocationMenu extends ConsumerWidget {
         ],
       ),
       data: (cached) {
-        final categories = [
+        final nonEmpty = [
           for (final c in cached.data.categories)
             if (c.products.isNotEmpty) c,
         ];
+        final categories = section == null ? nonEmpty : [for (final c in nonEmpty) if (section!.matches(c)) c];
+        if (categories.isEmpty && nonEmpty.isNotEmpty && section != null) {
+          // La sede non ha questa parte del menu (es. «Dolci» a Lecce): lo si dice e si offre il menu intero.
+          return Column(
+            children: [
+              headerBox,
+              Expanded(
+                child: Center(
+                  key: const Key('menu-section-empty'),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Nel menu di ${location.name} non ci sono ${section!.title}', textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          key: const Key('menu-section-all'),
+                          onPressed: () => context.go('/menu'),
+                          child: const Text('Vedi tutto il menu'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
         if (categories.isEmpty) {
           return Column(
             children: [

@@ -71,6 +71,7 @@ flutter:
   assets:
     - assets/brand/logo-misterd.png
     - assets/brand/logo-burger.png
+    - assets/brand/logo-smash.png
     - assets/legal/informativa_privacy.md
     - assets/legal/informativa_marketing.md
 

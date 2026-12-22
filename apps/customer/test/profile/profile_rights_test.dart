@@ -131,7 +131,8 @@ void main() {
       // dopo l'uscita il ciclo di vita prova (senza sessione, quindi senza effetto) a
       // annullare ancora: mai una nuova registrazione
       expect(log.entries.where((e) => e.startsWith('register:')), isEmpty);
-      expect(app.location, '/');
+      // dati locali puliti -> anche la sede scelta: si riparte dalla scelta della sede
+      expect(app.location, '/sede');
       expect(find.text('Account eliminato'), findsOneWidget);
       for (final k in [cartStoreKey, checkoutMemoryKey, 'last_location_id', 'u-1-segreto']) {
         expect(store.values.containsKey(k), isFalse, reason: k);
@@ -189,7 +190,7 @@ void main() {
       expect(app.auth.log.entries, contains('signOut'));
       expect(store.values.containsKey(cartStoreKey), isFalse);
       expect(store.values.containsKey(checkoutMemoryKey), isFalse);
-      expect(app.location, '/');
+      expect(app.location, '/sede');
       expect(find.text('Account eliminato'), findsOneWidget);
     });
 

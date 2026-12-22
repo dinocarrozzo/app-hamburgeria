@@ -9,6 +9,7 @@ import 'package:customer/core/deep_link_binding.dart';
 import 'package:customer/core/key_value_store.dart';
 import 'package:customer/core/rome_time.dart';
 import 'package:customer/loyalty/loyalty_repository.dart';
+import 'package:customer/menu/menu_providers.dart';
 import 'package:customer/menu/menu_repository.dart';
 import 'package:customer/news/campaigns_repository.dart';
 import 'package:customer/news/news_repository.dart';
@@ -137,7 +138,8 @@ Future<TestApp> pumpCustomerApp(
   final n = news ?? FakeNewsRepository();
   final c = campaigns ?? FakeCampaignsRepository();
   final y = loyalty ?? FakeLoyaltyRepository();
-  final kv = store ?? MemoryKeyValueStore();
+  // Di norma la sede è già scelta (Lequile): la schermata di scelta ha i suoi test.
+  final kv = store ?? MemoryKeyValueStore({lastLocationKey: lequileId});
   final added = <ProductSelection>[];
   final clock = now ?? defaultNow;
   if (textScale != 1) {

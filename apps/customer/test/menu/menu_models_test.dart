@@ -298,4 +298,16 @@ void main() {
       expect(back.sortOrder, 10);
     });
   });
+
+  test('Location.phone: letto, ripulito dagli spazi, vuoto = nessun telefono, round-trip', () {
+    Map<String, dynamic> json(Object? phone) => {'id': 'x', 'name': 'Lequile', 'phone': phone};
+    expect(Location.fromJson(json('+39 0832 123456')).phone, '+39 0832 123456');
+    expect(Location.fromJson(json('  0832 123456 ')).phone, '0832 123456');
+    expect(Location.fromJson(json('')).phone, isNull);
+    expect(Location.fromJson(json('   ')).phone, isNull);
+    expect(Location.fromJson(json(null)).phone, isNull);
+    expect(Location.fromJson({'id': 'x', 'name': 'Lequile'}).phone, isNull);
+    final l = Location.fromJson(json('0832 123456'));
+    expect(Location.fromJson(l.toJson()).phone, '0832 123456');
+  });
 }
