@@ -203,7 +203,7 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
       return build(
         token,
         loc ? `Nuovo ordine — ${loc}` : 'Nuovo ordine',
-        `${typeLabel(p.type)} · ${n} ${n === 1 ? 'voce' : 'voci'} · ${euro(p.total)} · ${when}`,
+        `${typeLabel(p.type)} · ${n} ${n === 1 ? 'voce' : 'voci'} · ${euro(p.total)} · ${when}${p.outside_hours === true ? ' · prenotato fuori orario' : ''}`,
         data,
         opts,
       );
@@ -228,7 +228,11 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
     const when = formatWhen(p.promised_time, now());
     if (row.kind === 'order_received') {
       // Conferma di ricezione (0029): stesso tag order_<id> di «accettato», che la sostituisce.
-      return build(token, 'Ordine ricevuto', 'Abbiamo ricevuto il tuo ordine: ti avvisiamo appena viene accettato', data, opts);
+      // Ordine inviato a sede chiusa (0032): lo staff lo vede solo all'apertura.
+      const body = p.outside_hours === true
+        ? "Abbiamo ricevuto il tuo ordine: lo confermeremo all'apertura"
+        : 'Abbiamo ricevuto il tuo ordine: ti avvisiamo appena viene accettato';
+      return build(token, 'Ordine ricevuto', body, data, opts);
     }
     if (row.kind === 'order_accepted') {
       return build(token, 'Ordine accettato', when ? (when.day ? `Sarà pronto il ${when.day} alle ${when.hm}` : `Sarà pronto alle ${when.hm}`) : 'Il tuo ordine è stato accettato', data, opts);

@@ -36,6 +36,10 @@ Deno.test('new_order: asporto, singolare, totale da stringa', () => {
   const m = buildMessage(newOrder({ type: 'pickup', items_count: 1, total: '9.9' }), 'T', NOW)!;
   assertEquals(m.notification.body, 'Asporto · 1 voce · €9,90 · prima possibile');
 });
+Deno.test('new_order: prenotato fuori orario, all\'apertura lo dice', () => {
+  assertEquals(buildMessage(newOrder({ outside_hours: true }), 'T', NOW)!.notification.body, 'Consegna · 3 voci · €25,50 · prima possibile · prenotato fuori orario');
+  assertEquals(buildMessage(newOrder({ outside_hours: 'true' }), 'T', NOW)!.notification.body, 'Consegna · 3 voci · €25,50 · prima possibile');
+});
 Deno.test('new_order: 0 voci plurale', () => {
   assertEquals(buildMessage(newOrder({ items_count: 0 }), 'T', NOW)!.notification.body.includes('0 voci'), true);
 });
@@ -116,6 +120,13 @@ Deno.test('order_received: titolo, testo, canale orders, stesso tag di order_acc
   assertEquals(m.android.collapse_key, acc.android.collapse_key);
   assertEquals(m.android.notification.tag, acc.android.notification.tag);
   assertEquals(m.android.ttl, acc.android.ttl);
+});
+Deno.test('order_received: fuori orario -> conferma all\'apertura; tutto il resto uguale', () => {
+  const m = buildMessage(cust('order_received', { outside_hours: true }), 'TOK', NOW)!;
+  assertEquals(m.notification, { title: 'Ordine ricevuto', body: "Abbiamo ricevuto il tuo ordine: lo confermeremo all'apertura" });
+  const inHours = buildMessage(cust('order_received', { outside_hours: false }), 'TOK', NOW)!;
+  assertEquals(inHours.notification.body, 'Abbiamo ricevuto il tuo ordine: ti avvisiamo appena viene accettato');
+  assertEquals({ ...m, notification: null }, { ...inHours, notification: null });
 });
 Deno.test('order_received: solo app customer; senza order_id niente; rejectReason coerente', () => {
   for (const app of ['staff', 'rider']) {
