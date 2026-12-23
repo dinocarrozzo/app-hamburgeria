@@ -39,7 +39,8 @@ supabase/
                      # 0024–0025 app rider (consegne minimizzate, rinvii, turni dimenticati),
                      # 0026 tracciamento minimo per il cliente (senza coordinate del rider),
                      # 0030 report clienti e segmenti (customer_*, preview_audience; solo admin),
-                     # 0031 notifica di prova dell'app clienti (send_test_push)
+                     # 0031 notifica di prova dell'app clienti (send_test_push),
+                     # 0032 ordini a sede chiusa (orders.opens_at, avviso allo staff all'apertura)
   menu/              # dati reali delle sedi (menu, zone di Lequile): NON applicati in automatico
   seed.sql           # dati iniziali (sedi, menu, regola fedeltà, premio): idempotente
   tests/             # test pgTAP (support/bootstrap.sql = stub di Supabase, solo per i test)
@@ -647,6 +648,15 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
   (abilitata in 0004, vedi §7) più un controllo ogni 12 secondi a schermata aperta; «Annulla ordine»
   c'è solo finché l'ordine è «Ricevuto» (`cancel_order`). **Ordine di rilascio delle zone** (§11
   passo 6): migrazione 0021, poi questa app, poi `supabase/menu/lequile_zone_consegna.sql`.
+- **Ordini a sede chiusa (decisions §54, migrazione 0032):** se la sede è chiusa ma gli ordini non sono
+  sospesi, il cliente può inviare l'ordine per la **prossima apertura**: un orario almeno
+  `min_lead_minutes` dopo l'apertura, oppure «Appena aprite» (l'orario lo indica poi lo staff). Alla
+  cassa e nell'ordine compare «L'ordine verrà ricevuto e confermato in orario di apertura della sede.
+  Apriamo alle 18:00.». Lo staff **non riceve nulla a sede chiusa**: la sirena parte entro circa 10
+  secondi dall'apertura (stesso job dei rinvii); nel pannello l'ordine è già visibile con l'etichetta
+  «Prenotato fuori orario». Per non ricevere ordini neanche a sede chiusa si sospendono gli ordini con
+  l'interruttore «Ordini aperti». *Rilascio:* prima `send-push`, poi la migrazione 0032, poi pannello e
+  app clienti.
 - **Tracciamento, notifiche, consenso e profilo (Blocco E):**
   - Nel dettaglio di un ordine «Consegnato al rider» compare il riquadro del rider, letto **solo** da
     `my_order_tracking` ogni 15 secondi mentre la schermata è visibile: riquadro solo testuale, **senza mappa** (decisions §30/§35): «Il rider ha un'altra consegna prima della tua» (il rider porta
@@ -1100,6 +1110,11 @@ Niente di questo è stato eseguito: l'ambiente di sviluppo non ha Supabase, Dock
 - [ ] «Annulla ordine» su un ordine appena inviato: lo stato diventa «Annullato» e il pannello lo vede annullato; un premio usato torna nei punti.
 - [ ] «Usa la mia posizione» chiede il permesso solo «mentre usi l'app»; negato → messaggio e ordine possibile con il solo indirizzo; le coordinate arrivano sull'ordine (`dest_lat`, `dest_lng`).
 - [ ] «I miei ordini» con più di 20 ordini (utente di prova): «Carica altri» mostra i successivi senza doppioni né buchi.
+
+**Ordini a sede chiusa (0032)**
+- [ ] Sede chiusa: dalla cassa si invia un ordine «Appena aprite» (asporto) e uno con orario; nota e «Apriamo alle…» in cassa e nell'ordine; push al cliente «…lo confermeremo all'apertura»; **tablet dello staff muto**, sia bloccato sia con il pannello aperto.
+- [ ] All'apertura: sirena entro ~10 secondi (pannello aperto: entro ~30), un solo «Nuovo ordine» per ordine e poi i rinvii normali; etichetta «Prenotato fuori orario» e orario richiesto sulla carta; un ordine annullato prima dell'apertura non suona.
+- [ ] Con l'interruttore «Ordini aperti» spento e sede chiusa la cassa resta bloccata con «Gli ordini sono sospesi in questo momento».
 
 **App clienti (Fase 2, Blocco E)**
 - [ ] Riquadro del rider (senza mappa): ordine di prova «Consegnato al rider» con il rider che invia la posizione: «Il rider è in viaggio verso di te»; con un secondo ordine dello stesso rider in consegna compare «Il rider ha un'altra consegna prima della tua»; senza posizioni per 3 minuti «Posizione non aggiornata da 3 minuti» (entro ~15 s dal cambio); a consegna completata il riquadro sparisce. Nessuna richiesta di tessere nella rete.

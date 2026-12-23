@@ -1332,3 +1332,35 @@ Il titolare vuole il consenso alle promozioni chiesto all'inizio, insieme al per
 ## §53. Versione dell'informativa sulle promozioni: confermata (2026-12-23)
 
 Il titolare ha confermato `marketing-2026-12-v1` come versione definitiva. Sul server il segreto Vault `marketing_policy_version` è stato portato da `informativa-2026-12` (segnaposto, causa del rifiuto «invalid_policy_version» che impediva di salvare il consenso) a `marketing-2026-12-v1`, uguale alla prima riga di `apps/customer/assets/legal/informativa_marketing.md`. **Regola:** se il testo dell'informativa viene modificato dopo che sono stati raccolti consensi (es. dopo la revisione del consulente), la versione va cambiata (es. `marketing-2027-01-v2`) sia nel file sia nel Vault, così `consent_log` indica a quale testo ogni cliente ha dato il consenso. Il testo resta «provvisorio da confermare» finché non rivisto da un professionista.
+
+## §54. Ordini a sede chiusa (migrazione 0032, richiesta del titolare, 2026-12-23)
+
+Il titolare vuole che si possa ordinare anche prima dell'apertura, con la nota «L'ordine verrà ricevuto e confermato in orario di apertura della sede». Prima, a sede chiusa, «prima possibile» era rifiutato (`location_closed`); un orario programmato era già ammesso, ma faceva suonare subito lo staff, anche di notte.
+
+### 54.1 Regola (`place_order`)
+- Vale se la sede è chiusa ma `orders_supported` e `orders_enabled` sono veri. Con ordini sospesi resta `orders_disabled`, come prima. L'ordine nasce `nuovo`, mai accettato da solo. Il limite di 3 ordini in attesa vale anche qui.
+- **Prossima apertura:** `next_opening_window(orari, istante)` (interna) dà inizio e fine del prossimo periodo, ora di Roma, unendo le fasce contigue: Lequile 18:00–24:00 + 00:00–00:30 è un solo periodo fino alle 00:30.
+- **Orario scelto (`scheduled`):** dentro quel periodo e almeno `min_lead_minutes` dopo l'apertura; altrimenti `invalid_time`. Quindi a sede chiusa **non** si prenota per i giorni successivi (a sede aperta sì, fino a 7 giorni, come prima).
+- **«Appena aprite»:** `asap` con `p_requested_time` **uguale all'istante di apertura**, come conferma esplicita; sull'ordine `requested_time` resta null e lo staff deve indicare l'orario (`promised_time_required`, invariato). `asap` senza quell'istante resta `location_closed`: chi sceglie «prima possibile» alle 00:29 e invia alle 00:31, o usa un'app vecchia, non si ritrova un ordine per la sera dopo. Se invece la sede apre mentre il cliente invia, l'ordine vale come un normale «prima possibile».
+- **Consegna:** per «appena aprite» l'arrivo stimato è apertura + anticipo e deve stare in `delivery_hours`. A Lequile (apre 18:00, consegne dalle 19:30) è quindi disponibile solo per l'asporto; per la consegna si sceglie una fascia dalle 19:30.
+- **Colonna `orders.opens_at`:** null = inviato a sede aperta; altrimenti la prima apertura calcolata all'invio. Non si ricava da `created_at` perché gli orari possono cambiare dopo. `my_orders`/`my_order` la restituiscono in fondo (tipo di ritorno cambiato: drop + create, stessi grant); compare anche nell'esportazione dei dati.
+- Firma e grant di `place_order` invariati; corpo di 0029 con modifiche solo ai passi 8, 8b e 13 (verificato con `diff`).
+
+### 54.2 Avvisi allo staff
+- A sede chiusa il trigger `enqueue_new_order_push` non accoda nulla e `last_alert_at` resta null.
+- **Nessun job nuovo:** `enqueue-unseen-order-reminders` gira già ogni 10 s e guarda solo le sedi aperte in quel momento (orari attuali, ora di Roma, fasce dopo mezzanotte comprese). Al primo giro dopo l'apertura un ordine `nuovo` con `opens_at` e senza `last_alert_at` riceve **`new_order`** (non `order_unseen`); poi partono i rinvii normali.
+- **Mai duplicato:** riga bloccata (`for update skip locked`) e `last_alert_at` nella stessa transazione; provato con due giri contemporanei in `e2e-sql.sh`. Ordini annullati o già accettati prima dell'apertura non avvisano.
+- I minuti di attesa dei rinvii partono dall'apertura, non dall'invio della notte.
+- Il pannello aperto non suona per questi ordini fino a `opens_at`; l'elenco si ricarica ogni 30 s, quindi il suono interno parte entro circa 30 s.
+
+### 54.3 Testi
+- **Cliente:** nota esatta + «Apriamo alle 18:00.» (o «domani», «lunedì») sopra «Invia ordine» e nella scheda dell'ordine, solo a sede chiusa e mai con ordini sospesi. Stato «Ricevuto: in attesa dell'apertura» finché la sede non apre; dopo, i testi normali. A sede chiusa niente è già scelto: «Appena aprite» va toccato.
+- **Push «Ordine ricevuto»:** con `outside_hours: true` nel payload il testo è «Abbiamo ricevuto il tuo ordine: lo confermeremo all'apertura». Il `new_order` allo staff finisce con «· prenotato fuori orario». Gli altri payload sono invariati.
+- **Pannello:** etichetta «Prenotato fuori orario», «Appena aprite (18:00) — da indicare» oppure «Richiesto 19:30». Accettando «appena aprite» prima dell'apertura le scorciatoie +10…+60 minuti si contano dall'apertura.
+
+### 54.4 Rilascio e limiti
+- Ordine: `send-push`, poi migrazione 0032, poi pannello e app clienti. Il pannello vecchio con la 0032 funziona ma **suona subito** se è aperto (non conosce `opens_at`).
+- App clienti vecchia con la 0032: a sede chiusa propone ancora orari che il server ora rifiuta (18:00, 18:15, giorni successivi) con «L'orario scelto non è più disponibile: scegline un altro».
+- All'apertura con molti ordini in attesa partono tutti gli avvisi insieme.
+- Con due fasce al giorno (Lecce, pranzo e cena, oggi senza ordini online) la prossima apertura al mattino è il pranzo: non si può prenotare per la cena finché la sede è chiusa.
+- Test: `28_orders_outside_hours.sql` (71 asserzioni), sezione (s) di `e2e-sql.sh`, Deno, Flutter. `17_customer_app.sql` (colonne) e `19_delivery_zones.sql` (anticipo 0 in una fixture di un minuto) adeguati. Non provato su Supabase vero né su dispositivi.
