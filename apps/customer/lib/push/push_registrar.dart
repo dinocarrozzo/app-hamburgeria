@@ -6,11 +6,37 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'push_error.dart';
 import 'push_token_source.dart';
 
 abstract class PushBackend {
   Future<void> register({required String token, required String platform, required String app});
   Future<void> unregister(String token);
+
+  /// Notifica di prova ai soli telefoni dell'utente collegato (`send_test_push`, 0031).
+  Future<void> sendTest();
+}
+
+/// Esito dell'ultimo tentativo di registrazione (schermata «Stato notifiche»). Mai il token.
+enum PushAttemptResult {
+  registered,
+
+  /// Il telefono non ha restituito nessun token.
+  tokenMissing,
+
+  /// Lettura del token fallita (Firebase, Google Play Services, rete, timeout).
+  tokenError,
+
+  /// Token letto ma `register_push_token` fallita.
+  serverError,
+}
+
+class PushAttempt {
+  const PushAttempt(this.result, this.at, {this.errorCode});
+
+  final PushAttemptResult result;
+  final DateTime at;
+  final String? errorCode;
 }
 
 class SupabasePushBackend implements PushBackend {
@@ -36,6 +62,11 @@ class SupabasePushBackend implements PushBackend {
   Future<void> unregister(String token) async {
     await _client.rpc('unregister_push_token', params: {'p_token': token});
   }
+
+  @override
+  Future<void> sendTest() async {
+    await _client.rpc('send_test_push');
+  }
 }
 
 /// Registra il token del telefono per l'utente che ha fatto accesso (`app = 'customer'`,
@@ -52,13 +83,20 @@ class SupabasePushBackend implements PushBackend {
 /// **Ritenti:** se la lettura del token o `register_push_token` falliscono si ritenta dopo
 /// [retryDelays] (30 s, 2 min, 10 min, 10 min: [maxAttempts] tentativi in tutto) finché resta
 /// collegato lo stesso utente. `unregister`, il cambio utente e `dispose` annullano il
-/// ritento; un rinnovo del token riparte da capo; un successo azzera lo stato.
+/// ritento; un rinnovo del token riparte da capo; un successo azzera lo stato. Finché la
+/// registrazione manca, [retryIfNeeded] (app in primo piano, permesso concesso) riprova subito
+/// senza aspettare l'attesa in corso: con l'app in background i timer sono fermi.
+///
+/// La lettura del token ha un tempo più lungo ([tokenTimeout]): al primo avvio Firebase deve
+/// registrare l'installazione e su rete mobile può superare i 5 s.
 class PushRegistrar {
   PushRegistrar({
     required this.backend,
     required this.source,
     void Function(String message)? log,
     this.timeout = const Duration(seconds: 5),
+    this.tokenTimeout = const Duration(seconds: 20),
+    this._clock = DateTime.now,
     Timer Function(Duration delay, void Function() callback)? timer,
   })  : _log = log ?? ((m) => debugPrint(m)),
         _timer = timer ?? Timer.new;
@@ -77,6 +115,11 @@ class PushRegistrar {
   final PushBackend backend;
   final PushTokenSource source;
   final Duration timeout;
+  final Duration tokenTimeout;
+  final DateTime Function() _clock;
+
+  /// Ultimo tentativo concluso (null = nessuno, o utente uscito).
+  final ValueNotifier<PushAttempt?> lastAttempt = ValueNotifier(null);
   final void Function(String message) _log;
   final Timer Function(Duration delay, void Function() callback) _timer;
 
@@ -92,9 +135,7 @@ class PushRegistrar {
   // tentativo vecchio ancora in volo non ripianifica nulla.
   Timer? _retryTimer;
   int _retrySeq = 0;
-  // true dopo [maxAttempts] tentativi falliti: niente più ritenti finché [retryIfGaveUp]
-  // (app di nuovo in primo piano), un nuovo accesso o un rinnovo del token.
-  bool _gaveUp = false;
+  Future<bool>? _running;
 
   /// Avvia la registrazione per [userId] (qualunque utente registrato). Idempotente per lo
   /// stesso utente.
@@ -103,6 +144,9 @@ class PushRegistrar {
     if (_startedFor == userId) return;
     _startedFor = userId;
     final generation = ++_generation;
+    _running = null;
+    _lastToken = null;
+    lastAttempt.value = null;
     _cancelRefresh();
     _cancelRetry();
     try {
@@ -116,16 +160,24 @@ class PushRegistrar {
     await _withRetry(generation, () => _readAndRegister(generation));
   }
 
-  /// true = fatto (anche "nessun token": niente da ritentare); false = da ritentare.
+  void _record(int generation, PushAttemptResult result, {String? errorCode}) {
+    if (generation == _generation) lastAttempt.value = PushAttempt(result, _clock(), errorCode: errorCode);
+  }
+
+  /// true = fatto (anche senza push su questa piattaforma); false = da ritentare.
   Future<bool> _readAndRegister(int generation) async {
     String? token;
     try {
-      token = await source.currentToken().timeout(timeout);
+      token = await source.currentToken().timeout(tokenTimeout);
     } catch (e) {
-      _log('Token push: lettura non riuscita (${e.runtimeType})');
+      _log('Token push: lettura non riuscita (${pushErrorCode(e)})');
+      _record(generation, PushAttemptResult.tokenError, errorCode: pushErrorCode(e));
       return false;
     }
-    if (token == null || token.isEmpty) return true;
+    if (token == null || token.isEmpty) {
+      _record(generation, PushAttemptResult.tokenMissing);
+      return source.platform == 'web'; // web o Firebase assente: niente da ritentare
+    }
     return _register(token, generation);
   }
 
@@ -137,10 +189,12 @@ class PushRegistrar {
   }
 
   Future<void> _attempt(int generation, int seq, int attempt, Future<bool> Function() job) async {
-    final ok = await job();
+    final running = job();
+    _running = running;
+    final ok = await running;
+    if (identical(_running, running)) _running = null;
     if (ok || generation != _generation || seq != _retrySeq) return;
     if (attempt >= maxAttempts) {
-      _gaveUp = true;
       _log('Token push: registrazione abbandonata dopo $maxAttempts tentativi');
       return;
     }
@@ -153,19 +207,31 @@ class PushRegistrar {
     });
   }
 
-  /// Da chiamare quando l'app torna in primo piano: se la registrazione era stata
-  /// abbandonata dopo [maxAttempts] tentativi, riparte da capo (tentativi azzerati) con il
-  /// token attuale. Nessun effetto se è registrata, se un ritento è già in programma, prima
-  /// di `start` o dopo `unregister`. Non lancia mai.
-  Future<void> retryIfGaveUp() async {
-    if (!_gaveUp || _startedFor == null) return;
+  /// Riprova subito se il token non è ancora registrato (app di nuovo in primo piano, permesso
+  /// appena concesso), anche con un ritento in programma o dopo la rinuncia: tentativi azzerati.
+  /// Nessun effetto se è registrato, se un tentativo è in corso, prima di `start` o dopo
+  /// `unregister`. Non lancia mai.
+  Future<void> retryIfNeeded() async {
+    if (_lastToken != null || _running != null || _startedFor == null) return;
     final generation = _generation;
-    _log('Token push: nuovo tentativo al ritorno in primo piano');
+    _log('Token push: nuovo tentativo');
+    await _withRetry(generation, () => _readAndRegister(generation));
+  }
+
+  /// «Riprova registrazione ora»: rilegge il token e lo registra anche se risulta già
+  /// registrato (la riga può mancare sul server). Un tentativo in corso si attende. Non lancia mai.
+  Future<void> registerNow(String userId) async {
+    if (_startedFor != userId) return start(userId);
+    final running = _running;
+    if (running != null) {
+      await running;
+      return;
+    }
+    final generation = _generation;
     await _withRetry(generation, () => _readAndRegister(generation));
   }
 
   void _cancelRetry() {
-    _gaveUp = false;
     _retrySeq++;
     _retryTimer?.cancel();
     _retryTimer = null;
@@ -187,9 +253,11 @@ class PushRegistrar {
       // Se nel frattempo c'è stato un unregister, il risultato tardivo non
       // lascia stato (l'unregister stesso cancella questo token).
       if (generation == _generation) _lastToken = token;
+      _record(generation, PushAttemptResult.registered);
       return true;
     } catch (e) {
-      _log('Token push: registrazione non riuscita (${e.runtimeType})');
+      _log('Token push: registrazione non riuscita (${pushErrorCode(e)})');
+      _record(generation, PushAttemptResult.serverError, errorCode: pushErrorCode(e));
       return false;
     }
   }
@@ -200,8 +268,10 @@ class PushRegistrar {
   Future<void> unregister() async {
     final inFlight = _inFlight;
     final inFlightToken = _inFlightToken;
-    _generation++;
+    final generation = ++_generation;
     _startedFor = null;
+    _running = null;
+    lastAttempt.value = null;
     _cancelRefresh();
     _cancelRetry();
     final lastToken = _lastToken;
@@ -209,7 +279,7 @@ class PushRegistrar {
     _inFlight = null;
     _inFlightToken = null;
     try {
-      await _unregisterTokens(inFlight, inFlightToken, lastToken).timeout(timeout);
+      await _unregisterTokens(generation, inFlight, inFlightToken, lastToken).timeout(timeout);
     } on TimeoutException {
       _log('Token push: cancellazione scaduta');
     } catch (e) {
@@ -225,6 +295,8 @@ class PushRegistrar {
   void stopLocal() {
     _generation++;
     _startedFor = null;
+    _running = null;
+    lastAttempt.value = null;
     _cancelRefresh();
     _cancelRetry();
     _lastToken = null;
@@ -233,6 +305,7 @@ class PushRegistrar {
   }
 
   Future<void> _unregisterTokens(
+    int generation,
     Future<bool>? inFlight,
     String? inFlightToken,
     String? lastToken,
@@ -254,6 +327,9 @@ class PushRegistrar {
       }
     }
     for (final token in tokens) {
+      // Annullamento in ritardo (oltre il timeout) quando un nuovo accesso ha già ripreso la
+      // registrazione: cancellerebbe la riga appena creata, che resterebbe persa.
+      if (generation != _generation) return;
       try {
         await backend.unregister(token);
       } catch (e) {
@@ -264,6 +340,7 @@ class PushRegistrar {
 
   void dispose() {
     _generation++;
+    _startedFor = null;
     _cancelRefresh();
     _cancelRetry();
   }
@@ -285,11 +362,15 @@ final pushBackendProvider = Provider<PushBackend>(
 /// Tempo massimo per annullare la registrazione all'uscita (sovrascrivibile nei test).
 final pushTimeoutProvider = Provider<Duration>((ref) => const Duration(seconds: 5));
 
+/// Tempo massimo per leggere il token (al primo avvio può servire molto più di 5 s).
+final pushTokenTimeoutProvider = Provider<Duration>((ref) => const Duration(seconds: 20));
+
 final pushRegistrarProvider = Provider<PushRegistrar>((ref) {
   final registrar = PushRegistrar(
     backend: ref.watch(pushBackendProvider),
     source: ref.watch(pushTokenSourceProvider),
     timeout: ref.watch(pushTimeoutProvider),
+    tokenTimeout: ref.watch(pushTokenTimeoutProvider),
   );
   ref.onDispose(registrar.dispose);
   return registrar;

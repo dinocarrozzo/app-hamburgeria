@@ -2,21 +2,26 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'fcm_push_token_source.dart';
 import 'messaging_facade.dart';
+import 'push_error.dart';
 import 'push_token_source.dart';
 
 /// Esito dell'avvio delle push: sorgente del token e messaggistica (null = nessun push).
 class PushSetup {
-  const PushSetup(this.source, this.messaging);
+  const PushSetup(this.source, this.messaging) : error = null;
 
-  const PushSetup.disabled()
+  const PushSetup.disabled({this.error})
       : source = const NoPushTokenSource(),
         messaging = null;
 
   final PushTokenSource source;
   final MessagingFacade? messaging;
+
+  /// Codice breve dell'errore di avvio di Firebase (schermata «Stato notifiche»).
+  final String? error;
 
   bool get enabled => messaging != null;
 }
@@ -50,6 +55,31 @@ Future<PushSetup> initPushSetup({
     return PushSetup(FcmPushTokenSource(messaging, platform: platform!), messaging);
   } catch (e) {
     print('Firebase non configurato o non disponibile: notifiche push disattivate (${e.runtimeType})');
-    return const PushSetup.disabled();
+    return PushSetup.disabled(error: pushErrorCode(e));
   }
 }
+
+/// Avvio delle push, ritentabile: se Firebase non parte all'avvio (telefono lento, timeout)
+/// senza un nuovo tentativo le notifiche resterebbero spente fino alla chiusura dell'app.
+class PushSetupController extends Notifier<PushSetup> {
+  PushSetupController({this.initial = const PushSetup.disabled(), this.init});
+
+  final PushSetup initial;
+  final Future<PushSetup> Function()? init;
+  Future<void>? _running;
+
+  @override
+  PushSetup build() => initial;
+
+  /// Riprova solo se Firebase non è avviato; una alla volta. Non lancia mai.
+  Future<void> retry() {
+    final init = this.init;
+    if (state.enabled || init == null) return Future.value();
+    return _running ??= init().then((next) {
+      if (ref.mounted) state = next;
+    }).whenComplete(() => _running = null);
+  }
+}
+
+/// Sovrascritto in `main.dart`, che ne ricava anche sorgente del token e messaggistica.
+final pushSetupProvider = NotifierProvider<PushSetupController, PushSetup>(PushSetupController.new);

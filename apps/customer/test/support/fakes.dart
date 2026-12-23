@@ -226,6 +226,15 @@ class FakePushBackend implements PushBackend {
       unregistered.add(token);
     }
   }
+
+  int tests = 0;
+  Object? testError;
+
+  @override
+  Future<void> sendTest() async {
+    if (testError != null) throw testError!;
+    tests++;
+  }
 }
 
 class FakePushTokenSource implements PushTokenSource {
@@ -236,11 +245,15 @@ class FakePushTokenSource implements PushTokenSource {
   final refresh = StreamController<String>.broadcast();
   int permissionRequests = 0;
 
+  /// Se impostato, la lettura del token attende questo completer (primo avvio lento).
+  Completer<void>? tokenGate;
+
   @override
   final String platform;
 
   @override
   Future<String?> currentToken() async {
+    await tokenGate?.future;
     if (tokenError != null) throw tokenError!;
     return token;
   }

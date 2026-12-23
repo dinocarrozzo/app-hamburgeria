@@ -423,3 +423,15 @@ Deno.test('Blocco C: dati solo stringhe, nessun dato personale nei messaggi', ()
     for (const v of Object.values(pii)) assertEquals(dump.includes(v), false, `PII ${v} in ${r.kind}`);
   }
 });
+
+Deno.test('test_push: testo fisso, canale orders, priorità alta, solo app customer', () => {
+  const m = buildMessage({ kind: 'test_push', app: 'customer', payload: { title: 'altro' } }, 'TOK', NOW)!;
+  assertEquals(m.notification, { title: 'Notifica di prova', body: 'Le notifiche funzionano su questo telefono' });
+  assertEquals(m.data, { kind: 'test_push' });
+  assertEquals(m.android, { priority: 'HIGH', ttl: '600s', collapse_key: 'test_push', notification: { channel_id: 'orders', tag: 'test_push' } });
+  assertEquals(rejectReason({ kind: 'test_push', app: 'customer', payload: {} }), null);
+  for (const app of ['staff', 'rider']) {
+    assertEquals(buildMessage({ kind: 'test_push', app, payload: {} }, 'T', NOW), null);
+    assertEquals(rejectReason({ kind: 'test_push', app, payload: {} }), `app ${app} not allowed for test_push`);
+  }
+});

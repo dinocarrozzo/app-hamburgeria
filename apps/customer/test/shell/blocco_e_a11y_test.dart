@@ -1,3 +1,4 @@
+import 'package:customer/profile/profile_page.dart';
 import 'dart:async';
 
 import 'package:customer/profile/profile_repository.dart';
@@ -57,9 +58,12 @@ void main() {
         userId: 'u-1', orders: orders, tracking: tracking, tokens: tokens, textScale: textScale);
     if (path == 'consent') {
       await app.go('/profile');
-      await t.ensureVisible(find.byKey(const Key('consent-open')));
+      final tile = find.byKey(const Key('consent-open'));
+      await t.scrollUntilVisible(tile, 200,
+          scrollable: find.descendant(of: find.byType(ProfilePage), matching: find.byType(Scrollable)).first);
+      await t.ensureVisible(tile);
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('consent-open')));
+      await t.tap(tile);
       await t.pumpAndSettle();
     } else {
       await app.go(path);
@@ -70,6 +74,7 @@ void main() {
   final cases = <String>[
     '/orders/$order1Id',
     '/notifications',
+    '/notification-status',
     '/profile',
     '/profile/edit',
     '/profile/delete',

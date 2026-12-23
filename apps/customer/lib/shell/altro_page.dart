@@ -95,6 +95,14 @@ class AltroPage extends ConsumerWidget {
               title: 'Informativa sul marketing',
               onTap: () => context.push('/privacy/marketing'),
             ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const Key('altro-notification-status'),
+                onPressed: () => context.push('/notification-status'),
+                child: const Text('Problemi con le notifiche?'),
+              ),
+            ),
           ],
         ),
       ),

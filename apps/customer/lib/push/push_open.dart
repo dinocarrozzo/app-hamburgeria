@@ -122,7 +122,12 @@ class _PushOpenBindingState extends ConsumerState<PushOpenBinding> {
   @override
   void initState() {
     super.initState();
-    final messaging = ref.read(messagingFacadeProvider);
+    // Si ascolta il provider: Firebase può partire più tardi (PushSetupController.retry).
+    ref.listenManual<MessagingFacade?>(messagingFacadeProvider, (_, next) => _bind(next), fireImmediately: true);
+  }
+
+  void _bind(MessagingFacade? messaging) {
+    _cancelSubs();
     if (messaging == null) return;
     void log(Object e) => debugPrint('Push: errore su una notifica (${e.runtimeType})');
     _subs.add(messaging.onMessageOpenedApp.listen(_open, onError: log));
@@ -130,11 +135,16 @@ class _PushOpenBindingState extends ConsumerState<PushOpenBinding> {
     Future.sync(messaging.getInitialMessage).then(_open, onError: log);
   }
 
-  @override
-  void dispose() {
+  void _cancelSubs() {
     for (final s in _subs) {
       unawaited(s.cancel());
     }
+    _subs.clear();
+  }
+
+  @override
+  void dispose() {
+    _cancelSubs();
     super.dispose();
   }
 
