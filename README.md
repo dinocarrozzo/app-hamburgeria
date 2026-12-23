@@ -38,7 +38,8 @@ supabase/
                      # orario di consegna (locations.delivery_hours) usati da place_order,
                      # 0024–0025 app rider (consegne minimizzate, rinvii, turni dimenticati),
                      # 0026 tracciamento minimo per il cliente (senza coordinate del rider),
-                     # 0030 report clienti e segmenti (customer_*, preview_audience; solo admin)
+                     # 0030 report clienti e segmenti (customer_*, preview_audience; solo admin),
+                     # 0031 notifica di prova dell'app clienti (send_test_push)
   menu/              # dati reali delle sedi (menu, zone di Lequile): NON applicati in automatico
   seed.sql           # dati iniziali (sedi, menu, regola fedeltà, premio): idempotente
   tests/             # test pgTAP (support/bootstrap.sql = stub di Supabase, solo per i test)
@@ -652,10 +653,21 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
     anche altri ordini: la sua posizione non si mostra), «Posizione non aggiornata», «Il rider è
     partito: la posizione apparirà a breve», «Posizione non aggiornata da N minuti» (oltre 2 minuti).
     Nessuna richiesta di tessere né chiave di mappe nell'app clienti.
-  - **Notifiche:** il permesso si chiede dopo l'accesso o la registrazione, con una pagina di
-    spiegazione («Attiva le notifiche» / «Non ora», mai all'avvio a freddo); dal profilo si vede lo
-    stato e, se negate, «Apri impostazioni». Toccando una notifica (anche ad app chiusa) si apre
-    l'ordine o la promozione; con l'app aperta compare un banner interno e l'ordine si aggiorna subito.
+  - **Notifiche:** il permesso si chiede al **primo avvio** (anche da ospite) e poi, finché manca, a
+    **ogni avvio e a ogni accesso** di un utente registrato (una volta per avvio o accesso, mai a ogni
+    schermata). Una pagina spiega «Le notifiche sono necessarie per ricevere aggiornamenti sui tuoi
+    ordini» («Attiva le notifiche» / «Non ora»); se il telefono non mostra più la richiesta il pulsante
+    è «Apri impostazioni». Dal profilo si vede lo stato. Toccando una notifica (anche ad app chiusa) si apre
+    l'ordine o la promozione; con l'app aperta compare **solo** un banner interno (nulla nell'elenco notifiche del telefono) e
+    l'ordine si aggiorna subito.
+  - **Se le notifiche non arrivano:** *Altro → «Problemi con le notifiche?»* apre «Stato notifiche», con
+    una riga verde o rossa per ogni passaggio (Firebase, permesso, codice del telefono, accesso,
+    registrazione sul server, canali, promozioni accettate) e il codice dell'errore. «Riprova
+    registrazione ora» ripete tutto; «Invia notifica di prova a me» (una al minuto) parte dopo 10
+    secondi: esci dall'app e guarda l'elenco. **Il telefono riceve notifiche solo con un accesso
+    eseguito**, e le **promozioni** solo se accettate su quel telefono (gli avvisi del locale no).
+    *Rilascio della prova:* prima `send-push`, poi la migrazione 0031; senza, il pulsante dice «non è
+    ancora disponibile».
   - **Promozioni (consenso):** il testo è in `apps/customer/assets/legal/informativa_marketing.md`
     (**segnaposto da confermare** con un professionista) e la prima riga ne dà la versione
     (`versione: marketing-2026-12-v1`). **Sul server `app.settings.marketing_policy_version` deve

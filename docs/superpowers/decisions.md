@@ -1274,3 +1274,37 @@ Nella modifica di un prodotto la foto si inseriva con un campo «URL immagine».
 - **Prodotti esistenti:** `image_url` con indirizzo web resta valido: anteprima e conservato se non si tocca. «Rimuovi» invia il prodotto senza `image_url` (il server lo azzera). Il server accetta ancora http(s) qualsiasi.
 - **App clienti (verificata, nessuna modifica):** menu e scheda usano `RemoteImage` con segnaposto se manca la foto, in caricamento o in errore (test in `widgets/remote_image_test.dart`). Solo indirizzi **https** si mostrano: un vecchio indirizzo `http://` ha il segnaposto; le foto caricate dal pannello sono https.
 - **Non fatto:** le foto sostituite o tolte restano nel bucket (nessuna pulizia, come per novità e promozioni).
+
+## §51. App clienti: token push non registrato, «Stato notifiche», richiesta del permesso (richiesta del titolare, 2026-12-23)
+
+Sul telefono del titolare le campagne non arrivano e in `push_tokens` non c'è **nessun** token `customer`. Revisione a freddo del codice, senza log del telefono: la causa **non è dimostrata**; la nuova schermata serve a stabilirla.
+
+### 51.1 Cosa può spiegare il sintomo
+- **Più probabile: app usata da ospite.** `PushLifecycle` registra solo con un utente (`if (id != null)`), e `register_push_token` è solo per `authenticated`. Slider, menu e novità sono pubblici: da ospite tutto sembra funzionare, ma il telefono non è registrato e nulla lo diceva.
+- **Altrimenti un errore stabile** di Firebase (avvio o `getToken`) o della RPC: era visibile solo nei log. Ora il codice è a schermo.
+- I difetti sotto spiegano una registrazione persa in un avvio, **non** da soli l'assenza dopo molti avvii: a ogni avvio con sessione si riprova da capo.
+- **Verificati, a posto:** manifest unito di rilascio (servizi FCM, `POST_NOTIFICATIONS`), i tre canali creati da `CustomerApplication` e uguali a `push_templates.ts` e al predefinito del manifest, `google-services.json` (pacchetto giusto, stesso progetto e stessa chiave delle altre app), payload (`notification` + `android.notification.channel_id`, priorità alta per gli ordini, normale per le campagne).
+- **Seconda condizione per le promozioni:** anche con il token, `campaign_promotion` va solo ai telefoni con `marketing_consent`. Gli avvisi (`campaign_info`) vanno a tutti i telefoni registrati.
+
+### 51.2 Difetti corretti
+1. **Accesso di un ospite = annullamento prima della registrazione.** Il passaggio ospite → utente contava come «cambio utente»: si leggeva il token e si chiamava `unregister_push_token` con la sessione nuova, cancellando la riga (e il consenso) di chi entrava. Ora si annulla solo se prima c'era un altro utente.
+2. **Annullamento in ritardo.** Se la lettura del token superava i 5 s, l'annullamento scaduto continuava e poteva cancellare la riga appena registrata. Ora si ferma se è iniziata una nuova registrazione.
+3. **Lettura del token: 20 s** invece di 5 (tutti i tentativi, non solo il primo); anche la scheda del consenso ha lo stesso limite (prima nessuno).
+4. **Ritorno in primo piano:** riprova se la registrazione manca, non solo dopo la rinuncia (in background i timer sono fermi). Riprova anche quando il permesso diventa concesso.
+5. **Firebase non partito all'avvio** spegneva le notifiche fino alla chiusura dell'app: `PushSetupController` riprova in primo piano e con «Riprova».
+6. **Token vuoto** su Android/iOS valeva «fatto»: ora è un errore e si ritenta.
+
+### 51.3 «Stato notifiche» (`/notification-status`, in fondo ad «Altro»)
+- Il registrar conserva l'ultimo tentativo (`PushAttempt`: esito, codice, ora). `pushErrorCode` estrae solo costanti o nomi di classe (`SERVICE_NOT_AVAILABLE`, `AUTHENTICATION_FAILED`, `forbidden`, `timeout`): mai il messaggio intero né il token; a schermo i primi 6 caratteri del token.
+- Canali letti con un `MethodChannel` in sola lettura (`MainActivity.kt`): nessun pacchetto nuovo. Aggiunta la riga «Promozioni» (consenso), perché è l'altra ragione per cui una promozione non arriva.
+- **Prova:** `send_test_push()` (0031, **da installare**): nessun parametro, solo ad `auth.uid()`, 1 ogni 60 s, serve un token `customer`. Parte dopo 10 s, per dare il tempo di uscire dall'app. Tipo `test_push`, canale `orders`. **Prima `send-push`, poi la migrazione.**
+
+### 51.4 Richiesta del permesso (sostituisce la regola «una sola volta, mai all'avvio a freddo» di §25)
+- Primo avvio su quel telefono: sempre, anche da ospite (`notification_first_ask_v1`; vale anche per chi aggiorna l'app). Poi, con permesso mancante e utente registrato: a ogni avvio e a ogni accesso, una volta. Il ritorno in primo piano **non** conta come avvio.
+- Testo del titolare: «Le notifiche sono necessarie per ricevere aggiornamenti sui tuoi ordini», nessun cenno alle promozioni.
+- Nuovo stato `permanentlyDenied` (Android 13+ dopo il rifiuto definitivo; Android 12 e precedenti e iOS sempre, perché non c'è un secondo dialogo): la pagina offre «Apri impostazioni» e si chiude da sola al ritorno con il permesso concesso.
+- Il consenso alle promozioni resta separato (`set_marketing_consent`): la scelta si propone dopo il sì, e a chi ha detto sì da ospite al primo accesso.
+
+### 51.5 Aperto
+- **App aperta:** Android non mostra le notifiche FCM nell'elenco; compare il banner interno. Per averle anche lì serve una notifica locale (es. `flutter_local_notifications`): da decidere col titolare.
+- Dialogo di sistema, canali e consegna reale si verificano solo su un telefono.
