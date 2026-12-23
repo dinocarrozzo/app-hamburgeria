@@ -13,6 +13,7 @@ class CheckoutDraft {
     required this.cart,
     required this.type,
     required this.requestedTime,
+    this.atOpening,
     required this.customerName,
     required this.phone,
     required this.email,
@@ -28,8 +29,12 @@ class CheckoutDraft {
   final Cart cart;
   final OrderType type;
 
-  /// null = «prima possibile».
+  /// null = «prima possibile», oppure «appena aprite» con [atOpening].
   final DateTime? requestedTime;
+
+  /// Ordine a sede chiusa «appena aprite»: l'istante di apertura mostrato al cliente. Si manda con
+  /// `asap` come conferma: il server rifiuta un `asap` a sede chiusa senza questo orario (0032).
+  final DateTime? atOpening;
   final String customerName;
   final String phone;
   final String email;
@@ -61,7 +66,7 @@ class CheckoutDraft {
         'p_location_id': cart.locationId,
         'p_type': type.wire,
         'p_time_mode': requestedTime == null ? 'asap' : 'scheduled',
-        'p_requested_time': wireTime(requestedTime),
+        'p_requested_time': wireTime(requestedTime ?? atOpening),
         'p_phone': phone.trim(),
         'p_email': _text(email),
         'p_address': isDelivery ? _text(address) : null,

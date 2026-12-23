@@ -3,7 +3,10 @@
 /// - programmato: almeno adesso + `min_lead_minutes`, al massimo adesso + 7 giorni, dentro
 ///   l'orario di apertura; per la consegna anche dentro `delivery_hours` (orario di ARRIVO);
 /// - «prima possibile»: sede aperta adesso; per la consegna anche l'arrivo stimato (adesso +
-///   `min_lead_minutes`) dentro `delivery_hours`.
+///   `min_lead_minutes`) dentro `delivery_hours`;
+/// - sede chiusa adesso (ordine fuori orario, 0032): solo un orario del prossimo periodo di
+///   apertura ([OpeningWindow]), almeno `min_lead_minutes` dopo l'apertura, oppure «appena
+///   aprite» ([atOpeningAvailable]).
 /// `delivery_hours` null = nessun limite oltre all'orario di apertura (`delivery_arrival_ok`).
 library;
 
@@ -37,9 +40,36 @@ DateTime ceilToQuarter(DateTime t) {
 bool _arrivalOk(Location loc, DateTime arrival) =>
     loc.deliveryHours == null || isOpenAt(loc.deliveryHours, arrival);
 
+/// Prossimo periodo di apertura di una sede chiusa: dall'apertura alla chiusura, anche oltre la
+/// mezzanotte (`next_opening_window`, 0032).
+class OpeningWindow {
+  const OpeningWindow(this.opensAt, this.closesAt);
+
+  final DateTime opensAt;
+
+  /// Esclusa; null = nessuna chiusura nei prossimi giorni.
+  final DateTime? closesAt;
+}
+
+/// Null se la sede è aperta adesso o non apre mai.
+OpeningWindow? nextOpeningWindow(Location loc, DateTime nowUtc) {
+  if (isOpenAt(loc.openingHours, nowUtc)) return null;
+  final opens = nextOpening(loc.openingHours, nowUtc);
+  return opens == null ? null : OpeningWindow(opens, closingTime(loc.openingHours, opens));
+}
+
 /// L'istante [t] è un orario programmabile per [type]? (stessa regola delle fasce)
-bool slotAllowed(Location loc, OrderType type, DateTime t, DateTime nowUtc) {
-  final earliest = nowUtc.add(Duration(minutes: loc.minLeadMinutes));
+bool slotAllowed(Location loc, OrderType type, DateTime t, DateTime nowUtc) =>
+    _slotAllowed(loc, type, t, nowUtc, nextOpeningWindow(loc, nowUtc));
+
+/// [window] = prossima apertura se la sede è chiusa adesso, altrimenti null.
+bool _slotAllowed(Location loc, OrderType type, DateTime t, DateTime nowUtc, OpeningWindow? window) {
+  final lead = Duration(minutes: loc.minLeadMinutes);
+  if (window != null) {
+    final closes = window.closesAt;
+    if (t.isBefore(window.opensAt.add(lead)) || (closes != null && !t.isBefore(closes))) return false;
+  }
+  final earliest = nowUtc.add(lead);
   if (t.isBefore(earliest) || t.isAfter(nowUtc.add(const Duration(days: 7)))) return false;
   if (!isOpenAt(loc.openingHours, t)) return false;
   return type == OrderType.pickup || _arrivalOk(loc, t);
@@ -56,9 +86,10 @@ List<DateTime> slots(Location loc, OrderType type, DateTime nowUtc, {Duration ma
   final now = nowUtc.toUtc();
   final end = now.add(const Duration(days: 7));
   final out = <DateTime>[];
+  final window = nextOpeningWindow(loc, now);
   final first = ceilToQuarter(now.add(Duration(minutes: loc.minLeadMinutes)).add(margin));
   for (var t = first; !t.isAfter(end); t = t.add(_quarter)) {
-    if (slotAllowed(loc, type, t, now)) out.add(t);
+    if (_slotAllowed(loc, type, t, now, window)) out.add(t);
   }
   return out;
 }
@@ -69,6 +100,12 @@ bool asapAvailable(Location loc, OrderType type, DateTime nowUtc) {
   if (type == OrderType.pickup) return true;
   return _arrivalOk(loc, nowUtc.add(Duration(minutes: loc.minLeadMinutes)));
 }
+
+/// «Appena aprite» si può scegliere con la prossima apertura [window]? Per la consegna l'arrivo
+/// stimato è apertura + anticipo (stessa regola di `place_order`).
+bool atOpeningAvailable(Location loc, OrderType type, OpeningWindow? window) =>
+    window != null &&
+    (type == OrderType.pickup || _arrivalOk(loc, window.opensAt.add(Duration(minutes: loc.minLeadMinutes))));
 
 /// Giorno di una fascia rispetto ad adesso: «Oggi», «Domani», «sab 19/12».
 String dayLabel(DateTime slot, DateTime nowUtc) {

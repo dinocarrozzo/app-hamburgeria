@@ -6,7 +6,7 @@ import '../core/rome_time.dart';
 import 'menu_models.dart';
 
 enum OrderingState {
-  /// Si può ordinare (anche a locale chiuso, per un orario successivo: Blocco D).
+  /// Si può ordinare, anche a locale chiuso: per la prossima apertura (decisions §54).
   available,
 
   /// `orders_supported` ma non `orders_enabled`: «Ordini sospesi».
@@ -58,6 +58,13 @@ String _dayWord(DateTime at, DateTime now) {
   if (days == 1) return 'domani ';
   return '${weekDayNames[a.weekday - 1]} ';
 }
+
+/// Nota degli ordini inviati a sede chiusa (testo del titolare, decisions §54): cassa e ordine.
+const outsideHoursNote = "L'ordine verrà ricevuto e confermato in orario di apertura della sede";
+
+/// «Apriamo alle 18:00», «Apriamo domani alle 18:00», «Apriamo lunedì alle 18:00».
+String openingText(DateTime opensAt, DateTime now) =>
+    'Apriamo ${_dayWord(opensAt, now)}alle ${formatRomeHm(opensAt)}';
 
 LocationStatus locationStatus(Location location, DateTime now) {
   final open = isOpenAt(location.openingHours, now);

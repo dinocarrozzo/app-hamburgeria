@@ -47,6 +47,14 @@ class CheckoutProblem {
         CheckoutProblemKind.deliveryClosed,
       }.contains(kind);
 
+  /// Gli orari della sede vanno riletti: potrebbero essere cambiati.
+  bool get reloadLocation => const {
+        CheckoutProblemKind.ordersDisabled,
+        CheckoutProblemKind.locationNotFound,
+        CheckoutProblemKind.locationClosed,
+        CheckoutProblemKind.invalidTime,
+      }.contains(kind);
+
   /// Le zone vanno rilette (e il comune scelto di nuovo).
   bool get reloadZones =>
       kind == CheckoutProblemKind.invalidZone || kind == CheckoutProblemKind.deliveryUnavailable;
@@ -104,7 +112,7 @@ CheckoutProblem describePlaceOrderError(Object e, Cart cart) {
     'orders_disabled' => const CheckoutProblem(
         CheckoutProblemKind.ordersDisabled, 'Gli ordini sono sospesi in questo momento: riprova più tardi'),
     'location_closed' =>
-      const CheckoutProblem(CheckoutProblemKind.locationClosed, 'Il locale ora è chiuso: scegli un orario'),
+      const CheckoutProblem(CheckoutProblemKind.locationClosed, 'Il locale ora è chiuso: scegli «Appena aprite» o un orario'),
     'invalid_time' => const CheckoutProblem(
         CheckoutProblemKind.invalidTime, "L'orario scelto non è più disponibile: scegline un altro"),
     'delivery_closed' => const CheckoutProblem(CheckoutProblemKind.deliveryClosed,

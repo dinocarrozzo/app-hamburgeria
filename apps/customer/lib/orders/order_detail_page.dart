@@ -11,6 +11,7 @@ import '../core/load_errors.dart';
 import '../core/money.dart';
 import '../core/rome_time.dart';
 import '../loyalty/loyalty_repository.dart';
+import '../menu/location_status.dart' show openingText, outsideHoursNote;
 import '../push/push_open.dart';
 import '../tracking/tracking_view.dart';
 import '../widgets/price_text.dart';
@@ -195,17 +196,18 @@ class _OrderDetailPageState extends ConsumerState<OrderDetailPage> with WidgetsB
     final theme = Theme.of(context);
     final now = ref.read(clockProvider)();
     final hasPromised = o.promisedTime != null;
+    final waitingForOpening = o.waitingForOpening(now);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         if (widget.justPlaced)
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
-            child: _PlacedBanner(alreadyThere: _wasAlreadyThere(o, now)),
+            child: _PlacedBanner(alreadyThere: _wasAlreadyThere(o, now), waitingForOpening: waitingForOpening),
           ),
         Semantics(
           liveRegion: true,
-          child: Text(orderStatusText(o.status, isDelivery: o.isDelivery),
+          child: Text(orderStatusText(o.status, isDelivery: o.isDelivery, waitingForOpening: waitingForOpening),
               key: const Key('order-status'), style: theme.textTheme.headlineSmall),
         ),
         const SizedBox(height: 8),
@@ -214,6 +216,10 @@ class _OrderDetailPageState extends ConsumerState<OrderDetailPage> with WidgetsB
           key: const Key('order-time'),
           style: hasPromised ? theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold) : theme.textTheme.bodyLarge,
         ),
+        if (waitingForOpening) ...[
+          const SizedBox(height: 12),
+          NoticeCard(key: const Key('outside-hours-note'), text: '$outsideHoursNote. ${openingText(o.opensAt!, now)}.'),
+        ],
         if (_error != null) ...[
           const SizedBox(height: 8),
           Text('Non riusciamo ad aggiornare: ${describeLoadError(_error!)}', key: const Key('order-stale')),
@@ -263,9 +269,10 @@ bool _wasAlreadyThere(CustomerOrder o, DateTime now) =>
     o.status != OrderStatus.nuovo || now.difference(o.createdAt) > pendingOrderTtl;
 
 class _PlacedBanner extends StatelessWidget {
-  const _PlacedBanner({required this.alreadyThere});
+  const _PlacedBanner({required this.alreadyThere, required this.waitingForOpening});
 
   final bool alreadyThere;
+  final bool waitingForOpening;
 
   @override
   Widget build(BuildContext context) {
@@ -285,7 +292,9 @@ class _PlacedBanner extends StatelessWidget {
             Text(
                 alreadyThere
                     ? "L'avevi già inviato prima e il locale l'ha ricevuto: non ne abbiamo creato un altro."
-                    : "Il locale deve ancora confermarlo: ti avviseremo con l'orario.",
+                    : waitingForOpening
+                        ? "Ti avviseremo quando il locale lo conferma, dopo l'apertura."
+                        : "Il locale deve ancora confermarlo: ti avviseremo con l'orario.",
                 style: TextStyle(color: scheme.onSecondaryContainer)),
           ],
         ),

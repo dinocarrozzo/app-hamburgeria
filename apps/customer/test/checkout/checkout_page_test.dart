@@ -39,9 +39,10 @@ Future<TestApp> openCheckout(
   FakeOrdersRepository? orders,
   FakeDeliveryZonesRepository? zones,
   MemoryKeyValueStore? store,
+  FakeMenuRepository? menu,
 }) async {
   tall(t);
-  final app = await pumpCustomerApp(t, userId: 'u-1', now: now, orders: orders, zones: zones, store: store);
+  final app = await pumpCustomerApp(t, userId: 'u-1', now: now, orders: orders, zones: zones, store: store, menu: menu);
   app.container.read(cartProvider.notifier).replace(cart);
   await app.go('/checkout');
   return app;
@@ -172,11 +173,14 @@ void main() {
     expect(app.orders.placeCalls, isEmpty);
   });
 
-  testWidgets('«Prima possibile» disattivato a locale chiuso: si sceglie giorno e fascia', (t) async {
+  testWidgets('locale chiuso, consegna: «Appena aprite» non disponibile, si sceglie una fascia; nota esatta', (t) async {
     final app = await openCheckout(t, now: romeWallClock(2026, 12, 16, 12, 0));
     final asap = t.widget<RadioListTile<bool>>(find.byKey(const Key('time-asap')));
     expect(asap.enabled, isFalse);
-    expect(find.text('Non disponibile: il locale ora è chiuso'), findsOneWidget);
+    expect(find.text('Appena aprite'), findsOneWidget);
+    expect(find.text("Non disponibile: all'apertura la consegna arriverebbe fuori fascia"), findsOneWidget);
+    expect(find.text("L'ordine verrà ricevuto e confermato in orario di apertura della sede. Apriamo alle 18:00."),
+        findsOneWidget);
     await chooseZone(t, zoneLequileId);
     await fillAddress(t);
     expect(find.text('Scegli un orario'), findsWidgets);
@@ -191,6 +195,67 @@ void main() {
     final call = app.orders.placeCalls.single;
     expect(call['p_time_mode'], 'scheduled');
     expect(call['p_requested_time'], '2026-12-16T18:30:00.000Z');
+  });
+
+  testWidgets('locale chiuso, asporto: «Appena aprite» va scelto e manda l\'istante di apertura', (t) async {
+    final app = await openCheckout(t, now: romeWallClock(2026, 12, 16, 12, 0));
+    await t.tap(find.text('Asporto'));
+    await t.pumpAndSettle();
+    // niente è già scelto
+    expect(submitButton(t).onPressed, isNull);
+    expect(find.text('Apriamo alle 18:00: il locale ti dirà a che ora sarà pronto'), findsOneWidget);
+    await t.tap(find.byKey(const Key('time-asap')));
+    await t.pumpAndSettle();
+    await tapSubmit(t);
+    final call = app.orders.placeCalls.single;
+    expect(call['p_time_mode'], 'asap');
+    expect(call['p_requested_time'], '2026-12-16T17:00:00.000Z');
+  });
+
+  testWidgets('«Prima possibile» scelto a locale aperto non diventa «Appena aprite» se intanto chiude', (t) async {
+    final orders = FakeOrdersRepository()..placeErrors.add(rpcError('location_closed'));
+    final app = await openCheckout(t, now: romeWallClock(2026, 12, 17, 0, 29), orders: orders);
+    await t.tap(find.text('Asporto'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('time-asap')));
+    await t.pumpAndSettle();
+    await tapSubmit(t);
+    // a locale aperto nessun orario di conferma: il server appena chiuso risponde location_closed
+    expect(app.orders.placeCalls.single['p_requested_time'], isNull);
+    expect(find.text('Il locale ora è chiuso: scegli «Appena aprite» o un orario'), findsOneWidget);
+    expect(submitButton(t).onPressed, isNull);
+  });
+
+  testWidgets('esito ignoto a locale chiuso: il riepilogo dice «appena apriamo» e il ritento è identico', (t) async {
+    final orders = FakeOrdersRepository()..placeErrors.add(TimeoutException('x'));
+    final app = await openCheckout(t, now: romeWallClock(2026, 12, 16, 12, 0), orders: orders);
+    await t.tap(find.text('Asporto'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('time-asap')));
+    await t.pumpAndSettle();
+    await tapSubmit(t);
+    expect(find.text('Asporto a Lequile, appena apriamo (oggi alle 18:00)'), findsOneWidget);
+    await tapSubmit(t);
+    expect(app.orders.placeCalls, hasLength(2));
+    expect(app.orders.placeCalls[1], app.orders.placeCalls[0]);
+  });
+
+  testWidgets('nota «orario di apertura» solo a locale chiuso; mai con ordini sospesi', (t) async {
+    await openCheckout(t);
+    expect(find.byKey(const Key('outside-hours-note')), findsNothing);
+    final app = await openCheckout(
+      t,
+      now: romeWallClock(2026, 12, 16, 12, 0),
+      menu: FakeMenuRepository(locations: [copyLocation(lequile, ordersEnabled: false)]),
+    );
+    await t.tap(find.text('Asporto'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('time-asap')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('outside-hours-note')), findsNothing);
+    expect(find.text('Gli ordini sono sospesi in questo momento'), findsWidgets);
+    expect(submitButton(t).onPressed, isNull);
+    expect(app.orders.placeCalls, isEmpty);
   });
 
   testWidgets('consegna dopo le 22:45: «prima possibile» solo per l\'asporto', (t) async {

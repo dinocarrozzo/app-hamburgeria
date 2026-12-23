@@ -83,6 +83,7 @@ class CustomerOrder {
     required this.createdAtRaw,
     this.requestedTime,
     this.promisedTime,
+    this.opensAt,
     this.subtotalCents = 0,
     this.deliveryFeeCents = 0,
     this.totalCents = 0,
@@ -104,6 +105,14 @@ class CustomerOrder {
   final String createdAtRaw;
   final DateTime? requestedTime;
   final DateTime? promisedTime;
+
+  /// Ordine inviato a sede chiusa: la prima apertura (0032); null = inviato a sede aperta.
+  final DateTime? opensAt;
+
+  /// Ancora da confermare e la sede non ha ancora aperto.
+  bool waitingForOpening(DateTime now) =>
+      status == OrderStatus.nuovo && opensAt != null && now.isBefore(opensAt!);
+
   final int subtotalCents;
   final int deliveryFeeCents;
   final int totalCents;
@@ -125,6 +134,7 @@ class CustomerOrder {
         createdAtRaw: json['created_at'] as String,
         requestedTime: _time(json['requested_time']),
         promisedTime: _time(json['promised_time']),
+        opensAt: _time(json['opens_at']),
         subtotalCents: parseOptionalCents(json['subtotal']) ?? 0,
         deliveryFeeCents: parseOptionalCents(json['delivery_fee']) ?? 0,
         totalCents: parseOptionalCents(json['total']) ?? 0,

@@ -56,6 +56,10 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
 
   OrderType _type = OrderType.delivery;
   bool? _asap;
+
+  /// Apertura per cui il cliente ha scelto «Appena aprite» (sede chiusa). «Prima possibile» scelto a
+  /// sede aperta non diventa mai «appena aprite» da solo se la sede chiude nel frattempo.
+  DateTime? _asapOpening;
   DateTime? _slot;
   String? _zoneId;
   String? _rewardId;
@@ -186,6 +190,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     required DeliveryTerms? terms,
     required OrderType type,
     required DateTime? slot,
+    required DateTime? atOpening,
     required String? rewardId,
   }) async {
     if (_busy) return;
@@ -196,6 +201,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
       cart: cart,
       type: type,
       requestedTime: slot,
+      atOpening: atOpening,
       customerName: cleanText(_name.text),
       phone: _phone.text.trim(),
       email: _email.text.trim(),
@@ -289,9 +295,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
       }
     });
     if (p.reloadZones) ref.invalidate(deliveryZonesProvider(location.id));
-    if (p.kind == CheckoutProblemKind.ordersDisabled || p.kind == CheckoutProblemKind.locationNotFound) {
-      ref.invalidate(locationsProvider);
-    }
+    if (p.reloadLocation) ref.invalidate(locationsProvider);
     if (p.kind == CheckoutProblemKind.insufficientPoints || p.kind == CheckoutProblemKind.invalidReward) {
       ref.invalidate(loyaltyBalanceProvider);
       ref.invalidate(loyaltyProgramProvider);
@@ -359,10 +363,13 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     final zonesLoading = isDelivery && (zonesAsync.isLoading || !_zonesRefreshed);
 
     // Orario
-    final asapOk = asapAvailable(location, type, now);
+    final window = nextOpeningWindow(location, now);
+    final asapOk = window == null ? asapAvailable(location, type, now) : atOpeningAvailable(location, type, window);
     final allSlots = slots(location, type, now);
     final slot = _slot != null && allSlots.contains(_slot) ? _slot : null;
-    final asap = (_asap ?? asapOk) && asapOk;
+    // A sede chiusa niente è già scelto: «Appena aprite» lo tocca il cliente.
+    final asap = asapOk &&
+        (window == null ? _asap ?? true : _asap == true && _asapOpening?.isAtSameMomentAs(window.opensAt) == true);
     final days = groupByDay(allSlots, now);
 
     // Importi (indicativi)
@@ -386,7 +393,11 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
       if (missing > 0)
         'Mancano ${formatEuro(missing)} per l\'ordine minimo di ${formatEuro(zone!.minOrderCents)} a ${zone.label}',
       if (!asap && slot == null)
-        allSlots.isEmpty ? 'Nessun orario disponibile nei prossimi giorni' : 'Scegli un orario',
+        allSlots.isNotEmpty
+            ? 'Scegli un orario'
+            : asapOk
+                ? 'Scegli «Appena aprite»'
+                : _noSlotsText(window, type),
     ];
     final canSubmit = blockers.isEmpty && !_busy;
     final theme = Theme.of(context);
@@ -542,7 +553,10 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
               groupValue: asap,
               onChanged: (v) {
                 if (v == null) return;
-                setState(() => _asap = v);
+                setState(() {
+                  _asap = v;
+                  _asapOpening = window?.opensAt;
+                });
                 _changed();
               },
               child: Column(
@@ -552,12 +566,8 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
                     contentPadding: EdgeInsets.zero,
                     value: true,
                     enabled: asapOk,
-                    title: const Text('Prima possibile'),
-                    subtitle: asapOk
-                        ? null
-                        : Text(isDelivery && isOpenNow(location, now)
-                            ? 'Non disponibile: a quest\'ora la consegna arriverebbe fuori fascia'
-                            : 'Non disponibile: il locale ora è chiuso'),
+                    title: Text(window == null ? 'Prima possibile' : 'Appena aprite'),
+                    subtitle: _asapSubtitle(location, window, asapOk, now),
                   ),
                   RadioListTile<bool>(
                     key: const Key('time-scheduled'),
@@ -568,7 +578,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
                 ],
               ),
             ),
-            if (!asap) ..._slotPickers(days, slot, type),
+            if (!asap) ..._slotPickers(days, slot, type, window),
             const SizedBox(height: 16),
             TextFormField(
               key: const Key('field-note'),
@@ -636,6 +646,13 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
             const SizedBox(height: 8),
             Text(paymentText(type), key: const Key('payment-text')),
             const SizedBox(height: 16),
+            if (status.canOrder && window != null) ...[
+              NoticeCard(
+                key: const Key('outside-hours-note'),
+                text: '$outsideHoursNote. ${openingText(window.opensAt, now)}.',
+              ),
+              const SizedBox(height: 16),
+            ],
             if (_message != null) ...[FormMessage(_message!, key: const Key('checkout-message')), const SizedBox(height: 12)],
             if (_signInNeeded) ...[
               OutlinedButton(
@@ -665,6 +682,7 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
                         terms: terms,
                         type: type,
                         slot: asap ? null : slot,
+                        atOpening: asap ? window?.opensAt : null,
                         rewardId: rewardId,
                       )
                   : null,
@@ -680,7 +698,12 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
   /// controllo in «I miei ordini» (revisione D, MJ1).
   Widget _frozenView(Location location, CheckoutDraft draft) {
     final theme = Theme.of(context);
-    final when = draft.requestedTime == null ? 'prima possibile' : '${dayLabel(draft.requestedTime!, ref.read(clockProvider)()).toLowerCase()} alle ${formatRomeHm(draft.requestedTime!)}';
+    String at(DateTime t) => '${dayLabel(t, ref.read(clockProvider)()).toLowerCase()} alle ${formatRomeHm(t)}';
+    final when = switch (draft) {
+      CheckoutDraft(:final requestedTime?) => at(requestedTime),
+      CheckoutDraft(:final atOpening?) => 'appena apriamo (${at(atOpening)})',
+      _ => 'prima possibile',
+    };
     final what = draft.type == OrderType.delivery ? 'Consegna a ${draft.address}' : "Asporto a ${location.name}";
     return Scaffold(
       appBar: AppBar(title: const Text('Conferma ordine')),
@@ -757,8 +780,28 @@ class _CheckoutPageState extends ConsumerState<CheckoutPage> with CartReconciler
     };
   }
 
-  List<Widget> _slotPickers(List<(String, List<DateTime>)> days, DateTime? slot, OrderType type) {
-    if (days.isEmpty) return const [Text('Nessun orario disponibile nei prossimi giorni')];
+  /// Riga sotto «Prima possibile» / «Appena aprite»: perché non si può scegliere, o quando si apre.
+  Widget? _asapSubtitle(Location location, OpeningWindow? window, bool available, DateTime now) {
+    if (window != null) {
+      return Text(available
+          ? '${openingText(window.opensAt, now)}: il locale ti dirà a che ora sarà pronto'
+          : "Non disponibile: all'apertura la consegna arriverebbe fuori fascia");
+    }
+    if (available) return null;
+    return Text(isOpenNow(location, now)
+        ? "Non disponibile: a quest'ora la consegna arriverebbe fuori fascia"
+        : 'Non disponibile: il locale ora è chiuso');
+  }
+
+  String _noSlotsText(OpeningWindow? window, OrderType type) => window == null
+      ? 'Nessun orario disponibile nei prossimi giorni'
+      : type == OrderType.delivery
+          ? "Nessun orario di consegna alla prossima apertura: scegli l'asporto"
+          : 'Nessun orario disponibile alla prossima apertura';
+
+  List<Widget> _slotPickers(
+      List<(String, List<DateTime>)> days, DateTime? slot, OrderType type, OpeningWindow? window) {
+    if (days.isEmpty) return [Text(_noSlotsText(window, type))];
     final now = ref.read(clockProvider)();
     final selectedDay = slot == null ? days.first.$1 : dayLabel(slot, now);
     final daySlots = days.firstWhere((d) => d.$1 == selectedDay, orElse: () => days.first).$2;

@@ -98,7 +98,7 @@ class OrderSummaryTile extends StatelessWidget {
       child: ListTile(
         key: Key('order-${o.id}'),
         minVerticalPadding: 12,
-        title: Text(orderStatusText(o.status, isDelivery: o.isDelivery)),
+        title: Text(orderStatusText(o.status, isDelivery: o.isDelivery, waitingForOpening: o.waitingForOpening(now))),
         subtitle: Text('$kind a ${o.locationName} · ${formatRomeDate(o.createdAt)} alle ${formatRomeHm(o.createdAt)}\n'
             '${orderTimeText(o, now)}'),
         isThreeLine: true,

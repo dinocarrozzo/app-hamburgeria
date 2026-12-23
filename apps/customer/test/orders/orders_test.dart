@@ -58,6 +58,44 @@ void main() {
     });
   });
 
+  group('ordine inviato a sede chiusa (opens_at)', () {
+    const opens = '2026-12-17T17:00:00+00:00'; // domani alle 18:00 (adesso 16/12, 21:00)
+
+    test('stato e orario in parole, prima e dopo l\'apertura', () {
+      final o = CustomerOrder.fromJson(orderRow(opensAt: opens));
+      expect(o.waitingForOpening(defaultNow), isTrue);
+      expect(orderStatusText(o.status, isDelivery: true, waitingForOpening: true), "Ricevuto: in attesa dell'apertura");
+      expect(orderTimeText(o, defaultNow), 'Appena apriamo (domani 18:00) — in attesa di conferma');
+      final after = DateTime.parse(opens);
+      expect(o.waitingForOpening(after), isFalse);
+      expect(orderTimeText(o, after), 'Prima possibile — in attesa di conferma');
+      expect(CustomerOrder.fromJson(orderRow(status: 'accettato', opensAt: opens)).waitingForOpening(defaultNow), isFalse);
+      expect(CustomerOrder.fromJson(orderRow()).waitingForOpening(defaultNow), isFalse);
+    });
+
+    testWidgets('conferma e scheda: nota esatta con l\'apertura; si può annullare', (t) async {
+      tall(t);
+      final orders = FakeOrdersRepository()..rows = [orderRow(opensAt: opens)];
+      final app = await pumpCustomerApp(t, userId: 'u-1', orders: orders);
+      await app.go('/orders/$order1Id?placed=1');
+      expect(find.byKey(const Key('order-placed')), findsOneWidget);
+      expect(find.text("Ti avviseremo quando il locale lo conferma, dopo l'apertura."), findsOneWidget);
+      expect(find.text("Ricevuto: in attesa dell'apertura"), findsOneWidget);
+      expect(
+          find.text("L'ordine verrà ricevuto e confermato in orario di apertura della sede. Apriamo domani alle 18:00."),
+          findsOneWidget);
+      expect(find.byKey(const Key('cancel-order')), findsOneWidget);
+    });
+
+    testWidgets('sede aperta: nessuna nota', (t) async {
+      tall(t);
+      final app = await pumpCustomerApp(t, userId: 'u-1', orders: FakeOrdersRepository());
+      await app.go('/orders/$order1Id?placed=1');
+      expect(find.byKey(const Key('order-placed')), findsOneWidget);
+      expect(find.byKey(const Key('outside-hours-note')), findsNothing);
+    });
+  });
+
   group('elenco degli ordini', () {
     testWidgets('«In corso» e «Passati», tocco -> dettaglio', (t) async {
       tall(t);

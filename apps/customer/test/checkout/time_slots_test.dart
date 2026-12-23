@@ -102,6 +102,51 @@ void main() {
     });
   });
 
+  group('sede chiusa: solo la prossima apertura (0032)', () {
+    final now = rome(2026, 12, 16, 15, 0); // mercoledì, apre alle 18:00 fino alle 00:30
+
+    test('periodo di apertura oltre la mezzanotte; aperta o mai aperta = null', () {
+      final w = nextOpeningWindow(lequile, now)!;
+      expect(w.opensAt, rome(2026, 12, 16, 18, 0));
+      expect(w.closesAt, rome(2026, 12, 17, 0, 30));
+      expect(nextOpeningWindow(lequile, rome(2026, 12, 17, 0, 29)), isNull);
+      expect(nextOpeningWindow(lequile, rome(2026, 12, 17, 0, 30))!.opensAt, rome(2026, 12, 17, 18, 0));
+      expect(nextOpeningWindow(Location(id: 'x', name: 'X', openingHours: const {}), now), isNull);
+    });
+
+    test('asporto: da apertura + anticipo alla chiusura, non i giorni dopo', () {
+      final s = slots(lequile, OrderType.pickup, now);
+      expect(s.first.isAtSameMomentAs(rome(2026, 12, 16, 18, 30)), isTrue);
+      expect(s.last.isAtSameMomentAs(rome(2026, 12, 17, 0, 15)), isTrue);
+    });
+
+    test('poco prima dell\'apertura resta il margine sull\'invio', () {
+      expect(hm(slots(lequile, OrderType.pickup, rome(2026, 12, 16, 17, 56)).first), '18:30');
+      expect(hm(slots(lequile, OrderType.pickup, rome(2026, 12, 16, 17, 59)).first), '18:45');
+    });
+
+    test('consegna: solo la fascia di consegna di quella apertura', () {
+      final s = slots(lequile, OrderType.delivery, now);
+      expect(s.first.isAtSameMomentAs(rome(2026, 12, 16, 19, 30)), isTrue);
+      expect(s.last.isAtSameMomentAs(rome(2026, 12, 16, 23, 0)), isTrue);
+    });
+
+    test('stessa regola del server ai confini', () {
+      bool ok(int d, int h, int m) => slotAllowed(lequile, OrderType.pickup, rome(2026, 12, d, h, m), now);
+      expect([ok(16, 18, 0), ok(16, 18, 29), ok(16, 18, 30), ok(17, 0, 29), ok(17, 0, 30), ok(17, 19, 0)],
+          [false, false, true, true, false, false]);
+    });
+
+    test('«appena aprite»: asporto sì; consegna solo se l\'arrivo cade nella fascia', () {
+      final w = nextOpeningWindow(lequile, now);
+      expect(atOpeningAvailable(lequile, OrderType.pickup, w), isTrue);
+      expect(atOpeningAvailable(lequile, OrderType.delivery, w), isFalse); // 18:30, consegne dalle 19:30
+      final noLimit = Location(id: 'x', name: 'X', openingHours: lequileHours);
+      expect(atOpeningAvailable(noLimit, OrderType.delivery, nextOpeningWindow(noLimit, now)), isTrue);
+      expect(atOpeningAvailable(lequile, OrderType.pickup, null), isFalse);
+    });
+  });
+
   group('casi limite', () {
     final always = <String, dynamic>{
       for (final d in weekDayKeys)

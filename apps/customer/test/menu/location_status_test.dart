@@ -20,6 +20,13 @@ void main() {
     expect(locationStatus(loc(), rome(2026, 12, 17, 0, 15)).openLine, 'Aperto ora · chiude alle 00:30');
   });
 
+  test('testo della prossima apertura', () {
+    final now = rome(2026, 12, 16, 15, 0);
+    expect(openingText(rome(2026, 12, 16, 18, 0), now), 'Apriamo alle 18:00');
+    expect(openingText(rome(2026, 12, 17, 18, 0), now), 'Apriamo domani alle 18:00');
+    expect(openingText(rome(2026, 12, 19, 18, 0), now), 'Apriamo sabato alle 18:00');
+  });
+
   test('chiuso: oggi, domani, giorno della settimana, mai', () {
     expect(locationStatus(loc(), rome(2026, 12, 16, 15, 0)).openLine, 'Chiuso: apre alle 18:00');
     expect(locationStatus(loc(), rome(2026, 12, 17, 0, 30)).openLine, 'Chiuso: apre alle 18:00');

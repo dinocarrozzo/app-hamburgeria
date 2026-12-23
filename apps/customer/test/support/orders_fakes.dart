@@ -48,6 +48,7 @@ Map<String, dynamic> orderRow({
   String timeMode = 'asap',
   String? requested,
   String? promised,
+  String? opensAt,
   String createdAt = '2026-12-16T19:55:12.123456+00:00',
   num total = 15.5,
 }) =>
@@ -60,6 +61,7 @@ Map<String, dynamic> orderRow({
       'time_mode': timeMode,
       'requested_time': requested,
       'promised_time': promised,
+      'opens_at': opensAt,
       'subtotal': total - (type == 'delivery' ? 3 : 0),
       'delivery_fee': type == 'delivery' ? 3 : 0,
       'total': total,

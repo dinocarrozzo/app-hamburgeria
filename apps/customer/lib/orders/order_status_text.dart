@@ -4,7 +4,9 @@ library;
 import '../core/rome_time.dart';
 import 'orders_models.dart';
 
-String orderStatusText(OrderStatus status, {required bool isDelivery}) => switch (status) {
+/// [waitingForOpening]: inviato a sede chiusa che non ha ancora aperto (0032).
+String orderStatusText(OrderStatus status, {required bool isDelivery, bool waitingForOpening = false}) => switch (status) {
+      OrderStatus.nuovo when waitingForOpening => "Ricevuto: in attesa dell'apertura",
       OrderStatus.nuovo => 'Ricevuto: in attesa di conferma',
       OrderStatus.accettato || OrderStatus.inPreparazione => 'Accettato, in lavorazione',
       OrderStatus.pronto => isDelivery ? 'Pronto, in attesa del rider' : 'Pronto da ritirare',
@@ -32,6 +34,7 @@ String orderTimeText(CustomerOrder o, DateTime nowUtc) {
   final r = o.requestedTime;
   // «in attesa di conferma» solo finché il locale non l'ha accettato (revisione D, mn8).
   final tail = o.status == OrderStatus.nuovo ? ' — in attesa di conferma' : '';
+  if (o.waitingForOpening(nowUtc) && (r == null || o.asap)) return 'Appena apriamo (${when(o.opensAt!)})$tail';
   if (r == null || o.asap) return 'Prima possibile$tail';
   return 'Orario richiesto: ${when(r)}$tail';
 }
