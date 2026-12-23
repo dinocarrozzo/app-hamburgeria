@@ -1,11 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/image_field.dart';
+import '../core/image_uploader.dart';
 import 'menu_models.dart';
 import 'menu_repository.dart';
 import 'product_form.dart';
-
-final _httpUrl = RegExp(r'^https?://\S+$', caseSensitive: false);
 
 /// Editor di un prodotto (solo admin), aperto come pagina: nuovo se [product] è null.
 /// Salva con l'RPC `save_product` e chiude restituendo l'id salvato. "Salva" è
@@ -24,7 +24,8 @@ class ProductEditor extends ConsumerStatefulWidget {
 class _ProductEditorState extends ConsumerState<ProductEditor> {
   late final TextEditingController _name;
   late final TextEditingController _description;
-  late final TextEditingController _image;
+  String? _imageUrl;
+  bool _imageBusy = false;
   late final TextEditingController _price;
   String? _categoryId;
   late bool _available;
@@ -38,7 +39,7 @@ class _ProductEditorState extends ConsumerState<ProductEditor> {
     final p = widget.product;
     _name = TextEditingController(text: p?.name ?? '');
     _description = TextEditingController(text: p?.description ?? '');
-    _image = TextEditingController(text: p?.imageUrl ?? '');
+    _imageUrl = p?.imageUrl;
     _price = TextEditingController(text: p == null ? '' : formatPriceInput(p.basePriceCents));
     _categoryId = p?.categoryId ??
         widget.initialCategoryId ??
@@ -52,7 +53,6 @@ class _ProductEditorState extends ConsumerState<ProductEditor> {
   void dispose() {
     _name.dispose();
     _description.dispose();
-    _image.dispose();
     _price.dispose();
     for (final g in _groups) {
       g.dispose();
@@ -66,19 +66,13 @@ class _ProductEditorState extends ConsumerState<ProductEditor> {
   String? get _descriptionError =>
       _description.text.trim().length > 2000 ? 'Massimo 2000 caratteri' : null;
 
-  String? get _imageError {
-    final t = _image.text.trim();
-    if (t.isEmpty) return null;
-    return t.length > 2000 || !_httpUrl.hasMatch(t) ? 'Indirizzo http(s) non valido' : null;
-  }
-
   String? get _categoryError =>
       widget.categories.any((c) => c.id == _categoryId) ? null : 'Scegli una categoria';
 
   bool get _valid =>
       nameError(_name.text) == null &&
       _descriptionError == null &&
-      _imageError == null &&
+      !_imageBusy &&
       priceError(_price.text) == null &&
       _categoryError == null &&
       _groups.every((g) => g.valid) &&
@@ -89,7 +83,7 @@ class _ProductEditorState extends ConsumerState<ProductEditor> {
         categoryId: _categoryId!,
         name: _name.text.trim(),
         description: _description.text.trim(),
-        imageUrl: _image.text.trim(),
+        imageUrl: _imageUrl ?? '',
         basePriceCents: parsePrice(_price.text)!,
         available: _available,
         groups: [for (final g in _groups) g.toDraft()],
@@ -160,14 +154,12 @@ class _ProductEditorState extends ConsumerState<ProductEditor> {
                 onChanged: (_) => _changed(),
               ),
               const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('product-image'),
-                controller: _image,
-                enabled: enabled,
-                keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                    labelText: 'URL immagine (facoltativo)', errorText: _imageError),
-                onChanged: (_) => _changed(),
+              ImageField(
+                url: _imageUrl,
+                upload: (bytes, ext) =>
+                    ref.read(imageUploaderProvider).upload(bytes, ext, folder: productImagesFolder),
+                onChanged: (url) => setState(() => _imageUrl = url),
+                onBusyChanged: (busy) => setState(() => _imageBusy = busy),
               ),
               const SizedBox(height: 12),
               Wrap(

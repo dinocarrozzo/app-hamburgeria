@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'dart:typed_data';
+
+import 'package:admin/core/external_actions.dart';
+import 'package:admin/core/image_uploader.dart';
 import 'package:admin/menu/menu_models.dart';
 import 'package:admin/menu/menu_repository.dart';
 import 'package:admin/menu/product_editor.dart';
@@ -8,12 +12,33 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../promotions/promotions_fakes.dart' show FakeImagePicker;
 import 'menu_fakes.dart';
 
+class FakeImageUploader implements ImageUploader {
+  final List<({int length, String extension, String folder})> calls = [];
+  Completer<void>? gate;
+  Object? error;
+  String url = 'https://example.supabase.co/storage/v1/object/public/promo-images/products/x.png';
+
+  @override
+  Future<String> upload(Uint8List bytes, String extension, {required String folder}) async {
+    calls.add((length: bytes.length, extension: extension, folder: folder));
+    await gate?.future;
+    if (error != null) throw error!;
+    return url;
+  }
+}
+
 class EditorHarness {
-  EditorHarness({FakeMenuRepository? repo}) : repo = repo ?? FakeMenuRepository();
+  EditorHarness({FakeMenuRepository? repo, FakeImagePicker? images, FakeImageUploader? uploader})
+      : repo = repo ?? FakeMenuRepository(),
+        images = images ?? FakeImagePicker(),
+        uploader = uploader ?? FakeImageUploader();
 
   final FakeMenuRepository repo;
+  final FakeImagePicker images;
+  final FakeImageUploader uploader;
   final List<String?> results = [];
 
   Future<void> open(WidgetTester tester, {Product? product}) async {
@@ -21,7 +46,11 @@ class EditorHarness {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
-      overrides: [menuRepositoryProvider.overrideWithValue(repo)],
+      overrides: [
+        menuRepositoryProvider.overrideWithValue(repo),
+        imagePickerSourceProvider.overrideWithValue(images),
+        imageUploaderProvider.overrideWithValue(uploader),
+      ],
       child: MaterialApp(
         home: Builder(
           builder: (context) => Scaffold(
@@ -129,8 +158,6 @@ void main() {
       (key: 'product-price', value: 'abc', error: 'Prezzo non valido', needsGroup: false, needsIngredient: false),
       (key: 'product-price', value: '8,555', error: 'Prezzo non valido', needsGroup: false, needsIngredient: false),
       (key: 'product-price', value: '1.234,50', error: 'Prezzo non valido', needsGroup: false, needsIngredient: false),
-      (key: 'product-image', value: 'ftp://x.it/a.png', error: 'Indirizzo http(s) non valido', needsGroup: false, needsIngredient: false),
-      (key: 'product-image', value: 'www.x.it', error: 'Indirizzo http(s) non valido', needsGroup: false, needsIngredient: false),
       (key: 'group-0-name', value: '', error: 'Obbligatorio', needsGroup: true, needsIngredient: false),
       (key: 'group-0-min', value: '3', error: 'Minimo oltre il massimo', needsGroup: true, needsIngredient: false),
       (key: 'group-0-min', value: '2', error: 'Minimo oltre il numero di opzioni', needsGroup: true, needsIngredient: false),
@@ -385,6 +412,104 @@ void main() {
       expect(json['id'], 'g-9');
       expect(json.containsKey('question'), isTrue);
       expect(json['question'], isNull);
+    });
+  });
+
+  group('foto del prodotto', () {
+    PickedImage png() => PickedImage(bytes: Uint8List.fromList([1, 2, 3]), name: 'panino.png');
+
+    testWidgets('scelta: carica in products/, anteprima, e l\'indirizzo va nel salvataggio', (tester) async {
+      final h = EditorHarness(images: FakeImagePicker(png()));
+      await h.open(tester);
+      expect(field('product-image'), findsNothing, reason: 'niente più campo URL');
+      await fillValidNew(tester);
+      await tester.tap(field('upload-image'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+      expect(field('image-preview'), findsOneWidget);
+      expect(h.uploader.calls.single, (length: 3, extension: 'png', folder: 'products'));
+      await tester.tap(field('save-product'));
+      await tester.pumpAndSettle();
+      expect(h.repo.savedProducts.single.imageUrl, h.uploader.url);
+    });
+
+    testWidgets('durante il caricamento Salva è bloccato, poi si sblocca', (tester) async {
+      final uploader = FakeImageUploader()..gate = Completer<void>();
+      final h = EditorHarness(images: FakeImagePicker(png()), uploader: uploader);
+      await h.open(tester);
+      await fillValidNew(tester);
+      expect(saveEnabled(tester), isTrue);
+      await tester.tap(field('upload-image'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      expect(find.text('Caricamento…'), findsOneWidget);
+      expect(saveEnabled(tester), isFalse);
+      uploader.gate!.complete();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+      expect(saveEnabled(tester), isTrue);
+    });
+
+    testWidgets('prodotto con indirizzo web vecchio: anteprima, resta se non si tocca, Rimuovi lo toglie',
+        (tester) async {
+      final old = Product.fromJson({
+        'id': 'p-9',
+        'category_id': 'cat-1',
+        'name': 'Vecchio',
+        'base_price': '5.00',
+        'available': true,
+        'image_url': 'http://vecchio.it/a.jpg',
+      });
+      final h = EditorHarness();
+      await h.open(tester, product: old);
+      expect(field('image-preview'), findsOneWidget);
+      await tester.tap(field('save-product'));
+      await tester.pumpAndSettle();
+      expect(h.repo.savedProducts.last.imageUrl, 'http://vecchio.it/a.jpg');
+
+      final h2 = EditorHarness();
+      await h2.open(tester, product: old);
+      await tester.tap(field('remove-image'));
+      await tester.pump();
+      expect(field('upload-image'), findsOneWidget);
+      await tester.tap(field('save-product'));
+      await tester.pumpAndSettle();
+      expect(h2.repo.savedProducts.last.toJson().containsKey('image_url'), isFalse);
+    });
+
+    testWidgets('annullamento della scelta: nessun caricamento, nessun errore', (tester) async {
+      final h = EditorHarness(images: FakeImagePicker(null));
+      await h.open(tester);
+      await tester.tap(field('upload-image'));
+      await tester.pumpAndSettle();
+      expect(h.images.calls, 1);
+      expect(h.uploader.calls, isEmpty);
+      expect(field('image-error'), findsNothing);
+      expect(field('upload-image'), findsOneWidget);
+    });
+
+    testWidgets('galleria che non si apre: messaggio chiaro, Salva resta utilizzabile', (tester) async {
+      final images = FakeImagePicker()..error = Exception('explorer_not_found');
+      final h = EditorHarness(images: images);
+      await h.open(tester);
+      await fillValidNew(tester);
+      await tester.tap(field('upload-image'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Impossibile aprire la galleria'), findsOneWidget);
+      expect(saveEnabled(tester), isTrue);
+    });
+
+    testWidgets('caricamento fallito: errore sotto il campo, nessuna foto salvata', (tester) async {
+      final uploader = FakeImageUploader()..error = Exception('boom');
+      final h = EditorHarness(images: FakeImagePicker(png()), uploader: uploader);
+      await h.open(tester);
+      await fillValidNew(tester);
+      await tester.tap(field('upload-image'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+      expect(field('image-error'), findsOneWidget);
+      expect(field('upload-image'), findsOneWidget);
+      expect(saveEnabled(tester), isTrue);
     });
   });
 }

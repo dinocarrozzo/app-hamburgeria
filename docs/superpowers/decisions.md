@@ -1263,3 +1263,14 @@ Il meccanismo c'era (campagna con `deep_link` `hamburgeria://product/<uuid>`, «
 - **Tocco sulla notifica push:** invariato (`routeForPush`): una campagna con un collegamento valido apre **direttamente quel collegamento**, cioè la scheda del prodotto (test esistente); senza collegamento valido la promozione. **Dubbio** per il titolare: la richiesta diceva «porta alla promozione (comportamento attuale)», ma quello attuale porta già al prodotto, più breve per ordinare. Se si vuole passare dalla pagina promozione basta far restituire `/promo/<id>` a `routeForPush` per i prodotti.
 - **Carosello della home:** già porta alla pagina promozione (`/promo/<id>`), dove c'è il pulsante.
 
+
+## §50. Foto del prodotto dalla galleria (richiesta del titolare, 2026-12-23)
+
+Nella modifica di un prodotto la foto si inseriva con un campo «URL immagine». Ora si sceglie dalla galleria come per novità e promozioni. Solo `apps/admin`: **nessuna migrazione** (0031 non serve), nessun accesso a Supabase reale.
+
+- **Campo:** `product_editor.dart` usa lo stesso `ImageField` condiviso (§47/§48): scelta, anteprima, «Cambia foto»/«Rimuovi», rimpicciolimento automatico, errori sotto il campo. Il salvataggio è bloccato durante «Sto preparando la foto…»/«Caricamento…» (`_imageBusy` entra in `_valid`). Tolta la validazione del vecchio campo testo.
+- **Caricamento:** nuovo `lib/core/image_uploader.dart` (`ImageUploader`, `SupabaseImageUploader`, `imageUploaderProvider`, collegato in `main.dart`) al posto della dipendenza dal repository campagne; percorso `products/<data>-<casuale>.<ext>` (`imageUploadPath`; `promoImagePath` delega e resta `campaigns/…`). `CampaignsRepository.uploadImage` resta per novità/promozioni.
+- **Permessi (verificato):** le policy di `promo-images` (0015) richiedono `is_admin()` e **non** dipendono dal percorso, quindi la cartella `products/` funziona; `save_product` (0008/0027) è anch'esso solo admin: stesso ruolo, nessun problema. Il bucket resta pubblico in lettura, 2 MB, jpeg/png/webp.
+- **Prodotti esistenti:** `image_url` con indirizzo web resta valido: anteprima e conservato se non si tocca. «Rimuovi» invia il prodotto senza `image_url` (il server lo azzera). Il server accetta ancora http(s) qualsiasi.
+- **App clienti (verificata, nessuna modifica):** menu e scheda usano `RemoteImage` con segnaposto se manca la foto, in caricamento o in errore (test in `widgets/remote_image_test.dart`). Solo indirizzi **https** si mostrano: un vecchio indirizzo `http://` ha il segnaposto; le foto caricate dal pannello sono https.
+- **Non fatto:** le foto sostituite o tolte restano nel bucket (nessuna pulizia, come per novità e promozioni).
