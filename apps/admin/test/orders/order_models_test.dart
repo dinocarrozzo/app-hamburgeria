@@ -146,6 +146,19 @@ void main() {
           'Richiesto 13:05 — promesso 13:30');
     });
 
+    test('ordine fuori orario: apertura e orario richiesto', () {
+      final opens = DateTime(2026, 12, 8, 18, 0);
+      final asap = buildOrder(timeMode: 'asap', opensAt: opens);
+      expect(timeLine(asap, now), 'Appena aprite (18:00) — da indicare');
+      expect(asap.placedOutsideHours, isTrue);
+      expect(asap.waitingForOpening(now), isTrue);
+      expect(asap.waitingForOpening(opens), isFalse);
+      expect(asap.copyWith(status: OrderStatus.accettato).placedOutsideHours, isTrue);
+      expect(asap.copyWith(status: OrderStatus.accettato).waitingForOpening(now), isFalse);
+      expect(timeLine(buildOrder(requested: DateTime(2026, 12, 8, 19, 30), opensAt: opens), now), 'Richiesto 19:30');
+      expect(buildOrder().placedOutsideHours, isFalse);
+    });
+
     test('ordinamento: asap nuovi in cima, poi per orario effettivo', () {
       final a = buildOrder(id: 'sched', requested: DateTime(2026, 12, 8, 12, 30));
       final b = buildOrder(

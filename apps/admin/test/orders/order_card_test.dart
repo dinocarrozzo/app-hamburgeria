@@ -42,6 +42,15 @@ List<String> buttonLabels(WidgetTester tester) => [
     ];
 
 void main() {
+  testWidgets('etichetta «Prenotato fuori orario» solo per gli ordini inviati a sede chiusa', (tester) async {
+    await pumpCard(tester, buildOrder(requested: DateTime(2026, 12, 8, 19, 30), opensAt: DateTime(2026, 12, 8, 18, 0)));
+    expect(find.text('Prenotato fuori orario'), findsOneWidget);
+    expect(find.text('Richiesto 19:30'), findsOneWidget);
+    expect(buttonLabels(tester), ['Accetta', 'Rifiuta']);
+    await pumpCard(tester, buildOrder());
+    expect(find.text('Prenotato fuori orario'), findsNothing);
+  });
+
   group('contenuto della carta', () {
     final order = buildOrder(
       type: 'delivery',

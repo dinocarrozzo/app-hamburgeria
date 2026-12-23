@@ -205,11 +205,15 @@ class _AcceptOrderDialogState extends ConsumerState<AcceptOrderDialog>
   DateTime? get _requested =>
       widget.order.timeMode == TimeMode.scheduled ? widget.order.requestedTime : null;
 
-  @override
-  DateTime? get reference => _requested;
+  /// «Appena aprite» (ordine fuori orario) accettato prima dell'apertura: gli orari si contano
+  /// dall'apertura, con il giorno esplicito.
+  DateTime? get _opening => widget.order.waitingForOpening(now()) ? widget.order.opensAt : null;
 
   @override
-  bool get usesDay => widget.order.timeMode == TimeMode.scheduled;
+  DateTime? get reference => _requested ?? _opening;
+
+  @override
+  bool get usesDay => widget.order.timeMode == TimeMode.scheduled || _opening != null;
 
   bool _requestedUsable(DateTime at) {
     final r = _requested;
@@ -245,7 +249,10 @@ class _AcceptOrderDialogState extends ConsumerState<AcceptOrderDialog>
           mainAxisSize: MainAxisSize.min,
           children: [
             if (requested == null)
-              Text('Ordine "prima possibile": indica quando sarà pronto',
+              Text(
+                  _opening == null
+                      ? 'Ordine "prima possibile": indica quando sarà pronto'
+                      : 'Ordine "appena aprite" (apertura ${formatWhen(_opening!, at)}): indica quando sarà pronto',
                   style: theme.textTheme.titleMedium)
             else ...[
               Text(

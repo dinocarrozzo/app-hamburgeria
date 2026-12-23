@@ -125,6 +125,7 @@ class Order {
     required this.timeMode,
     this.requestedTime,
     this.promisedTime,
+    this.opensAt,
     required this.status,
     required this.subtotalCents,
     required this.deliveryFeeCents,
@@ -145,6 +146,10 @@ class Order {
   /// Istanti in UTC (si convertono in ora locale solo per la visualizzazione).
   final DateTime? requestedTime;
   final DateTime? promisedTime;
+
+  /// Ordine inviato a sede chiusa («prenotato fuori orario», 0032): la prima apertura calcolata
+  /// all'invio; null = inviato a sede aperta.
+  final DateTime? opensAt;
   final OrderStatus status;
   final int subtotalCents;
   final int deliveryFeeCents;
@@ -170,6 +175,7 @@ class Order {
       timeMode: TimeMode.fromDb(json['time_mode']),
       requestedTime: _parseTime(json['requested_time']),
       promisedTime: _parseTime(json['promised_time']),
+      opensAt: _parseTime(json['opens_at']),
       status: OrderStatus.fromDb(json['status']),
       subtotalCents: parseCents(json['subtotal']),
       deliveryFeeCents: parseCents(json['delivery_fee']),
@@ -183,6 +189,13 @@ class Order {
     );
   }
 
+  bool get placedOutsideHours => opensAt != null;
+
+  /// Ancora da accettare e la sede non ha ancora aperto: nessun avviso sonoro (il server avvisa
+  /// all'apertura).
+  bool waitingForOpening(DateTime now) =>
+      status == OrderStatus.nuovo && opensAt != null && now.isBefore(opensAt!);
+
   Order copyWith({OrderStatus? status, DateTime? promisedTime}) => Order(
         id: id,
         locationId: locationId,
@@ -190,6 +203,7 @@ class Order {
         timeMode: timeMode,
         requestedTime: requestedTime,
         promisedTime: promisedTime ?? this.promisedTime,
+        opensAt: opensAt,
         status: status ?? this.status,
         subtotalCents: subtotalCents,
         deliveryFeeCents: deliveryFeeCents,

@@ -40,9 +40,9 @@ String formatWhen(DateTime t, DateTime now) =>
 String timeLine(Order o, DateTime now) {
   final promised = o.promisedTime;
   if (o.timeMode == TimeMode.asap) {
-    return promised == null
-        ? 'Prima possibile — da indicare'
-        : 'Prima possibile — promesso ${formatWhen(promised, now)}';
+    final opens = o.opensAt;
+    final wish = opens == null ? 'Prima possibile' : 'Appena aprite (${formatWhen(opens, now)})';
+    return promised == null ? '$wish — da indicare' : '$wish — promesso ${formatWhen(promised, now)}';
   }
   final requested = o.requestedTime;
   if (requested == null) {

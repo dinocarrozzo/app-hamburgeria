@@ -382,7 +382,13 @@ class _OrdersViewState extends ConsumerState<OrdersView> {
   @override
   Widget build(BuildContext context) {
     final orders = _orders ?? const <Order>[];
-    final newIds = {for (final o in orders) if (o.status == OrderStatus.nuovo) o.id};
+    // Fuori orario: silenzio fino all'apertura. L'elenco si ricarica almeno ogni 30 s, quindi il
+    // suono parte da solo poco dopo l'apertura.
+    final now = ref.read(clockProvider)();
+    final newIds = {
+      for (final o in orders)
+        if (o.status == OrderStatus.nuovo && !o.waitingForOpening(now)) o.id,
+    };
     return NewOrderAlert(
       newOrderIds: newIds,
       child: Column(

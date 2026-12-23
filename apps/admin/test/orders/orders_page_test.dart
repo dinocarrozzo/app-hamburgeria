@@ -318,6 +318,24 @@ void main() {
       expect(h.player.plays, 2);
     });
 
+    testWidgets('prenotato fuori orario: silenzio fino all\'apertura, poi suona', (tester) async {
+      final h = PageHarness(clock: FakeClock(DateTime(2026, 12, 8, 3, 0)));
+      await h.pump(tester, profile: staffProfile);
+      final order = buildOrder(id: 'n', timeMode: 'asap', opensAt: DateTime(2026, 12, 8, 18, 0));
+      await h.emit(tester, [order]);
+      expect(find.text('Prenotato fuori orario'), findsOneWidget);
+      await tester.pump(const Duration(minutes: 1));
+      expect(h.player.plays, 0);
+      h.clock.now = DateTime(2026, 12, 8, 18, 0);
+      await h.emit(tester, [order]); // ricarica periodica
+      expect(h.player.plays, 1);
+      await tester.pump(const Duration(seconds: 10));
+      expect(h.player.plays, 2);
+      await h.emit(tester, [buildOrder(id: 'n', status: 'accettato', opensAt: DateTime(2026, 12, 8, 18, 0))]);
+      await tester.pump(const Duration(seconds: 30));
+      expect(h.player.plays, 2);
+    });
+
     testWidgets('ordini nuovi nascosti dai filtri suonano comunque', (tester) async {
       final h = PageHarness();
       await h.pump(tester, profile: staffProfile);

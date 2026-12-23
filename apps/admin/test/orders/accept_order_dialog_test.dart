@@ -80,6 +80,37 @@ void main() {
       expect((host.result as AcceptDecision).promisedTime, DateTime(2026, 12, 8, 14, 30));
     });
 
+    testWidgets('«appena aprite» accettato prima: scorciatoie dall\'apertura, col giorno giusto', (tester) async {
+      final clock = FakeClock(DateTime(2026, 12, 8, 10, 0));
+      final host = await openDialog(tester,
+          clock: clock,
+          picker: FakePicker(),
+          show: (c) => AcceptOrderDialog.show(
+              c, buildOrder(timeMode: 'asap', opensAt: DateTime(2026, 12, 9, 18, 0))));
+      expect(find.text('Ordine "appena aprite" (apertura 09/12 18:00): indica quando sarà pronto'), findsOneWidget);
+      expect(confirmButton(tester, 'Accetta').onPressed, isNull);
+      await tester.tap(find.text('+20 min'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Accetta'));
+      await tester.pumpAndSettle();
+      expect((host.result as AcceptDecision).promisedTime, DateTime(2026, 12, 9, 18, 20));
+    });
+
+    testWidgets('«appena aprite» accettato dopo l\'apertura: come «prima possibile»', (tester) async {
+      final clock = FakeClock(DateTime(2026, 12, 8, 18, 1));
+      final host = await openDialog(tester,
+          clock: clock,
+          picker: FakePicker(),
+          show: (c) => AcceptOrderDialog.show(
+              c, buildOrder(timeMode: 'asap', opensAt: DateTime(2026, 12, 8, 18, 0))));
+      expect(find.text('Ordine "prima possibile": indica quando sarà pronto'), findsOneWidget);
+      await tester.tap(find.text('+20 min'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Accetta'));
+      await tester.pumpAndSettle();
+      expect((host.result as AcceptDecision).promisedTime, DateTime(2026, 12, 8, 18, 21));
+    });
+
     testWidgets('orario passato: messaggio e "Accetta" resta disabilitato', (tester) async {
       final clock = FakeClock(DateTime(2026, 12, 8, 15, 0));
       final picker = FakePicker();

@@ -121,6 +121,20 @@ class OrderCard extends StatelessWidget {
                       color: isNew ? scheme.onPrimary : scheme.onSecondaryContainer,
                     )),
               ),
+              if (order.placedOutsideHours)
+                Container(
+                  key: const Key('outside-hours-badge'),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: scheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text('Prenotato fuori orario',
+                      style: text.labelLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: scheme.onTertiaryContainer,
+                      )),
+                ),
               Text(typeLabel(order.type),
                   style: text.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
               if (locationName != null)
