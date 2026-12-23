@@ -10,8 +10,7 @@ import '../support/fakes.dart';
 import '../support/harness.dart';
 import '../support/orders_fakes.dart';
 
-const sheetText =
-    "Vuoi ricevere promozioni e offerte dell'Hamburgeria? Al massimo circa una al giorno. Puoi cambiare idea quando vuoi dal profilo.";
+const sheetText = "Vuoi ricevere promozioni e offerte dell'Hamburgeria?";
 
 Finder key(String k) => find.byKey(Key(k));
 

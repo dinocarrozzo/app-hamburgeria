@@ -149,10 +149,7 @@ class _ConsentSheetState extends ConsumerState<ConsentSheet> {
         children: [
           Text('Promozioni', style: theme.textTheme.titleLarge),
           const SizedBox(height: 8),
-          const Text(
-            "Vuoi ricevere promozioni e offerte dell'Hamburgeria? Al massimo circa una al giorno. "
-            'Puoi cambiare idea quando vuoi dal profilo.',
-          ),
+          const Text("Vuoi ricevere promozioni e offerte dell'Hamburgeria?"),
           Align(
             alignment: Alignment.centerLeft,
             child: Semantics(
