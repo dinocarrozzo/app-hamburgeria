@@ -6,6 +6,9 @@ enum PushPermission {
   granted,
   denied,
 
+  /// Negato e il sistema non mostra più il dialogo: si riattiva solo dalle impostazioni.
+  permanentlyDenied,
+
   /// Non ancora deciso o non leggibile.
   unknown,
 

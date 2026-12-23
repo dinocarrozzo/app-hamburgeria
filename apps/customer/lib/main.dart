@@ -19,6 +19,7 @@ import 'orders/orders_repository.dart';
 import 'profile/profile_repository.dart';
 import 'push/firebase_messaging_facade.dart';
 import 'push/messaging_facade.dart';
+import 'push/notification_device.dart';
 import 'push/push_registrar.dart';
 import 'push/push_setup.dart';
 import 'push/push_token_source.dart';
@@ -35,11 +36,16 @@ Future<void> main() async {
   await initializeSupabase(config);
   final client = Supabase.instance.client;
   final platform = pushPlatformFor(isWeb: kIsWeb, platform: defaultTargetPlatform);
-  final push = await initPushSetup(
-    platform: platform,
-    initializeFirebase: () => Firebase.initializeApp(),
-    createMessaging: FirebaseMessagingFacade.new,
-  );
+  const device = PlatformNotificationDevice();
+  Future<PushSetup> setupPush() => initPushSetup(
+        platform: platform,
+        initializeFirebase: () => Firebase.initializeApp(),
+        createMessaging: () => FirebaseMessagingFacade(
+          // Android 13 (API 33) introduce il dialogo del permesso; stato non leggibile: si prova a chiedere.
+          deniedIsFinal: () async => platform == 'ios' || ((await device.status())?.sdk ?? 33) < 33,
+        ),
+      );
+  final push = await setupPush();
   final store = await SharedPreferencesStore.open();
   runApp(ProviderScope(
     overrides: [
@@ -56,8 +62,9 @@ Future<void> main() async {
       consentRepositoryProvider.overrideWithValue(SupabaseConsentRepository(client)),
       keyValueStoreProvider.overrideWithValue(store),
       pushBackendProvider.overrideWithValue(SupabasePushBackend(client)),
-      pushTokenSourceProvider.overrideWithValue(push.source),
-      messagingFacadeProvider.overrideWithValue(push.messaging),
+      pushSetupProvider.overrideWith(() => PushSetupController(initial: push, init: setupPush)),
+      pushTokenSourceProvider.overrideWith((ref) => ref.watch(pushSetupProvider).source),
+      messagingFacadeProvider.overrideWith((ref) => ref.watch(pushSetupProvider).messaging),
       if (platform != null) linkSourceProvider.overrideWithValue(AppLinksSource()),
     ],
     child: const CustomerApp(),

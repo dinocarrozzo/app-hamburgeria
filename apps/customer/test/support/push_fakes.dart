@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:customer/profile/export_data.dart';
 
 import 'package:customer/push/messaging_facade.dart';
+import 'package:customer/push/notification_device.dart';
 import 'package:customer/push/notification_permission.dart';
 import 'package:customer/push/push_token_source.dart';
 
@@ -41,6 +42,14 @@ class FakeMessaging implements MessagingFacade {
 
   @override
   Future<PushPermission> requestPermission() async => PushPermission.granted;
+}
+
+class FakeNotificationDevice implements NotificationDevice {
+  DeviceNotificationStatus? value =
+      const DeviceNotificationStatus(sdk: 34, channels: {'orders': true, 'promotions': true, 'info': true});
+
+  @override
+  Future<DeviceNotificationStatus?> status() async => value;
 }
 
 class FakeAppSettingsOpener implements AppSettingsOpener {

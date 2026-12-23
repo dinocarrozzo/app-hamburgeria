@@ -8,6 +8,7 @@ import '../auth/session.dart';
 import '../core/errors.dart';
 import '../core/load_errors.dart';
 import '../push/notification_permission.dart';
+import '../push/push_registrar.dart';
 import '../push/push_token_source.dart';
 import 'consent_repository.dart';
 import 'marketing_policy.dart';
@@ -43,7 +44,7 @@ final deviceConsentProvider = FutureProvider<DeviceConsentState>(
     final permission = await ref.watch(notificationPermissionProvider.future);
     String? token;
     try {
-      final t = await source.currentToken();
+      final t = await source.currentToken().timeout(ref.watch(pushTokenTimeoutProvider));
       token = (t == null || t.isEmpty) ? null : t;
     } catch (e) {
       debugPrint('Consenso: token non leggibile (${e.runtimeType})');

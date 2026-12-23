@@ -43,6 +43,7 @@ void main() {
       'altro-loyalty': '/loyalty',
       'altro-privacy': '/privacy',
       'altro-privacy-marketing': '/privacy/marketing',
+      'altro-notification-status': '/notification-status',
     }.entries) {
       testWidgets('registrato: ${e.key} -> ${e.value}', (t) async {
         final app = await open(t, userId: 'u-1');

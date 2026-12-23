@@ -17,11 +17,13 @@ import 'package:customer/orders/order_refresh.dart';
 import 'package:customer/orders/orders_repository.dart';
 import 'package:customer/profile/profile_repository.dart';
 import 'package:customer/push/push_registrar.dart';
+import 'package:customer/push/push_setup.dart';
 import 'package:customer/push/push_token_source.dart';
 import 'package:customer/router.dart';
 import 'package:customer/core/link_opener.dart';
 import 'package:customer/tracking/tracking_repository.dart';
 import 'package:customer/push/messaging_facade.dart';
+import 'package:customer/push/notification_device.dart';
 import 'package:customer/push/notification_permission.dart';
 import 'package:customer/consent/consent_repository.dart';
 import 'package:customer/profile/export_data.dart';
@@ -117,6 +119,9 @@ Future<TestApp> pumpCustomerApp(
   FakeMessaging? messaging,
   FakePushTokenSource? tokens,
   FakeConsentRepository? consent,
+  FakeNotificationDevice? device,
+  /// Avvio di Firebase per la schermata «Stato notifiche»; predefinito: avviato.
+  PushSetupController Function()? pushSetup,
 }) async {
   final cr = consent ?? FakeConsentRepository();
   final sharer = FakeDataSharer();
@@ -151,10 +156,14 @@ Future<TestApp> pumpCustomerApp(
       authRepositoryProvider.overrideWithValue(a),
       profileRepositoryProvider.overrideWithValue(p),
       pushBackendProvider.overrideWithValue(backend),
-      pushTokenSourceProvider.overrideWithValue(tok),
+      pushTokenSourceProvider
+          .overrideWith((ref) => pushSetup == null ? tok : ref.watch(pushSetupProvider).source),
       messagingFacadeProvider.overrideWithValue(messaging),
       appSettingsOpenerProvider.overrideWithValue(settings),
       consentRepositoryProvider.overrideWithValue(cr),
+      notificationDeviceProvider.overrideWithValue(device ?? FakeNotificationDevice()),
+      pushSetupProvider.overrideWith(
+          pushSetup ?? () => PushSetupController(initial: PushSetup(tok, messaging ?? FakeMessaging()))),
       dataSharerProvider.overrideWithValue(sharer),
       pushTimeoutProvider.overrideWithValue(const Duration(seconds: 1)),
       linkSourceProvider.overrideWithValue(l),

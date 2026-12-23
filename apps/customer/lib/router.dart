@@ -27,6 +27,7 @@ import 'profile/delete_account_page.dart';
 import 'profile/profile_edit_page.dart';
 import 'profile/profile_page.dart';
 import 'push/notification_permission.dart';
+import 'push/notification_status_page.dart';
 import 'consent/consent_sheet.dart';
 import 'shell/altro_page.dart';
 import 'shell/app_shell.dart';
@@ -81,6 +82,7 @@ final appRoutes = <RouteBase>[
   // Blocco E: spiegazione prima del permesso di notifica (dopo accesso o registrazione).
   GoRoute(path: '/privacy/marketing', builder: (_, _) => const MarketingPolicyPage()),
   GoRoute(path: '/notifications', builder: (_, _) => const NotificationPermissionPage()),
+  GoRoute(path: '/notification-status', builder: (_, _) => const NotificationStatusPage()),
   // Blocco C: prodotto, novità, promozioni, fedeltà. Struttura pronta per D ed E.
   GoRoute(
     path: '/product/:id',
