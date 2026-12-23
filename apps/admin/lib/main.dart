@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'auth/auth_gate.dart';
 import 'auth/role_provider.dart';
 import 'config_error_page.dart';
+import 'core/image_uploader.dart';
 import 'core/supabase_client.dart';
 import 'customers/customers_page.dart';
 import 'customers/customers_repository.dart';
@@ -111,6 +112,7 @@ Future<void> main() async {
       newsRepositoryProvider.overrideWithValue(SupabaseNewsRepository(client)),
       zoneRepositoryProvider.overrideWithValue(SupabaseZoneRepository(client)),
       campaignsRepositoryProvider.overrideWithValue(SupabaseCampaignsRepository(client)),
+      imageUploaderProvider.overrideWithValue(SupabaseImageUploader(client)),
       customersRepositoryProvider.overrideWithValue(SupabaseCustomersRepository(client)),
       ridersRepositoryProvider.overrideWithValue(SupabaseRidersRepository(client)),
       ...platformOverrides(push, isAndroid: isAndroid),

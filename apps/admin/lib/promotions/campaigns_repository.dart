@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/expect_row.dart';
+import '../core/image_uploader.dart';
 import '../orders/order_models.dart' show LocationInfo;
 import 'campaign_models.dart';
 
@@ -53,18 +54,8 @@ final campaignsRepositoryProvider = Provider<CampaignsRepository>(
   (ref) => throw UnimplementedError('campaignsRepositoryProvider non sovrascritto'),
 );
 
-const promoImagesBucket = 'promo-images';
-
-String _two(int n) => n.toString().padLeft(2, '0');
-
-/// `campaigns/20261210-183005-1a2b3c4d5e6f.png`: solo caratteri ammessi dal database
-/// (`campaign_image_url_ok`), nessun nome originale del file (niente dati personali).
-String promoImagePath(DateTime now, String extension, Random random) {
-  final u = now.toUtc();
-  final rand = List.generate(12, (_) => random.nextInt(16).toRadixString(16)).join();
-  return 'campaigns/${u.year}${_two(u.month)}${_two(u.day)}-${_two(u.hour)}${_two(u.minute)}${_two(u.second)}'
-      '-$rand.$extension';
-}
+String promoImagePath(DateTime now, String extension, Random random) =>
+    imageUploadPath(campaignImagesFolder, now, extension, random);
 
 class SupabaseCampaignsRepository implements CampaignsRepository {
   SupabaseCampaignsRepository(this._client, {DateTime Function()? clock, Random? random})

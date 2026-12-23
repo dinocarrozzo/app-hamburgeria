@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../core/image_uploader.dart' show promoImagesBucket;
 import '../menu/menu_dialogs.dart' show confirmMenuAction;
 import '../promotions/campaign_dialog.dart';
 import '../promotions/campaign_models.dart';
