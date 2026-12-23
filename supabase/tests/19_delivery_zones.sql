@@ -292,7 +292,8 @@ update public.locations set delivery_hours = '{"mon":[["00:00","24:00"]],"tue":[
 set local role authenticated;
 select is(test_h.place(test_h.l(1), 'delivery', test_h.z('1'), test_h.items(2)), '3.00|16.00|19.00', 'fascia di consegna che copre adesso: ammessa');
 reset role;
-update public.locations set delivery_hours = null, opening_hours = test_h.slot_at((select req from t_req)) where id = test_h.l(3);
+-- anticipo 0: a sede chiusa l'orario deve stare almeno min_lead_minutes dopo l'apertura (0032) e qui la fascia dura un minuto
+update public.locations set delivery_hours = null, min_lead_minutes = 0, opening_hours = test_h.slot_at((select req from t_req)) where id = test_h.l(3);
 set local role authenticated;
 select is(test_h.place(test_h.l(3), 'delivery', null, test_h.items(1)), 'ERR:location_closed', 'delivery_hours null: vale l''orario di apertura (sede chiusa adesso)');
 select is(test_h.place(test_h.l(3), 'delivery', null, test_h.items(1), p_requested => (select req from t_req)), '2.00|8.00|10.00', 'delivery_hours null: consegna nell''orario di apertura');

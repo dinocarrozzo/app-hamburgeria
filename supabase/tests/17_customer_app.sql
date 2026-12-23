@@ -111,7 +111,7 @@ select is((select proacl::text from pg_proc where oid = f::regprocedure), '{post
 select is((select proacl::text from pg_proc where oid = 'public.customer_orders(uuid, uuid, integer, timestamptz, uuid)'::regprocedure),
   '{postgres=X/postgres}', 'customer_orders (interna): nessun EXECUTE ai client né a service_role');
 select is(pg_get_function_result('public.my_orders(integer, timestamptz, uuid)'::regprocedure),
-  'TABLE(id uuid, location_id uuid, location_name text, type order_type, status order_status, time_mode time_mode, requested_time timestamp with time zone, promised_time timestamp with time zone, subtotal numeric, delivery_fee numeric, total numeric, customer_name text, phone text, email text, address text, address_notes text, note text, created_at timestamp with time zone, delivered_at timestamp with time zone, rider_assigned boolean, items jsonb)',
+  'TABLE(id uuid, location_id uuid, location_name text, type order_type, status order_status, time_mode time_mode, requested_time timestamp with time zone, promised_time timestamp with time zone, subtotal numeric, delivery_fee numeric, total numeric, customer_name text, phone text, email text, address text, address_notes text, note text, created_at timestamp with time zone, delivered_at timestamp with time zone, rider_assigned boolean, items jsonb, opens_at timestamp with time zone)',
   'my_orders: colonne esatte (nessun rider_id, nessuna colonna interna)');
 select is(pg_get_function_result('public.my_order(uuid)'::regprocedure), pg_get_function_result('public.my_orders(integer, timestamptz, uuid)'::regprocedure),
   'my_order: stesse colonne di my_orders');

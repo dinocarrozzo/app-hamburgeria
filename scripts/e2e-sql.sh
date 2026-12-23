@@ -1173,6 +1173,40 @@ sq "select status || '|' || coalesce(rider_id::text, 'null') from public.orders 
 sq "drop schema e2e_r cascade"
 
 # --------------------------------------------------------------------------------------------
+# (s) ordine a sede chiusa (0032): nessun avviso allo staff finché è chiusa, new_order una volta
+#     sola all'apertura anche con due giri del job insieme. Apertura simulata cambiando gli orari.
+# --------------------------------------------------------------------------------------------
+CUST_S=e2e00000-0000-4000-8000-0000000000d9
+sq "insert into auth.users (id, email, raw_user_meta_data) values ('$CUST_S', 'cliente-s@e2e.invalid', '{\"full_name\":\"Sara Notte\"}');
+update public.orders set status = 'annullato' where status = 'nuovo';
+-- FIXTURE: Lequile apre domani alle 18:00 (ora di Roma), chiusa adesso; nessun orario di consegna
+update public.locations set delivery_hours = null, opening_hours = jsonb_build_object(
+  (array['mon','tue','wed','thu','fri','sat','sun'])[extract(isodow from (now() at time zone 'Europe/Rome')::date + 1)::int], '[[\"18:00\",\"23:30\"]]'::jsonb) where id = '$LEQUILE';"
+ok_rc "(s) fixture: Lequile chiusa, apre domani alle 18:00"
+sq "select ((now() at time zone 'Europe/Rome')::date + 1 + time '18:00') at time zone 'Europe/Rome'"; OPENS="$OUT"
+s_po() { aq authenticated "$CUST_S" "select public.place_order('$1','$LEQUILE','pickup','$2',$3,'333 1112223',null,null,null,'[{\"product_id\":\"$P_FRIES\",\"quantity\":1}]'::jsonb);"; }
+s_po e2e00000-0000-4000-8000-000000000f11 asap null; err "(s) asap senza conferma dell'apertura" P0001 location_closed
+s_po e2e00000-0000-4000-8000-000000000f11 scheduled "'$OPENS'"; err "(s) orario all'apertura esatta" P0001 invalid_time
+s_po e2e00000-0000-4000-8000-000000000f11 asap "'$OPENS'"; ok_rc "(s) «appena aprite»: ordine inviato"; OS1="$OUT"
+s_po e2e00000-0000-4000-8000-000000000f12 scheduled "'$OPENS'::timestamptz + interval '1 hour'"; ok_rc "(s) ordine per le 19:00 di domani"; OS2="$OUT"
+s_po e2e00000-0000-4000-8000-000000000f13 asap "'$OPENS'"; ok_rc "(s) terzo ordine"; OS3="$OUT"
+aq authenticated "$CUST_S" "select public.cancel_order('$OS3');"; ok_rc "(s) il cliente annulla prima dell'apertura"
+aq authenticated "$CUST_S" "select status || '|' || (opens_at = '$OPENS'::timestamptz) from public.my_order('$OS1');"; eq_out "(s) il cliente vede l'ordine in attesa e l'apertura" "nuovo|true"
+sq "update public.orders set created_at = now() - interval '2 hours' where id in ('$OS1','$OS2','$OS3');
+    select public.enqueue_unseen_order_reminders_seconds(10, 2);"; eq_last "(s) sede chiusa: il job non avvisa" 0
+SQL_S="from public.notifications_outbox where app = 'staff' and payload ->> 'order_id' in ('$OS1','$OS2','$OS3')"
+sq "select count(*) $SQL_S"; eq_out "(s) sede chiusa: nessun avviso allo staff" 0
+sq "select string_agg(distinct payload ->> 'outside_hours', ',') || '|' || count(*) from public.notifications_outbox where kind = 'order_received' and user_id = '$CUST_S'"
+eq_out "(s) il cliente riceve la conferma «fuori orario»" "true|3"
+sq "update public.locations set opening_hours = '$ALWAYS_OPEN'::jsonb where id = '$LEQUILE'"; ok_rc "(s) la sede apre"
+pgsql -d "$DB" -A -t -c "select public.enqueue_unseen_order_reminders_seconds(10, 2)" >/dev/null 2>&1 & JS1=$!
+pgsql -d "$DB" -A -t -c "select public.enqueue_unseen_order_reminders_seconds(10, 2)" >/dev/null 2>&1 & JS2=$!
+wait "$JS1"; RCA=$?; wait "$JS2"; RCB=$?
+eq "(s) due giri del job insieme senza errori" "0|0" "$RCA|$RCB"
+sq "select string_agg(k || ':' || n, ',' order by k) from (select kind || '-' || case payload ->> 'order_id' when '$OS1' then 1 when '$OS2' then 2 else 3 end k, count(*) n $SQL_S group by 1) x"
+eq_out "(s) apertura: un new_order per destinatario (staff e admin), niente per l'annullato" "new_order-1:2,new_order-2:2"
+
+# --------------------------------------------------------------------------------------------
 echo
 echo "Risultato: $PASS asserzioni riuscite, $FAIL fallite" | tee -a "$E2E_LOG"
 if [ "$FAIL" -ne 0 ]; then
