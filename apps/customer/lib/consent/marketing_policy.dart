@@ -34,3 +34,12 @@ final marketingPolicyProvider = FutureProvider<MarketingPolicy>(
   (ref) async => parseMarketingPolicy(await ref.watch(marketingPolicyTextProvider.future)),
   retry: (_, _) => null,
 );
+
+/// La scelta sulle promozioni è già stata proposta su questo telefono (con le notifiche, alla
+/// prima richiesta): non si chiede più all'avvio, resta nella riga in fondo al profilo.
+const marketingAskedKey = 'marketing_asked_v1';
+
+/// Consenso scelto ma non ancora registrato sul server: `1` = scelto da ospite (vale per il
+/// primo accesso), altrimenti l'id dell'utente che lo ha scelto. Si toglie a registrazione
+/// fatta (`set_marketing_consent`).
+const marketingWantedKey = 'marketing_wanted_v1';

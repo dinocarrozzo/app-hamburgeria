@@ -40,7 +40,7 @@ void main() {
       final tokens = FakePushTokenSource()..status = PushPermission.unknown;
       final app = await pumpCustomerApp(tester, tokens: tokens, store: store);
       expect(find.text(promptTitle), findsOneWidget);
-      expect(find.textContaining('promozioni'), findsNothing);
+      expect(find.textContaining('promozioni'), findsOneWidget, reason: 'solo l\'interruttore separato');
       expect(app.tokens.permissionRequests, 0, reason: 'prima la spiegazione, poi il dialogo di sistema');
       await tester.tap(find.text('Non ora'));
       await tester.pumpAndSettle();
@@ -112,16 +112,6 @@ void main() {
       await tester.tap(find.byKey(const Key('notifications-prompt-enable')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('notifications-prompt-settings')), findsOneWidget);
-    });
-
-    testWidgets('concesso da ospite: la scelta delle promozioni si propone al primo accesso', (tester) async {
-      final app = await pumpCustomerApp(tester, tokens: FakePushTokenSource()..status = PushPermission.unknown);
-      await tester.tap(find.byKey(const Key('notifications-prompt-enable')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('consent-switch')), findsNothing, reason: 'un ospite non può scegliere');
-      await login(app);
-      expect(find.byKey(const Key('consent-switch')), findsOneWidget);
-      expect(app.store.values, isNot(contains(consentOfferPendingKey)));
     });
 
     testWidgets('dopo l\'accesso: spiegazione, poi «Attiva le notifiche» chiede il permesso', (tester) async {

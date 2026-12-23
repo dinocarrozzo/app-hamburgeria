@@ -221,7 +221,7 @@ class _NotificationStatusPageState extends ConsumerState<NotificationStatusPage>
                     : 'Non accettate: arrivano solo gli avvisi sugli ordini e sul locale',
                 actions: [
                   if (!consent.granted)
-                    _Action('Scegli', const Key('status-consent'), () => unawaited(showConsentSheet(context))),
+                    _Action('Scegli', const Key('status-consent'), () => context.go('/profile')),
                 ],
               ),
             const SizedBox(height: 16),

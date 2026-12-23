@@ -6,7 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/session.dart';
-import '../consent/consent_sheet.dart';
+import '../consent/marketing_policy.dart';
+import '../consent/pending_consent.dart';
 import '../core/key_value_store.dart';
 import 'push_token_source.dart';
 
@@ -46,27 +47,13 @@ const notificationsReason = 'Le notifiche sono necessarie per ricevere aggiornam
 /// La prima richiesta (primo avvio, anche da ospite) è già stata fatta su questo telefono.
 const notificationFirstAskKey = 'notification_first_ask_v1';
 
-/// Permesso concesso da ospite: la scelta delle promozioni si propone al primo accesso.
-const consentOfferPendingKey = 'consent_offer_pending_v1';
-
 bool _canAsk(PushPermission s) => s != PushPermission.granted && s != PushPermission.notApplicable;
-
-/// Accessi NUOVI (da ospite a registrato) in questa esecuzione dell'app: la pagina del
-/// permesso e la proposta di rinnovo del consenso si mostrano solo dopo un accesso o una
-/// registrazione, mai all'avvio a freddo con una sessione salvata (piano E2, E3).
-class NewLogin extends Notifier<int> {
-  @override
-  int build() => 0;
-
-  void bump() => state++;
-}
-
-final newLoginProvider = NotifierProvider<NewLogin, int>(NewLogin.new);
 
 /// Decide quando chiedere il permesso di notifica (decisions §51):
 /// - primo avvio dell'app su questo telefono: sempre, anche da ospite;
 /// - permesso mancante e utente registrato: a OGNI avvio e a OGNI accesso.
 /// Una sola richiesta per avvio o accesso, mai a ogni schermata né al ritorno in primo piano.
+/// La stessa pagina porta la scelta sulle promozioni, solo finché non è stata proposta.
 class NewLoginWatcher extends ConsumerStatefulWidget {
   const NewLoginWatcher({super.key, required this.router, required this.child});
 
@@ -84,7 +71,6 @@ class _NewLoginWatcherState extends ConsumerState<NewLoginWatcher> {
   bool _seen = false;
   String? _last;
   bool _promptPending = false;
-  bool _consentPending = false;
 
   @override
   void initState() {
@@ -97,8 +83,7 @@ class _NewLoginWatcherState extends ConsumerState<NewLoginWatcher> {
       final isLogin = _seen && _last == null && id != null;
       _seen = true;
       _last = id;
-      if (id == null) _promptPending = _consentPending = false;
-      if (isLogin) ref.read(newLoginProvider.notifier).bump();
+      if (id == null) _promptPending = false;
       if (coldStart || isLogin) unawaited(_check(id));
     }, fireImmediately: true);
   }
@@ -111,30 +96,19 @@ class _NewLoginWatcherState extends ConsumerState<NewLoginWatcher> {
     if (_canAsk(status)) {
       ref.invalidate(notificationPermissionProvider);
       _promptPending = true;
-    } else if (userId != null && store.getString(consentOfferPendingKey) != null) {
-      if (status == PushPermission.granted) _consentPending = true;
     }
     _maybeShow();
   }
 
   void _maybeShow() {
-    if (!mounted || !(_promptPending || _consentPending)) return;
+    if (!mounted || !_promptPending) return;
     if (_authPaths.contains(widget.router.state.uri.path)) return;
-    final prompt = _promptPending;
-    _promptPending = _consentPending = false;
+    _promptPending = false;
     // dopo il frame: la navigazione verso la destinazione dell'accesso è appena finita
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final store = ref.read(keyValueStoreProvider);
-      if (prompt) {
-        unawaited(store.setString(notificationFirstAskKey, '1'));
-        unawaited(widget.router.push('/notifications'));
-        return;
-      }
-      final root = widget.router.routerDelegate.navigatorKey.currentContext;
-      if (_last == null || root == null) return;
-      unawaited(store.remove(consentOfferPendingKey));
-      unawaited(showConsentSheet(root));
+      unawaited(ref.read(keyValueStoreProvider).setString(notificationFirstAskKey, '1'));
+      unawaited(widget.router.push('/notifications'));
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -151,8 +125,11 @@ class _NewLoginWatcherState extends ConsumerState<NewLoginWatcher> {
 
 /// Spiegazione prima del dialogo di sistema (piano E2): «Attiva le notifiche» / «Non ora».
 /// Se il sistema non mostra più il dialogo il pulsante apre le impostazioni dell'app, e al
-/// ritorno con il permesso concesso la pagina si chiude. Dopo un sì si propone una volta la
-/// scelta delle promozioni (E3), agli ospiti al primo accesso.
+/// ritorno con il permesso concesso la pagina si chiude. Insieme porta la scelta sulle
+/// promozioni: interruttore SEPARATO e spento (mai pre-spuntato, mai condizione per usare
+/// l'app o per le notifiche degli ordini), proposta una volta sola per telefono. Se acceso, il
+/// consenso si registra dopo il permesso di sistema concesso (`PendingConsentApplier`: da
+/// ospite al primo accesso).
 class NotificationPermissionPage extends ConsumerStatefulWidget {
   const NotificationPermissionPage({super.key});
 
@@ -163,6 +140,10 @@ class NotificationPermissionPage extends ConsumerStatefulWidget {
 class _NotificationPermissionPageState extends ConsumerState<NotificationPermissionPage> {
   bool _busy = false;
   bool _closed = false;
+  bool _marketing = false;
+
+  /// La scelta sulle promozioni si mostra finché non è stata proposta su questo telefono.
+  late final bool _offerMarketing = ref.read(keyValueStoreProvider).getString(marketingAskedKey) == null;
 
   void _close() {
     if (_closed) return;
@@ -175,17 +156,27 @@ class _NotificationPermissionPageState extends ConsumerState<NotificationPermiss
     }
   }
 
+  Future<void> _markAsked() async {
+    if (_offerMarketing) await ref.read(keyValueStoreProvider).setString(marketingAskedKey, '1');
+  }
+
   Future<void> _granted() async {
     if (_closed || !mounted) return;
-    final rootContext = GoRouter.of(context).routerDelegate.navigatorKey.currentContext;
-    final signedIn = ref.read(authUserIdProvider).value != null;
     final store = ref.read(keyValueStoreProvider);
+    final userId = ref.read(authUserIdProvider).value;
+    final wanted = _offerMarketing && _marketing;
     _close();
-    if (!signedIn) {
-      await store.setString(consentOfferPendingKey, '1');
-    } else if (rootContext != null && rootContext.mounted) {
-      await showConsentSheet(rootContext);
-    }
+    await _markAsked();
+    if (!wanted) return;
+    // da ospite: vale per il primo accesso; altrimenti per l'utente collegato
+    await store.setString(marketingWantedKey, userId ?? '1');
+    ref.read(consentApplyKickProvider.notifier).kick();
+  }
+
+  Future<void> _later() async {
+    if (_busy) return;
+    unawaited(_markAsked());
+    _close();
   }
 
   Future<void> _enable() async {
@@ -201,6 +192,7 @@ class _NotificationPermissionPageState extends ConsumerState<NotificationPermiss
         // il dialogo può non essere comparso: la pagina resta e offre le impostazioni
         setState(() => _busy = false);
       case PushPermission.denied || PushPermission.unknown || PushPermission.notApplicable:
+        await _markAsked();
         _close();
     }
   }
@@ -232,6 +224,27 @@ class _NotificationPermissionPageState extends ConsumerState<NotificationPermiss
                   : 'Ti avvisiamo quando il locale accetta l\'ordine, quando è pronto e quando il rider sta arrivando.',
               textAlign: TextAlign.center,
             ),
+            if (_offerMarketing) ...[
+              const SizedBox(height: 16),
+              SwitchListTile(
+                key: const Key('notifications-prompt-marketing'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Voglio ricevere promozioni e offerte'),
+                value: _marketing,
+                onChanged: _busy ? null : (v) => setState(() => _marketing = v),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  link: true,
+                  child: TextButton(
+                    key: const Key('notifications-prompt-policy'),
+                    onPressed: () => unawaited(GoRouter.of(context).push('/privacy/marketing')),
+                    child: const Text("Leggi l'informativa"),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             if (blocked)
               FilledButton(
@@ -248,7 +261,7 @@ class _NotificationPermissionPageState extends ConsumerState<NotificationPermiss
             const SizedBox(height: 8),
             TextButton(
               key: const Key('notifications-prompt-later'),
-              onPressed: _busy ? null : _close,
+              onPressed: _busy ? null : _later,
               child: const Text('Non ora'),
             ),
           ],

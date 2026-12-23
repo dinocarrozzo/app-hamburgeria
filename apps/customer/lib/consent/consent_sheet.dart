@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../auth/account_gate.dart';
 import '../auth/session.dart';
 import '../core/errors.dart';
+import '../core/key_value_store.dart';
 import '../core/load_errors.dart';
 import '../push/notification_permission.dart';
 import '../push/push_registrar.dart';
@@ -67,14 +69,10 @@ String describeConsentError(Object e) => switch (rpcErrorCode(e)) {
       _ => isNetworkError(e) ? networkErrorMessage : genericErrorMessage,
     };
 
-const _notificationsNeeded = 'Attiva le notifiche per ricevere le promozioni';
-const _activeButNotificationsOff = 'Promozioni attive su questo telefono, ma le notifiche sono spente';
-const _withdrawOnlyHint =
-    'Le notifiche sono spente: puoi ritirare il consenso, ma per concederlo di nuovo devi riattivarle';
-const _phoneUnknown =
-    'Non riusciamo a riconoscere questo telefono per le notifiche: riprova più tardi o scrivi al locale per ritirare il consenso';
+const _notificationsNeeded = 'Attiva prima le notifiche';
+const _phoneUnknown = 'Telefono non riconosciuto: riprova più tardi';
 
-/// Apre la scelta del consenso (piano E3). Restituisce true se la scelta è stata salvata.
+/// Apre la finestra del consenso (informativa + conferma esplicita). true se è stato salvato.
 Future<bool> showConsentSheet(BuildContext context) async {
   final saved = await showModalBottomSheet<bool>(
     context: context,
@@ -85,6 +83,8 @@ Future<bool> showConsentSheet(BuildContext context) async {
   return saved ?? false;
 }
 
+/// Solo concedere: il ritiro sta nella riga in fondo al profilo. L'interruttore parte spento e
+/// «Attiva» serve a confermare: nessun consenso con il solo tocco sul pulsante del menu.
 class ConsentSheet extends ConsumerStatefulWidget {
   const ConsentSheet({super.key});
 
@@ -93,27 +93,20 @@ class ConsentSheet extends ConsumerStatefulWidget {
 }
 
 class _ConsentSheetState extends ConsumerState<ConsentSheet> {
-  /// Scelta sul telefono; null finché non si legge lo stato (poi = consenso registrato, che
-  /// per un telefono nuovo è SPENTO: mai acceso per impostazione predefinita).
-  bool? _value;
+  bool _value = false;
   bool _saving = false;
   String? _error;
 
-  Future<void> _save(DeviceConsentState state, MarketingPolicy policy) async {
-    if (_saving || !state.canChoose) return;
+  Future<void> _save(DeviceConsentState s, MarketingPolicy p) async {
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await ref.read(consentRepositoryProvider).setMarketing(
-            token: state.token!,
-            granted: _value ?? false,
-            policyVersion: policy.version,
-          );
+      await ref.read(consentRepositoryProvider).setMarketing(token: s.token!, granted: true, policyVersion: p.version);
+      await ref.read(keyValueStoreProvider).remove(marketingWantedKey);
       ref.invalidate(deviceConsentProvider);
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
+      if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       debugPrint('Consenso: salvataggio non riuscito (${e.runtimeType})');
       if (!mounted) return;
@@ -124,12 +117,6 @@ class _ConsentSheetState extends ConsumerState<ConsentSheet> {
     }
   }
 
-  Widget? _switchHint(DeviceConsentState s) {
-    if (s.token == null) return const Text(_phoneUnknown);
-    if (!s.canGrant) return Text(s.granted ? _withdrawOnlyHint : _notificationsNeeded);
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -137,10 +124,8 @@ class _ConsentSheetState extends ConsumerState<ConsentSheet> {
     final policy = ref.watch(marketingPolicyProvider);
     final s = state.value;
     final p = policy.value;
-    if (s != null) _value ??= s.granted;
-    final loading = s == null || p == null;
     final failed = state.hasError || policy.hasError;
-    final canChoose = s?.canChoose ?? false;
+    final canGrant = s?.canGrant ?? false;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
       child: Column(
@@ -152,33 +137,28 @@ class _ConsentSheetState extends ConsumerState<ConsentSheet> {
           const Text("Vuoi ricevere promozioni e offerte dell'Hamburgeria?"),
           Align(
             alignment: Alignment.centerLeft,
-            child: Semantics(
-              link: true,
-              child: TextButton(
-                key: const Key('consent-policy-link'),
-                onPressed: () {
-                  Navigator.of(context).pop(false);
-                  unawaited(GoRouter.of(context).push('/privacy/marketing'));
-                },
-                child: const Text('Leggi il testo completo'),
-              ),
+            child: TextButton(
+              key: const Key('consent-policy-link'),
+              onPressed: () {
+                Navigator.of(context).pop(false);
+                unawaited(GoRouter.of(context).push('/privacy/marketing'));
+              },
+              child: const Text("Leggi l'informativa"),
             ),
           ),
           if (failed)
             const Text(genericErrorMessage)
-          else if (loading)
+          else if (s == null || p == null)
             const LinearProgressIndicator(semanticsLabel: 'Caricamento')
-          else ...[
+          else
             SwitchListTile(
-              key: const Key('consent-switch'),
+              key: const Key('consent-sheet-switch'),
               contentPadding: EdgeInsets.zero,
               title: const Text('Sì, voglio ricevere le promozioni'),
-              subtitle: _switchHint(s),
-              value: canChoose && (_value ?? false),
-              // senza notifiche si può solo ritirare: concedere resta bloccato (D9)
-              onChanged: canChoose && !_saving ? (v) => setState(() => _value = v && !s.canGrant ? false : v) : null,
+              subtitle: s.token == null ? const Text(_phoneUnknown) : (canGrant ? null : const Text(_notificationsNeeded)),
+              value: canGrant && _value,
+              onChanged: canGrant && !_saving ? (v) => setState(() => _value = v) : null,
             ),
-          ],
           if (_error != null) ...[
             const SizedBox(height: 8),
             Semantics(liveRegion: true, child: Text(_error!, style: TextStyle(color: theme.colorScheme.error))),
@@ -186,8 +166,8 @@ class _ConsentSheetState extends ConsumerState<ConsentSheet> {
           const SizedBox(height: 16),
           FilledButton(
             key: const Key('consent-save'),
-            onPressed: !loading && !failed && canChoose && !_saving ? () => _save(s, p) : null,
-            child: const Text('Salva'),
+            onPressed: !failed && s != null && p != null && canGrant && _value && !_saving ? () => _save(s, p) : null,
+            child: const Text('Attiva'),
           ),
           TextButton(
             key: const Key('consent-cancel'),
@@ -200,90 +180,123 @@ class _ConsentSheetState extends ConsumerState<ConsentSheet> {
   }
 }
 
-/// Riga «Promozioni» del profilo: stato sul telefono e «Scegli».
-class PromotionsTile extends ConsumerWidget {
-  const PromotionsTile({super.key});
+/// L'ospite ha toccato «Attiva le promo»: dopo l'accesso si apre la finestra del consenso.
+class PromoAfterLogin extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool v) => state = v;
+}
+
+final promoAfterLoginProvider = NotifierProvider<PromoAfterLogin, bool>(PromoAfterLogin.new);
+
+/// Pulsante giallo del menu «Altro»: SOLO attivazione. Sparisce se le promozioni sono attive
+/// (o già scelte da ospite) e mentre lo stato è in caricamento o in errore.
+class ActivatePromoButton extends ConsumerWidget {
+  const ActivatePromoButton({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(deviceConsentProvider).value;
-    final subtitle = s == null
-        ? null
-        : s.token != null && s.granted && !s.canGrant
-            ? _activeButNotificationsOff
-            : !s.canChoose
-                ? _notificationsNeeded
-                : s.granted
-                    ? 'Promozioni attive su questo telefono'
-                    : 'Promozioni non attive';
-    return ListTile(
-      key: const Key('consent-open'),
-      leading: const Icon(Icons.local_offer_outlined),
-      title: const Text('Promozioni'),
-      subtitle: subtitle == null ? null : Text(subtitle),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => unawaited(showConsentSheet(context)),
+    final signedIn = ref.watch(sessionStatusProvider) == SessionStatus.signedIn;
+    if (signedIn) {
+      final s = ref.watch(deviceConsentProvider).value;
+      if (s == null || s.granted || s.token == null) return const SizedBox.shrink();
+    } else if (ref.watch(keyValueStoreProvider).getString(marketingWantedKey) != null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: FilledButton.icon(
+        key: const Key('altro-activate-promo'),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(56),
+          backgroundColor: Theme.of(context).colorScheme.primary,
+          foregroundColor: Theme.of(context).colorScheme.onPrimary,
+        ),
+        icon: const Icon(Icons.local_offer),
+        label: const Text('Attiva le promo', style: TextStyle(fontWeight: FontWeight.w800)),
+        onPressed: () {
+          if (signedIn) {
+            unawaited(showConsentSheet(context));
+          } else {
+            ref.read(promoAfterLoginProvider.notifier).set(true);
+            context.go(loginLocation('/altro'));
+          }
+        },
+      ),
     );
   }
 }
 
-/// Accesso nuovo per cui la proposta è stata chiusa («No, grazie» o scelta fatta).
-class _RepromptDismissed extends Notifier<int> {
-  @override
-  int build() => 0;
+/// Riga «Promozioni» in fondo al profilo: discreta (testo piccolo e grigio, nessun colore
+/// acceso). Cambia la scelta sul telefono con `set_marketing_consent` e la versione
+/// dell'informativa del file. Concedere richiede le notifiche attive; ritirare è sempre
+/// possibile (GDPR art. 7(3)).
+class PromotionsRow extends ConsumerStatefulWidget {
+  const PromotionsRow({super.key});
 
-  void dismiss(int login) => state = login;
+  @override
+  ConsumerState<PromotionsRow> createState() => _PromotionsRowState();
 }
 
-final _repromptDismissedProvider = NotifierProvider<_RepromptDismissed, int>(_RepromptDismissed.new);
+class _PromotionsRowState extends ConsumerState<PromotionsRow> {
+  bool _saving = false;
 
-/// Proposta dopo un NUOVO accesso: l'ultima scelta registrata era «sì» ma questo telefono non
-/// ha il consenso. Non si ripristina nulla da sola: serve «Sì» e poi «Salva» (piano E3).
-final consentRepromptProvider = FutureProvider<bool>((ref) async {
-  final login = ref.watch(newLoginProvider);
-  if (login == 0 || ref.watch(_repromptDismissedProvider) == login) return false;
-  final userId = await ref.watch(authUserIdProvider.future);
-  if (userId == null) return false;
-  if (await ref.watch(consentRepositoryProvider).lastGranted(userId) != true) return false;
-  final device = await ref.watch(deviceConsentProvider.future);
-  return device.token != null && !device.granted;
-}, retry: (_, _) => null);
-
-class ConsentRepromptCard extends ConsumerWidget {
-  const ConsentRepromptCard({super.key});
+  Future<void> _set(DeviceConsentState s, bool value) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final policy = await ref.read(marketingPolicyProvider.future);
+      await ref.read(consentRepositoryProvider).setMarketing(
+            token: s.token!,
+            granted: value,
+            policyVersion: policy.version,
+          );
+      // la scelta fatta qui sostituisce una eventuale scelta ancora in attesa
+      await ref.read(keyValueStoreProvider).remove(marketingWantedKey);
+      ref.invalidate(deviceConsentProvider);
+    } catch (e) {
+      debugPrint('Consenso: salvataggio non riuscito (${e.runtimeType})');
+      messenger.showSnackBar(SnackBar(content: Text(describeConsentError(e))));
+    }
+    if (mounted) setState(() => _saving = false);
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(consentRepromptProvider).value != true) return const SizedBox.shrink();
-    void dismiss() => ref.read(_repromptDismissedProvider.notifier).dismiss(ref.read(newLoginProvider));
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Card(
-        key: const Key('consent-reprompt'),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Vuoi continuare a ricevere le promozioni?', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 4),
-              const Text('Su questo telefono non sono ancora attive.'),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                FilledButton(
-                  key: const Key('consent-reprompt-yes'),
-                  onPressed: () {
-                    dismiss();
-                    unawaited(showConsentSheet(context));
-                  },
-                  child: const Text('Sì, scegli'),
-                ),
-                TextButton(key: const Key('consent-reprompt-no'), onPressed: dismiss, child: const Text('No, grazie')),
-              ]),
-            ],
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final s = ref.watch(deviceConsentProvider).value;
+    final hint = s == null
+        ? null
+        : s.token == null
+            ? _phoneUnknown
+            : !s.canGrant && !s.granted
+                ? _notificationsNeeded
+                : null;
+    return Column(
+      key: const Key('consent-open'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          key: const Key('consent-switch'),
+          title: Text('Promozioni', style: muted),
+          subtitle: hint == null ? null : Text(hint, style: muted?.copyWith(fontSize: 12)),
+          value: s?.granted ?? false,
+          onChanged: s == null || _saving || !s.canChoose
+              ? null
+              : (v) => unawaited(_set(s, v && !s.canGrant ? false : v)),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 8),
+          child: TextButton(
+            key: const Key('consent-policy-link'),
+            onPressed: () => unawaited(GoRouter.of(context).push('/privacy/marketing')),
+            child: Text("Leggi l'informativa", style: muted?.copyWith(fontSize: 12)),
           ),
         ),
-      ),
+      ],
     );
   }
 }

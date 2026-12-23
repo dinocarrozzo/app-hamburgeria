@@ -63,8 +63,6 @@ void main() {
           scrollable: find.descendant(of: find.byType(ProfilePage), matching: find.byType(Scrollable)).first);
       await t.ensureVisible(tile);
       await t.pumpAndSettle();
-      await t.tap(tile);
-      await t.pumpAndSettle();
     } else {
       await app.go(path);
     }

@@ -73,6 +73,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             title: const Text('Informativa privacy'),
             onTap: () => context.push('/privacy'),
           ),
+          if (status == SessionStatus.signedIn) const PromotionsRow(),
         ],
       ),
     );
@@ -127,7 +128,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ),
       const SizedBox(height: 8),
       const NotificationsTile(),
-      const PromotionsTile(),
       ListTile(
         leading: const Icon(Icons.receipt_long),
         title: const Text('I miei ordini'),

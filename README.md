@@ -674,11 +674,16 @@ flutter build apk --release --dart-define=SUPABASE_URL=... --dart-define=SUPABAS
     avere esattamente lo stesso valore** (sezione 5): `set_marketing_consent` accetta un «sì» solo con
     la versione in vigore, altrimenti l'app dice «L'informativa sulle promozioni è cambiata: aggiorna
     l'app…». Quando cambia il testo: nuova versione nel file, nuova build dell'app, poi lo stesso
-    valore sul server. L'interruttore è **spento** per impostazione predefinita, **concedere** richiede le
-    notifiche attive (per dispositivo), mentre il **ritiro** è sempre possibile (anche con le notifiche
-    spente) purché l'app riesca a leggere il token del telefono: senza token il server non è raggiungibile
-    (0020) e l'app lo dice con un messaggio. Dopo un nuovo accesso, se l'ultima scelta era «sì», la home
-    chiede «Vuoi continuare a ricevere le promozioni?» (nulla si riattiva da solo).
+    valore sul server. **Quando si sceglie** (§52): la schermata iniziale delle notifiche ha un interruttore
+    separato «Voglio ricevere promozioni e offerte», **spento** e mai condizione per usare l'app o per le
+    notifiche degli ordini; se è acceso, il consenso si registra dopo il permesso di sistema e dopo la
+    registrazione del token (da ospite, al primo accesso). La scelta si propone **una sola volta** per
+    telefono. Poi: nel menu *Altro* un pulsante giallo «Attiva le promo» compare **solo se le promozioni non
+    sono attive** (apre la finestra con informativa e conferma esplicita; da ospite porta prima all'accesso);
+    il **ritiro** sta nella riga discreta «Promozioni» in fondo al *Profilo*. **Concedere** richiede le
+    notifiche attive, il **ritiro** è sempre possibile purché l'app legga il token del telefono.
+    *Prova a mano:* telefono nuovo → primo avvio → interruttore spento + «Attiva le notifiche» (nessun
+    consenso) / acceso (consenso dopo il permesso; controlla `consent_log` e `push_tokens.marketing_consent`).
   - **Profilo:** nome e telefono modificabili (email in sola lettura), «Scarica i miei dati» (file
     `i-miei-dati-hamburgeria.json` da `export_my_data`, con il foglio di condivisione; sul web si
     scarica), «Elimina account» solo per i clienti (si conferma scrivendo ELIMINA; il token push si

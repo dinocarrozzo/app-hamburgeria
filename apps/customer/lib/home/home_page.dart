@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/account_gate.dart';
 import '../auth/session.dart';
-import '../consent/consent_sheet.dart';
 import '../core/current_time.dart';
 import '../core/load_errors.dart';
 import '../loyalty/loyalty_models.dart';
@@ -55,7 +54,6 @@ class HomePage extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
             children: [
-              if (!guest) ...[const ConsentRepromptCard()],
               ...locations.when(
                 skipLoadingOnRefresh: true,
                 loading: () => const [LoadingView(label: 'Caricamento delle sedi')],

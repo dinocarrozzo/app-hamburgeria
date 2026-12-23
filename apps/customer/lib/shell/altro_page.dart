@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../auth/account_gate.dart';
 import '../auth/session.dart';
 import '../cart/cart_count.dart';
+import '../consent/consent_sheet.dart';
 
 /// Scheda «Altro»: tutto ciò che non sta nella home, a un tocco. Ordini, profilo e impostazioni,
 /// carrello, novità, punti, informative; per gli ospiti anche accesso e registrazione.
@@ -16,6 +19,14 @@ class AltroPage extends ConsumerWidget {
     final signedIn = ref.watch(sessionStatusProvider) == SessionStatus.signedIn;
     final cart = ref.watch(cartItemCountProvider);
     final theme = Theme.of(context);
+    if (signedIn && ref.watch(promoAfterLoginProvider)) {
+      // l'ospite aveva toccato «Attiva le promo»: dopo l'accesso si apre la finestra del consenso
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted || !ref.read(promoAfterLoginProvider)) return;
+        ref.read(promoAfterLoginProvider.notifier).set(false);
+        unawaited(showConsentSheet(context));
+      });
+    }
     return Scaffold(
       body: SafeArea(
         child: ListView(
@@ -29,6 +40,7 @@ class AltroPage extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 12),
+            const ActivatePromoButton(),
             if (!signedIn) ...[
               _Entry(
                 tileKey: const Key('altro-login'),
@@ -55,7 +67,7 @@ class AltroPage extends ConsumerWidget {
               tileKey: const Key('altro-profile'),
               icon: Icons.person,
               title: 'Profilo e impostazioni',
-              subtitle: 'Dati, notifiche, consensi, i tuoi diritti',
+              subtitle: 'Dati, notifiche, i tuoi diritti',
               onTap: () => context.go('/profile'),
             ),
             _Entry(
@@ -88,12 +100,6 @@ class AltroPage extends ConsumerWidget {
               icon: Icons.privacy_tip_outlined,
               title: 'Informativa sulla privacy',
               onTap: () => context.push('/privacy'),
-            ),
-            _Entry(
-              tileKey: const Key('altro-privacy-marketing'),
-              icon: Icons.mail_outline,
-              title: 'Informativa sul marketing',
-              onTap: () => context.push('/privacy/marketing'),
             ),
             Align(
               alignment: Alignment.centerLeft,

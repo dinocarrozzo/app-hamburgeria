@@ -1308,3 +1308,23 @@ Sul telefono del titolare le campagne non arrivano e in `push_tokens` non c'è *
 ### 51.5 Aperto
 - **App aperta:** Android non mostra le notifiche FCM nell'elenco; compare il banner interno. Per averle anche lì serve una notifica locale (es. `flutter_local_notifications`): da decidere col titolare.
 - Dialogo di sistema, canali e consegna reale si verificano solo su un telefono.
+
+## §52. App clienti: consenso alle promozioni chiesto con le notifiche (richiesta del titolare, 2026-12-23)
+
+Il titolare vuole il consenso alle promozioni chiesto all'inizio, insieme al permesso di notifica, e non più nel menu. Informativa e versione (`marketing-2026-12-v1`) invariate.
+
+### 52.1 Schermata iniziale
+- La pagina del permesso (§51.4, testo «Le notifiche sono necessarie per ricevere aggiornamenti sui tuoi ordini») ha un interruttore **separato** «Voglio ricevere promozioni e offerte», **spento**, con «Leggi l'informativa» (`/privacy/marketing`). Il consenso non è condizione per l'app né per le notifiche degli ordini: «Attiva le notifiche» funziona con l'interruttore spento (GDPR: niente caselle pre-spuntate né consensi legati ad altro).
+- Si propone **una volta** per telefono (`marketing_asked_v1`, scritta a «Attiva le notifiche» o «Non ora»); poi la pagina compare (se manca il permesso, §51.4) senza interruttore. Restano disponibili il pulsante del menu e la riga del profilo.
+- Interruttore acceso + permesso di sistema concesso → la scelta si salva (`marketing_wanted_v1`: `1` se da ospite, altrimenti l'id utente) e `PendingConsentApplier` la registra con `set_marketing_consent(token, true, versione dal file)` **solo quando** utente collegato, permesso concesso e token **già presente sul server** (lettura di `push_tokens`; se manca sollecita `retryIfNeeded` del registrar). Ritenti dopo 2 s, 10 s, 30 s, 2 min, 10 min, poi a ogni evento (accesso, permesso concesso, registrazione del token, avvio). A successo la scelta in attesa si toglie. Da ospite il consenso si applica al primo accesso, senza richiederlo.
+- Permesso negato, «Non ora» o interruttore spento: nessun consenso e nessuna scelta in attesa (un «sì» con le notifiche rifiutate non resta in sospeso).
+
+### 52.2 Menu e profilo
+- **Altro:** tolta la voce «Informativa sul marketing» e la parola «consensi» dal sottotitolo del profilo. Aggiunto (modifica successiva del titolare) il pulsante giallo «Attiva le promo» (primario #F8C000, a tutta larghezza): **solo attivazione**, visibile solo se il consenso del telefono non è attivo; sparisce se attivo, in caricamento, in errore di lettura o senza token. Tocco → finestra con informativa, interruttore spento e «Attiva» (serve la conferma esplicita); da ospite → accesso e, tornati in «Altro», la finestra. Nessun interruttore né disattivazione nel menu.
+- **Profilo (registrati), in fondo:** riga discreta «Promozioni» (testo piccolo grigio, interruttore senza colori accesi) che concede o ritira subito; concedere richiede le notifiche, ritirare sempre. È l'unico posto per disattivare.
+- Tolti il riquadro «Vuoi continuare a ricevere le promozioni?» della home e la finestra dopo il «sì» alle notifiche; «Stato notifiche → Scegli» porta al profilo.
+
+### 52.3 Aperto
+- Chi aveva già concesso il permesso di notifica prima di questa versione non vede la schermata iniziale: per loro vale il pulsante del menu.
+- «Non ora» con interruttore acceso scarta la scelta (il consenso richiede le notifiche); da valutare col titolare se tenerla in sospeso.
+- Il testo dell'informativa resta il segnaposto da confermare (§50 legale). Nessun accesso a Supabase: flusso provato solo con repository finti.

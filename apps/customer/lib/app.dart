@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'brand.dart';
 import 'config_error_page.dart';
 import 'core/deep_link_binding.dart';
+import 'consent/pending_consent.dart';
 import 'push/notification_permission.dart';
 import 'push/push_lifecycle.dart';
 import 'push/push_open.dart';
@@ -54,7 +55,9 @@ class CustomerApp extends ConsumerWidget {
           router: router,
           child: PushOpenBinding(
             router: router,
-            child: NewLoginWatcher(router: router, child: child ?? const SizedBox.shrink()),
+            child: PendingConsentApplier(
+              child: NewLoginWatcher(router: router, child: child ?? const SizedBox.shrink()),
+            ),
           ),
         ),
       ),
