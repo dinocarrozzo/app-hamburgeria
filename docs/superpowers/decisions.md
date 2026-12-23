@@ -1328,3 +1328,7 @@ Il titolare vuole il consenso alle promozioni chiesto all'inizio, insieme al per
 - Chi aveva già concesso il permesso di notifica prima di questa versione non vede la schermata iniziale: per loro vale il pulsante del menu.
 - «Non ora» con interruttore acceso scarta la scelta (il consenso richiede le notifiche); da valutare col titolare se tenerla in sospeso.
 - Il testo dell'informativa resta il segnaposto da confermare (§50 legale). Nessun accesso a Supabase: flusso provato solo con repository finti.
+
+## §53. Versione dell'informativa sulle promozioni: confermata (2026-12-23)
+
+Il titolare ha confermato `marketing-2026-12-v1` come versione definitiva. Sul server il segreto Vault `marketing_policy_version` è stato portato da `informativa-2026-12` (segnaposto, causa del rifiuto «invalid_policy_version» che impediva di salvare il consenso) a `marketing-2026-12-v1`, uguale alla prima riga di `apps/customer/assets/legal/informativa_marketing.md`. **Regola:** se il testo dell'informativa viene modificato dopo che sono stati raccolti consensi (es. dopo la revisione del consulente), la versione va cambiata (es. `marketing-2027-01-v2`) sia nel file sia nel Vault, così `consent_log` indica a quale testo ogni cliente ha dato il consenso. Il testo resta «provvisorio da confermare» finché non rivisto da un professionista.
