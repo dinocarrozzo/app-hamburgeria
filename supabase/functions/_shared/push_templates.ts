@@ -11,6 +11,7 @@ export interface TemplateRow {
 const TZ = 'Europe/Rome';
 const STAFF_TTL = '600s';
 const CUSTOMER_TTL = '3600s';
+const TEST_TTL = '600s';
 const RIDER_AVAILABLE_TTL = '600s';
 const RIDER_WAITING_TTL = '120s';
 const RIDER_TTL = '3600s';
@@ -51,6 +52,7 @@ const KIND_APP: Record<string, string> = {
   delivery_waiting: 'rider',
   campaign_promotion: 'customer',
   campaign_info: 'customer',
+  test_push: 'customer',
 };
 const CAMPAIGN_KINDS = new Set(['campaign_promotion', 'campaign_info']);
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -93,6 +95,7 @@ export function rejectReason(row: TemplateRow): string | null {
       optional(p.image_url, () => true) && optional(p.deep_link, (d) => DEEP_LINK.test(d));
     return ok ? null : 'invalid payload';
   }
+  if (row.kind === 'test_push') return null; // testo fisso, nessun campo
   return str(p.order_id) ? null : 'invalid payload';
 }
 
@@ -177,6 +180,13 @@ export function buildMessage(row: TemplateRow, token: string, now: () => Date = 
     const m = make(image);
     // FCM rifiuta i messaggi oltre 4 KB: con testi lunghi a più byte l'immagine si sacrifica.
     return image && fcmPayloadBytes(m) > FCM_SAFE_BYTES ? make() : m;
+  }
+
+  if (row.kind === 'test_push') {
+    // Prova chiesta dal cliente per il proprio telefono (send_test_push, 0031): testo fisso.
+    if (row.app !== 'customer') return null;
+    return build(token, 'Notifica di prova', 'Le notifiche funzionano su questo telefono', { kind: row.kind },
+      { channel: 'orders', ttl: TEST_TTL, tag: 'test_push' });
   }
 
   const orderId = str(p.order_id);
